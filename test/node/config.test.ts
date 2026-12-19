@@ -12,11 +12,19 @@ interface WranglerConfig {
   d1_databases: { binding: string; database_name: string; database_id?: string }[];
   vars: Record<string, string>;
   preview_urls: boolean;
-  observability: { enabled: boolean };
+  workers_dev?: boolean;
+  observability: { enabled: boolean; logs?: { enabled?: boolean; invocation_logs?: boolean } };
 }
 
 const wrangler = parseJsonc(readFileSync(join(root, 'wrangler.jsonc'), 'utf8')) as WranglerConfig;
 const testWrangler = parseJsonc(readFileSync(join(root, 'test/wrangler.jsonc'), 'utf8')) as WranglerConfig;
+
+// Owners' copies legitimately differ here: the Deploy button writes the database id (and the name
+// chosen in its form) back into wrangler.jsonc, and owners with their own domain turn off workers.dev.
+function withoutOwnerChoices(config: WranglerConfig): Omit<WranglerConfig, 'workers_dev'> {
+  const { workers_dev: _workersDev, ...rest } = config;
+  return { ...rest, d1_databases: config.d1_databases.map(({ binding }) => ({ binding, database_name: '' })) };
+}
 
 describe('wrangler.jsonc', () => {
   it('routes every core worker-first path to the Worker, in both configurations', () => {
@@ -28,8 +36,8 @@ describe('wrangler.jsonc', () => {
   });
 
   it('tests run with the deploy settings, but their own entry and asset folder', () => {
-    const { main, assets, ...rest } = testWrangler;
-    const { main: _main, assets: deployAssets, ...deployRest } = wrangler;
+    const { main, assets, ...rest } = withoutOwnerChoices(testWrangler);
+    const { main: _main, assets: deployAssets, ...deployRest } = withoutOwnerChoices(wrangler);
     expect(main).toBe('worker.ts');
     expect(assets.directory).toBe('../dist/test/assets');
     expect({ ...assets, directory: deployAssets.directory }).toEqual(deployAssets);
@@ -39,10 +47,13 @@ describe('wrangler.jsonc', () => {
   it('uses the expected deploy settings', () => {
     expect(wrangler.main).toBe('src/worker.ts');
     expect(wrangler.assets).toMatchObject({ directory: 'dist/assets', binding: 'ASSETS', html_handling: 'none', not_found_handling: 'none' });
-    expect(wrangler.d1_databases).toEqual([{ binding: 'DB', database_name: 'housekey' }]);
+    expect(wrangler.d1_databases).toHaveLength(1);
+    expect(wrangler.d1_databases[0]).toMatchObject({ binding: 'DB', database_name: expect.any(String) });
+    expect(['string', 'undefined']).toContain(typeof wrangler.d1_databases[0]!.database_id);
+    expect(['boolean', 'undefined']).toContain(typeof wrangler.workers_dev);
     expect(wrangler.vars).toEqual({ LOCALE: 'en' });
     expect(wrangler.preview_urls).toBe(false);
-    expect(wrangler.observability.enabled).toBe(true);
+    expect(wrangler.observability).toEqual({ enabled: true, logs: { enabled: true, invocation_logs: false } });
   });
 });
 

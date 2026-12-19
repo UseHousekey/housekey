@@ -80,6 +80,18 @@ describe('setup page and code', () => {
     expect(page).not.toContain(CONFIGURED);
   });
 
+  it('points to the dashboard D1 console, the Worker logs and Wrangler when the code is generated', async () => {
+    const core = await makeCore({ setupComplete: false });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const page = await (await core.request('/setup')).text();
+    const where = page.slice(page.indexOf('<ol class="hk-muted hk-setup-where">'));
+    expect(where.indexOf('Storage &amp; databases')).toBeGreaterThan(0);
+    expect(where.indexOf('Storage &amp; databases')).toBeLessThan(where.indexOf('Observability'));
+    expect(where.indexOf('Observability')).toBeLessThan(where.indexOf('npx wrangler d1 execute'));
+    expect(where).toContain('<pre class="hk-code">SELECT generated_code FROM hk_setup</pre>');
+    expect(where).toContain('D1 SQL database');
+  });
+
   it('treats an empty or short SETUP_CODE as unset', async () => {
     for (const setupCode of ['', '   ', 'x'.repeat(SETUP_CODE_MIN_LENGTH - 1)]) {
       const core = await makeCore({ setupComplete: false, setupCode });
@@ -140,7 +152,7 @@ describe('setup page and code', () => {
     expect((await setupOptions(core, CONFIGURED, 'A', '192.0.2.50')).status).toBe(403);
   });
 
-  it('pauses the chosen code at the global threshold and switches to the generated one, still counting per IP', async () => {
+  it('retires the chosen code at the global threshold and switches to the generated one, still counting per IP', async () => {
     const core = await makeCore({ setupComplete: false, setupCode: CONFIGURED });
     for (let i = 0; i < 110; i++) await setupOptions(core, 'wrong-code-attempt', 'A', `198.51.${Math.floor(i / 5)}.${i % 5}`);
     const global = await core.svc.db.orm.select().from(hkRate).where(eq(hkRate.key, 'setup:global')).get();
@@ -149,7 +161,7 @@ describe('setup page and code', () => {
     const fresh = '192.0.2.99';
     expect((await setupOptions(core, CONFIGURED, 'A', fresh)).status).toBe(403);
     const page = await core.request('/setup');
-    expect(await page.text()).toContain('the chosen setup code is paused');
+    expect(await page.text()).toContain('the code you chose no longer works');
     const code = await loggedCode(core);
     expect((await setupOptions(core, code, 'A', fresh)).status).toBe(200);
 
@@ -157,8 +169,29 @@ describe('setup page and code', () => {
     expect((await setupOptions(core, code, 'A', fresh)).status).toBe(429);
     expect((await core.svc.db.orm.select().from(hkRate).where(eq(hkRate.key, 'setup:global')).get())!.count).toBe(100);
 
+    // Retired for good: a new hour doesn't bring the chosen code back.
+    core.clock.advance(60 * 60_000);
+    expect((await setupOptions(core, CONFIGURED, 'A', '192.0.2.100')).status).toBe(403);
+    expect((await setupOptions(core, code, 'A', '192.0.2.100')).status).toBe(200);
+    const setup = await core.svc.db.orm.select().from(hkSetup).where(eq(hkSetup.id, 1)).get();
+    expect(setup!.configuredRetiredAt).not.toBeNull();
+    expect(await (await core.request('/setup')).text()).toContain('the code you chose no longer works');
+  });
+
+  it('keeps the chosen code below the global threshold, also in a later hour', async () => {
+    const core = await makeCore({ setupComplete: false, setupCode: CONFIGURED });
+    for (let i = 0; i < 99; i++) await setupOptions(core, 'wrong-code-attempt', 'A', `198.51.${Math.floor(i / 5)}.${i % 5}`);
     core.clock.advance(60 * 60_000);
     expect((await setupOptions(core, CONFIGURED, 'A', '192.0.2.100')).status).toBe(200);
+    expect((await core.svc.db.orm.select().from(hkSetup).where(eq(hkSetup.id, 1)).get())!.configuredRetiredAt).toBeNull();
+  });
+
+  it('refuses a retired chosen code and accepts the generated one', async () => {
+    const core = await makeCore({ setupComplete: false, setupCode: CONFIGURED });
+    await core.svc.db.orm.update(hkSetup).set({ configuredRetiredAt: core.clock.now }).where(eq(hkSetup.id, 1));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect((await setupOptions(core, CONFIGURED, 'A', '192.0.2.7')).status).toBe(403);
+    expect((await setupOptions(core, await loggedCode(core), 'A', '192.0.2.7')).status).toBe(200);
   });
 
   it('says when SETUP_CODE is too short to be used', async () => {

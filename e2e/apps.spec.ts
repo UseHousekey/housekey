@@ -45,6 +45,15 @@ test('join with the real form posts, loads the app at /apps/<id>/ with its manif
   expect(await page.evaluate(() => localStorage.getItem('hk.locale'))).toBe('en');
 });
 
+test('static files get the headers from the asset root _headers file', async ({ request }) => {
+  for (const path of ['/_hk/hk.css', '/_hk/offline.html', '/sw.js', '/apps/hello/app.json']) {
+    const headers = (await request.get(baseUrl() + path)).headers();
+    expect(headers['x-content-type-options'], path).toBe('nosniff');
+    expect(headers['x-frame-options'], path).toBe('DENY');
+    expect(headers['content-security-policy'], path).toBe("object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+  }
+});
+
 test('offline: every path of a visited app works, another app shows the offline page, and `/` covers its own app', async ({ page, context }) => {
   await join(page, 'Carol');
   await expect(page.locator('#greeting')).toHaveText('Hello Carol');

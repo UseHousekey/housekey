@@ -2,6 +2,7 @@
   "name": "@housekey/example-notes-module",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "description": "EXAMPLE: a Housekey server module that stores short notes per person.",
   "type": "module",
   "exports": {

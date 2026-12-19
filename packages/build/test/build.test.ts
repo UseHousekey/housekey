@@ -384,6 +384,9 @@ describe('buildInstance', () => {
     const offline = readFileSync(join(out, '_hk/offline.html'), 'utf8');
     expect(offline).toContain('<script src="/_hk/offline.js" defer></script>');
     expect(readFileSync(join(out, '_hk/offline.js'), 'utf8')).toContain('Je bent offline');
+    expect(readFileSync(join(out, '_headers'), 'utf8')).toBe(
+      "/*\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n  Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'none'\n",
+    );
   });
 
   it('writes only the registry with registryOnly', async () => {

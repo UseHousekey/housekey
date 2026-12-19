@@ -1,6 +1,6 @@
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { d1Db } from '@housekey/cloudflare';
+import { d1Db, plainHttpResponse } from '@housekey/cloudflare';
 import { invites, people } from '@housekey/core/internal';
 import { completeSetup, emptyDb, migratedDb, serviceContext } from '../../../test/support/helpers';
 
@@ -33,6 +33,25 @@ describe('Cloudflare Worker', () => {
     const me = await fetchWorker('/api/me', { headers: { Cookie: cookie } });
     expect(me.status).toBe(200);
     expect(await me.json()).toMatchObject({ person: { id: person.id, name: 'Grandma' }, locale: 'en' });
+  });
+
+  it('redirects plain HTTP reads to HTTPS and refuses other plain HTTP requests before the core runs', async () => {
+    const read = await exports.default.fetch(new Request('http://example.com/join/abc?x=1', { redirect: 'manual' }));
+    expect(read.status).toBe(308);
+    expect(read.headers.get('Location')).toBe('https://example.com/join/abc?x=1');
+    const head = await exports.default.fetch(new Request('http://example.com/', { method: 'HEAD', redirect: 'manual' }));
+    expect(head.status).toBe(308);
+    const post = await exports.default.fetch(new Request('http://example.com/join/abc', { method: 'POST', headers: { Origin: 'http://example.com' } }));
+    expect(post.status).toBe(403);
+    expect(await post.text()).toBe('');
+    expect(post.headers.get('Set-Cookie')).toBeNull();
+  });
+
+  it('keeps plain HTTP on loopback hosts for local development', () => {
+    for (const host of ['localhost:8787', '127.0.0.1:8787', '[::1]:8787', 'hk.localhost']) {
+      expect(plainHttpResponse(new Request(`http://${host}/`)), host).toBeNull();
+    }
+    expect(plainHttpResponse(new Request('https://example.com/'))).toBeNull();
   });
 
   it('serves framework assets from the ASSETS binding', async () => {

@@ -61,8 +61,8 @@ export interface SetupMode {
   recovery: boolean;
   /** Where the code comes from: the deployer's `SETUP_CODE` or a generated one in the logs. */
   source: 'configured' | 'generated';
-  /** The configured code is paused for this hour after too many wrong attempts; the generated code applies. */
-  configuredPaused: boolean;
+  /** The configured code was retired for good after too many wrong attempts; the generated code applies. */
+  configuredRetired: boolean;
 }
 
 /** Whether wrong setup codes reached the global limit in the current window. */
@@ -72,19 +72,28 @@ export async function setupGlobalLimitReached(svc: ServiceContext): Promise<bool
 }
 
 /**
- * First setup on an empty database, or recovery of an instance that already has people. Once wrong
- * codes reach the global limit, a configured code (possibly short and human-chosen) stops working for
- * the rest of the hour and the generated code, which can't realistically be guessed, takes over.
+ * First setup on an empty database, or recovery of an instance that already has people. The first
+ * time wrong codes reach the global limit, a configured code (possibly short and human-chosen) is
+ * retired for good and the generated code, which can't realistically be guessed, takes over. A pause
+ * per hour would leave a weak code open to about 100 guesses an hour for as long as setup stays open.
  */
 export async function setupMode(svc: ServiceContext, configured: string | null, globalLimitReached: boolean): Promise<SetupMode> {
-  const anyone = await svc.db.orm.select({ id: hkPerson.id }).from(hkPerson).limit(1).get();
+  const [anyone, setup] = await Promise.all([
+    svc.db.orm.select({ id: hkPerson.id }).from(hkPerson).limit(1).get(),
+    svc.db.orm.select({ retiredAt: hkSetup.configuredRetiredAt }).from(hkSetup).where(eq(hkSetup.id, 1)).get(),
+  ]);
   const recovery = anyone !== undefined;
   // Recovery never uses the configured code: more people may know it than the current admin.
   const useConfigured = configured !== null && !recovery;
+  let retired = setup?.retiredAt != null;
+  if (useConfigured && !retired && globalLimitReached) {
+    await svc.db.orm.run(sql`UPDATE ${hkSetup} SET configured_retired_at = ${svc.clock()} WHERE id = 1 AND configured_retired_at IS NULL`);
+    retired = true;
+  }
   return {
     recovery,
-    source: useConfigured && !globalLimitReached ? 'configured' : 'generated',
-    configuredPaused: useConfigured && globalLimitReached,
+    source: useConfigured && !retired ? 'configured' : 'generated',
+    configuredRetired: useConfigured && retired,
   };
 }
 
@@ -112,8 +121,8 @@ export type SetupCodeCheck =
  * Checks the setup code a setup call carries. Codes are compared as HMACs in constant time and are
  * never bound into a query. Every attempt first takes a slot (given back when the code is right), so
  * parallel requests can't exceed the limits: 10 an hour per IP bucket → 429. Guesses at a configured
- * code also take a global slot; after 100 an hour the configured code pauses instead of locking setup,
- * so a burst of wrong guesses can't keep the real deployer out.
+ * code also take a global slot; at 100 in an hour the configured code is retired instead of locking
+ * setup, so a burst of wrong guesses can't keep the real deployer out.
  */
 export async function checkSetupCode(
   svc: ServiceContext,

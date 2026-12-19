@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HousekeyAppEntry } from '@housekey/core';
 import { catalogs } from '@housekey/core/i18n';
+import { STATIC_ASSET_HEADERS } from '@housekey/core/shared';
 import { build as esbuild } from 'esbuild';
 import { getManifest, injectManifest } from 'workbox-build';
 import { validateAppJson } from './app-json';
@@ -133,6 +134,12 @@ function writeIfChanged(file: string, content: string): void {
   writeFileSync(file, content);
 }
 
+/** Cloudflare's `_headers` file: applies to static asset responses, not to responses the Worker builds itself. */
+export function staticHeadersFile(): string {
+  const lines = Object.entries(STATIC_ASSET_HEADERS).map(([name, value]) => `  ${name}: ${value}`);
+  return `/*\n${lines.join('\n')}\n`;
+}
+
 function offlineHtml(): string {
   return `<!doctype html>
 <html lang="en">
@@ -222,6 +229,7 @@ export async function buildInstance(options: BuildOptions): Promise<BuildResult>
     writeIfChanged(join(outDir, '_hk/theme', `${entry.id}.css`), themeCss(entry));
   }
   writeFileSync(join(outDir, '_hk/offline.html'), offlineHtml());
+  writeFileSync(join(outDir, '_headers'), staticHeadersFile());
 
   const tmp = mkdtempSync(join(tmpdir(), 'housekey-sw-'));
   try {

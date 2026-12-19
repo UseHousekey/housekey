@@ -63,7 +63,7 @@ Put `permissions` to the minimum the app needs to be useful; the notes example l
 - Don't register a service worker; the framework owns `/sw.js` (the build warns when `index.html` or a script calls `serviceWorker.register`).
 - `index.html` must have a `<head>` element (the build fails without one).
 - The build inserts, right after `<meta charset>` (or at the start of `<head>`, or before a script that comes earlier): `<base>`, the manifest link, `theme-color`, the Apple touch icon and web-app tags, and a placeholder that becomes `<meta name="hk-runtime" data-locale="en" data-view-as="0">` per request. `<script src="/_hk/boot.js">` goes before your first script. The rest of the file is left as it is.
-- The entry page is sent with `Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'none'` and `X-Frame-Options: DENY`; add stricter rules in a `<meta http-equiv>` if you like.
+- The entry page is sent with `Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'none'` and `X-Frame-Options: DENY`; add stricter rules in a `<meta http-equiv>` if you like. Every other file the app ships is sent with `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and the same policy, so no page can be framed, not even by the app itself (all apps share one origin, so allowing same-origin framing would let one app frame another).
 - When opened at `/`, the framework changes the visible URL to `/apps/<id>/` before your code runs. Client-side routes under `/apps/<id>/...` load the entry page on reload.
 - A script, style or `fetch()` request for a file that doesn't exist returns a JSON 404; a page navigation under `/apps/<id>/` returns the entry page.
 
@@ -217,6 +217,7 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 - Turn off Blazor's own cache of boot resources in the project file, so the framework's service worker is the only cache: `<BlazorCacheBootResources>false</BlazorCacheBootResources>`. Check that your .NET version still has this property; newer versions may already leave caching to the browser.
 - Optionally add `<CompressionEnabled>false</CompressionEnabled>`: Cloudflare compresses files itself and the build skips `.br`/`.gz` files anyway.
 - Publish to a folder outside `bin/` and `obj/`, which the usual .NET `.gitignore` excludes: `dotnet publish -c Release -o ../apps/myapp-publish`, then list `apps/myapp-publish/wwwroot` in `housekey.apps.json` and commit that folder. The Cloudflare build environment has no .NET SDK.
+- Keep Git from changing the published files. The repository normalises line endings of text files, which changes the bytes of published `.js`, `.json` and `.css` files, and Blazor checks their integrity hashes, so the app then fails only after deploying. Add a line like `apps/myapp-publish/** -text` to `.gitattributes` before committing the folder (`git add --renormalize` fixes a folder committed earlier). Also check that the folder is not ignored: the root `.gitignore` ignores every folder named `dist`, so don't publish into one.
 - API URLs are root-absolute (`/api/...`), so give `HttpClient` the site origin, not the base href:
 
   ```csharp
@@ -290,4 +291,4 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 
   - On the dev server, `onAppChange()` does nothing, and an `unauthenticated` error only rejects instead of going to `/` (which would be the dev server itself).
   - Blazor's `dotnet watch` has no such proxy; use the full `npm run build` and `npm run dev` loop.
-- Testing on a real phone needs HTTPS: `wrangler dev --local-protocol https` plus a tunnel.
+- Testing on a real phone needs HTTPS: `wrangler dev --local-protocol https` plus a tunnel. The tunnel must keep the original `Host` header (or the public hostname must reach the Worker unchanged); if it rewrites `Host` to `localhost`, every write, starting with **Join**, is refused with `bad_origin`, because the `Origin` the phone sends no longer matches. Passkeys and cookies belong to the tunnel's hostname.

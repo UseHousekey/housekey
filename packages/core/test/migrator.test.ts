@@ -102,6 +102,20 @@ describe('migrate', () => {
     expect(setup.results).toEqual([{ id: 1, generated_code: null, completed_at: null }]);
   });
 
+  it('upgrades a database created by the first release without touching its data', async () => {
+    const db = await emptyDb();
+    await migrate(db, coreMigrations.slice(0, 1));
+    await env.DB.prepare("UPDATE hk_setup SET generated_code = 'ABCDEFGHJKMN' WHERE id = 1").run();
+    const secret = await env.DB.prepare("SELECT value FROM hk_meta WHERE key = 'hmac_secret'").first<{ value: string }>();
+
+    await migrate(db);
+    expect(await appliedIds()).toEqual(coreMigrations.map((m) => m.id));
+    expect(coreMigrations.length).toBeGreaterThan(1);
+    const setup = await env.DB.prepare('SELECT id, generated_code, completed_at, configured_retired_at FROM hk_setup').all();
+    expect(setup.results).toEqual([{ id: 1, generated_code: 'ABCDEFGHJKMN', completed_at: null, configured_retired_at: null }]);
+    expect(await env.DB.prepare("SELECT value FROM hk_meta WHERE key = 'hmac_secret'").first<{ value: string }>()).toEqual(secret);
+  });
+
   it('stores a 64-char hex hmac_secret (randomblob works on local D1)', async () => {
     const db = await emptyDb();
     await migrate(db);

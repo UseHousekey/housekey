@@ -40,8 +40,11 @@ export const en = {
     'Setup was reopened to recover admin access. Use the newly generated setup code. When you finish, the old passkeys and all other admin devices stop working.',
   'setup.codeLabel': 'Setup code',
   'setup.codeConfigured': 'Enter the setup code you chose when you deployed (SETUP_CODE).',
-  'setup.codeGenerated':
-    'Enter the generated setup code. It is written to the Worker logs each time this page opens (Workers Logs in the Cloudflare dashboard, or npx wrangler tail). You can also read it from the database:',
+  'setup.codeGenerated': 'Enter the generated setup code. You can find it in any of these places:',
+  'setup.findConsole': 'In the Cloudflare dashboard, open Storage & databases, then D1 SQL database, then your Housekey database, then Console, and run:',
+  'setup.findLogs':
+    'In the Cloudflare dashboard, open Workers & Pages, then your Worker, then Observability. The code is written there each time this page opens; reload this page if you don’t see it yet.',
+  'setup.findWrangler': 'With Wrangler (needs the repository on your computer and npx wrangler login; during local development the code is also printed in the terminal running wrangler dev):',
   'setup.continue': 'Continue',
   'setup.nameLabel': 'Your name',
   'setup.recoveringFor': 'Recovering admin access for {name}.',
@@ -51,7 +54,7 @@ export const en = {
   'setup.invalidCode': 'That setup code is not right.',
   'setup.rateLimited': 'Too many wrong codes. Please try again later.',
   'setup.codeTooShort': 'Your SETUP_CODE is shorter than 12 characters, so it is ignored.',
-  'setup.codePaused': 'Too many wrong attempts: the chosen setup code is paused for up to an hour. Use the generated code below.',
+  'setup.codeRetired': 'Too many wrong codes were tried, so the code you chose no longer works. Use the generated code:',
   'setup.nameRequired': 'Please enter your name.',
   'setup.passkeyFailed': 'The passkey was not created. Please try again.',
   'setup.unsupported': 'This browser cannot create passkeys. Use a recent version of Safari, Chrome, Edge or Firefox.',

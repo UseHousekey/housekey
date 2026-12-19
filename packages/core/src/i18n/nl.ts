@@ -42,8 +42,11 @@ export const nl: Partial<Record<MessageKey, string>> = {
     'De installatie is heropend om beheerderstoegang te herstellen. Gebruik de nieuw gegenereerde installatiecode. Als je klaar bent, werken de oude passkeys en alle andere beheerdersapparaten niet meer.',
   'setup.codeLabel': 'Installatiecode',
   'setup.codeConfigured': 'Vul de installatiecode in die je bij het deployen hebt gekozen (SETUP_CODE).',
-  'setup.codeGenerated':
-    'Vul de gegenereerde installatiecode in. Die wordt elke keer dat deze pagina opent in de Worker-logs gezet (Workers Logs in het Cloudflare-dashboard, of npx wrangler tail). Je kunt hem ook uit de database lezen:',
+  'setup.codeGenerated': 'Vul de gegenereerde installatiecode in. Je vindt hem op elk van deze plekken:',
+  'setup.findConsole': 'Open in het Cloudflare-dashboard Storage & databases, dan D1 SQL database, dan je Housekey-database, dan Console, en voer uit:',
+  'setup.findLogs':
+    'Open in het Cloudflare-dashboard Workers & Pages, dan je Worker, dan Observability. De code wordt daar elke keer gezet als deze pagina opent; laad deze pagina opnieuw als je hem nog niet ziet.',
+  'setup.findWrangler': 'Met Wrangler (de repository op je computer en npx wrangler login nodig; bij lokale ontwikkeling staat de code ook in de terminal waarin wrangler dev draait):',
   'setup.continue': 'Verder',
   'setup.nameLabel': 'Je naam',
   'setup.recoveringFor': 'Beheerderstoegang herstellen voor {name}.',
@@ -53,7 +56,7 @@ export const nl: Partial<Record<MessageKey, string>> = {
   'setup.invalidCode': 'Die installatiecode klopt niet.',
   'setup.rateLimited': 'Te veel verkeerde codes. Probeer het later nog eens.',
   'setup.codeTooShort': 'Je SETUP_CODE is korter dan 12 tekens en wordt daarom genegeerd.',
-  'setup.codePaused': 'Te veel foute pogingen: de gekozen installatiecode is tot een uur gepauzeerd. Gebruik de gegenereerde code hieronder.',
+  'setup.codeRetired': 'Er zijn te veel foute codes geprobeerd, dus de code die je koos werkt niet meer. Gebruik de gegenereerde code:',
   'setup.nameRequired': 'Vul je naam in.',
   'setup.passkeyFailed': 'De passkey is niet gemaakt. Probeer het opnieuw.',
   'setup.unsupported': 'Deze browser kan geen passkeys maken. Gebruik een recente versie van Safari, Chrome, Edge of Firefox.',

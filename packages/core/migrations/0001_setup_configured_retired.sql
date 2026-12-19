@@ -1,0 +1,1 @@
+ALTER TABLE `hk_setup` ADD `configured_retired_at` integer;

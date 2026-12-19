@@ -2,6 +2,7 @@
   "name": "@housekey/example-notes-app",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "description": "EXAMPLE: a Housekey app (TypeScript, Vite, plain DOM) for the notes example module.",
   "type": "module",
   "scripts": {

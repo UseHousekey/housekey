@@ -1,7 +1,8 @@
-export const API_CSP = "default-src 'none'; frame-ancestors 'none'; sandbox";
+import { APP_CSP } from '../shared';
 
-/** Baseline for app documents: blocks plugins, base-tag hijacking and framing, and keeps WebAssembly apps working. */
-export const APP_CSP = "object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+export { APP_CSP };
+
+export const API_CSP = "default-src 'none'; frame-ancestors 'none'; sandbox";
 
 export const PAGE_CSP =
   "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";

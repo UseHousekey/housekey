@@ -37,10 +37,26 @@ export function d1Db(d1: D1Database): HkDb {
   };
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Plain HTTP on a real hostname would send invite tokens in clear and use them up for nothing (the
+ * browser drops the `Secure` session cookie), so it never reaches the core: reads are redirected to
+ * HTTPS, anything else is refused. Loopback hosts stay on HTTP for `wrangler dev`. This belongs in
+ * the adapter, not the core: behind a TLS-terminating proxy a Node adapter sees `http:` for every request.
+ */
+export function plainHttpResponse(request: Request): Response | null {
+  const url = new URL(request.url);
+  if (url.protocol !== 'http:' || LOOPBACK_HOSTS.has(url.hostname) || url.hostname.endsWith('.localhost')) return null;
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 403 });
+  url.protocol = 'https:';
+  return new Response(null, { status: 308, headers: { Location: url.href, 'Cache-Control': 'no-store' } });
+}
+
 /**
  * Creates the Worker entry. Modules are checked right away, so a broken module stops the Worker
  * at startup. The core instance is built lazily on the first request of an isolate (the core then
- * runs pending migrations itself). Per request it passes the client IP from `CF-Connecting-IP` and
+ * runs pending migrations itself). Plain HTTP is redirected to HTTPS first. Per request it passes the client IP from `CF-Connecting-IP` and
  * `ctx.waitUntil`.
  */
 export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler<CloudflareEnv> {
@@ -49,6 +65,8 @@ export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler
 
   return {
     async fetch(request, env, ctx) {
+      const insecure = plainHttpResponse(request);
+      if (insecure) return insecure;
       app ??= createHousekey({
         ...options,
         db: d1Db(env.DB),

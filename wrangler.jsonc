@@ -15,5 +15,8 @@
   "d1_databases": [{ "binding": "DB", "database_name": "housekey" }],
   "vars": { "LOCALE": "en" },
   "preview_urls": false,
-  "observability": { "enabled": true }
+  // Stored request logs are off because they would record invite links (/join/<token>); the Worker's
+  // own console output, such as the generated setup code, is kept. Live logs (wrangler tail), tracing
+  // and zone analytics still show request paths to the Cloudflare account.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
 }

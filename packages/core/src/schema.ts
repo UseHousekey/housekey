@@ -169,6 +169,7 @@ export const hkSetup = sqliteTable('hk_setup', {
   id: integer('id').primaryKey(),
   generatedCode: text('generated_code'),
   completedAt: integer('completed_at'),
+  configuredRetiredAt: integer('configured_retired_at'),
 });
 
 export const schema = {
