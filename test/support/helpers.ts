@@ -1,5 +1,3 @@
-import { env } from 'cloudflare:workers';
-import { d1Db } from '@housekey/cloudflare';
 import {
   createHousekey,
   defaultRandom,
@@ -14,6 +12,10 @@ import {
   type HousekeyModule,
   type ServiceContext,
 } from '@housekey/core/internal';
+import { emptyDb } from '@housekey/test-db';
+
+/** Database access for tests: D1 in the Workers runtime, node:sqlite on Node (chosen by the Vitest project). */
+export { emptyDb, execute, queryRows } from '@housekey/test-db';
 
 export const ORIGIN = 'https://hk.test';
 
@@ -30,20 +32,6 @@ export function makeClock(start = Date.UTC(2026, 0, 1)): TestClock {
     clock.now += ms;
   };
   return clock;
-}
-
-/** Drops every framework and module table so a test starts from an empty database. */
-export async function emptyDb(): Promise<HkDb> {
-  const { results } = await env.DB.prepare(
-    "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'",
-  ).all<{ name: string; type: string }>();
-  if (results.length > 0) {
-    await env.DB.batch([
-      env.DB.prepare('PRAGMA defer_foreign_keys = on'),
-      ...results.map((r) => env.DB.prepare(`DROP ${r.type === 'view' ? 'VIEW' : 'TABLE'} "${r.name}"`)),
-    ]);
-  }
-  return d1Db(env.DB);
 }
 
 export async function migratedDb(): Promise<HkDb> {
@@ -75,6 +63,7 @@ export interface MakeCoreOptions {
   /** Static files the assets port serves, by path; everything else is a 404. */
   assets?: Record<string, string>;
   setupCode?: string;
+  setupCodeSource?: 'cloudflare' | 'server-output';
   modules?: readonly HousekeyModule[];
   /** Reuse a database (and clock) instead of a fresh one, e.g. to model a second isolate. */
   shared?: Pick<TestCore, 'svc' | 'clock'>;
@@ -94,7 +83,7 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
         return body === undefined ? new Response('asset-fallback', { status: 404 }) : new Response(body, { status: 200 });
       },
     },
-    config: { locale: options.locale ?? 'en', setupCode: options.setupCode },
+    config: { locale: options.locale ?? 'en', setupCode: options.setupCode, setupCodeSource: options.setupCodeSource },
     apps: options.apps ?? [],
     modules: options.modules ?? [],
   });

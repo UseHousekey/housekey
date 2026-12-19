@@ -2,9 +2,9 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { ADMIN_PERSIST_DIR, freePort, querySql, startWrangler, stopProcessTree, waitForServer } from './server';
+import { ADMIN_PERSIST_DIR, freePort, querySql, startServer, stopProcessTree, waitForServer } from './server';
 
-// This flow starts from an empty database, so it runs against its own wrangler dev instance.
+// This flow starts from an empty database, so it runs against its own server instance.
 let server: ChildProcess | null = null;
 let baseUrl = '';
 
@@ -13,7 +13,7 @@ test.beforeAll(async () => {
   rmSync(ADMIN_PERSIST_DIR, { recursive: true, force: true });
   const port = await freePort();
   baseUrl = `http://localhost:${port}`;
-  server = startWrangler(port, ADMIN_PERSIST_DIR, await freePort());
+  server = await startServer(port, ADMIN_PERSIST_DIR, { inspector: true });
   await waitForServer(baseUrl);
 });
 

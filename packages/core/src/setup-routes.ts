@@ -15,6 +15,7 @@ import {
   setupGlobalLimitReached,
   setupMode,
   type SetupCodeCheck,
+  type SetupMode,
 } from './services/setup';
 import { consumeChallenge, passkeyName, registrationOptions, relyingParty, storeChallenge, verifyRegistration } from './services/webauthn';
 
@@ -23,6 +24,21 @@ type Body = Record<string, unknown>;
 async function readBody(c: Context<HkEnv>): Promise<Body> {
   const body = await readJsonBody(c.req.raw);
   return body && typeof body === 'object' && !Array.isArray(body) ? (body as Body) : {};
+}
+
+/**
+ * The setup mode while setup is open, or null once it is complete. In generated mode it makes sure
+ * the code exists and logs it, so the deployer can always find it in the server or Worker logs.
+ */
+export async function openSetup(deps: CoreDeps): Promise<SetupMode | null> {
+  const { svc } = deps;
+  if (await readSetupCompleted(svc)) return null;
+  const mode = await setupMode(svc, deps.configuredSetupCode, await setupGlobalLimitReached(svc));
+  if (mode.source === 'generated') {
+    const code = await ensureGeneratedCode(svc);
+    if (code) console.log(`housekey: setup code ${formatGeneratedCode(code)}`);
+  }
+  return mode;
 }
 
 /**
@@ -43,14 +59,10 @@ export function registerSetupRoutes(app: HousekeyApp, deps: CoreDeps): void {
   }
 
   app.get('/setup', async () => {
-    if (await readSetupCompleted(svc)) return notFoundPage(locale, t);
-    const mode = await setupMode(svc, deps.configuredSetupCode, await setupGlobalLimitReached(svc));
-    if (mode.source === 'generated') {
-      const code = await ensureGeneratedCode(svc);
-      // Logged on every visit while setup is open, so the deployer can always find it in the Worker logs.
-      if (code) console.log(`housekey: setup code ${formatGeneratedCode(code)}`);
-    }
-    return setupPage(locale, t, mode, deps.setupCodeTooShort);
+    // Logs a generated code on every visit while setup is open.
+    const mode = await openSetup(deps);
+    if (!mode) return notFoundPage(locale, t);
+    return setupPage(locale, t, mode, deps.setupCodeTooShort, deps.setupCodeSource);
   });
 
   app.post('/api/setup/check', async (c) => {

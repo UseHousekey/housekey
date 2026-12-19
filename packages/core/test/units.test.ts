@@ -38,7 +38,8 @@ function streamOf(totalBytes: number, chunkSize = 4096): ReadableStream<Uint8Arr
 function jsonRequest(body: BodyInit | null, contentType: string | null = 'application/json'): Request {
   const headers = new Headers();
   if (contentType) headers.set('Content-Type', contentType);
-  return new Request('https://hk.test/api/x', { method: 'POST', headers, body });
+  // Node's fetch requires `duplex` for a streamed body; workerd ignores it.
+  return new Request('https://hk.test/api/x', { method: 'POST', headers, body, duplex: 'half' } as RequestInit);
 }
 
 async function codeOf(promise: Promise<unknown>): Promise<[number, string]> {
@@ -73,7 +74,8 @@ describe('readJsonBody', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': '2' },
       body: streamOf(70000),
-    });
+      duplex: 'half',
+    } as RequestInit);
     expect(await codeOf(readJsonBody(request))).toEqual([413, 'payload_too_large']);
   });
 

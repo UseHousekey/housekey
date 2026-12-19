@@ -135,13 +135,13 @@ When a daily limit is reached, the instance stops answering until the next day (
 
 These files and folders belong to your instance; everything else is the framework:
 
-- `src/worker.ts`: the modules to load;
+- `src/worker.ts` (Cloudflare) and `src/server.ts` (Node): the modules to load, the same list in both;
 - `housekey.apps.json`: the app folder to include (usually one);
 - `apps/<name>`: your apps, one npm workspace each (every workspace there with a `build` script is built by `npm run build`);
 - `modules/<name>`: your modules, one npm workspace each, with tests in `modules/<name>/test`;
 - `.dev.vars`: local settings such as `SETUP_CODE` (not committed).
 
-Run `npm install` after adding a workspace, and commit the updated `package-lock.json`: the deploy build installs exactly what the lockfile lists. Out of the box the instance runs the example notes app and module. To drop them, remove `notes` from `src/worker.ts` and its entry from `housekey.apps.json` (and `@housekey/example-notes-module` from `dependencies` in `package.json`); keep the `examples/` folder, because the framework's own tests use it. See the [app contract](docs/app-contract.md) and the [module contract](docs/module-contract.md).
+Run `npm install` after adding a workspace, and commit the updated `package-lock.json`: the deploy build installs exactly what the lockfile lists. Out of the box the instance runs the example notes app and module. To drop them, remove `notes` from `src/worker.ts` and `src/server.ts` and its entry from `housekey.apps.json` (and `@housekey/example-notes-module` from `dependencies` in `package.json`); keep the `examples/` folder, because the framework's own tests use it. See the [app contract](docs/app-contract.md) and the [module contract](docs/module-contract.md).
 
 Apps whose build needs something other than Node, such as Blazor WebAssembly (.NET), must be published on your computer and the output committed, because the Cloudflare build has only Node. Exclude that folder from line-ending normalisation in `.gitattributes` (`apps/myapp-publish/** -text`), or the deployed files no longer match Blazor's integrity hashes, and don't publish into a folder named `dist`, which `.gitignore` excludes. The [app contract](docs/app-contract.md#blazor-webassembly) has the details.
 

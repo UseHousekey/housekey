@@ -21,18 +21,23 @@
     "build:test": "npm run build:admin && npm run build:apps && node packages/build/bin/housekey-build.mjs --config test/housekey.apps.json --out dist/test/assets --registry test/generated/registry.ts",
     "dev": "npm run build && wrangler dev",
     "deploy": "npm run build && wrangler deploy",
+    "build:node": "npm run build:admin && npm run build:apps && node packages/build/bin/housekey-build.mjs && node scripts/build-server.mjs",
+    "start:node": "node --disable-warning=ExperimentalWarning dist/server/server.mjs",
     "pretypecheck": "npm run build:registry",
-    "typecheck": "tsc -p packages/core && tsc -p packages/cloudflare && tsc -p packages/client && tsc -p packages/client/test/consumer && tsc -p packages/admin-ui && tsc -p packages/build && tsc -p packages/build/runtime && tsc -p packages/build/runtime/tsconfig.sw.json && npm run typecheck --workspaces --if-present && tsc -p e2e && tsc -p .",
+    "typecheck": "tsc -p packages/core && tsc -p packages/cloudflare && tsc -p packages/node && tsc -p packages/client && tsc -p packages/client/test/consumer && tsc -p packages/admin-ui && tsc -p packages/build && tsc -p packages/build/runtime && tsc -p packages/build/runtime/tsconfig.sw.json && npm run typecheck --workspaces --if-present && tsc -p e2e && tsc -p .",
     "pretest": "npm run build:test",
     "test": "vitest run",
-    "e2e": "playwright test",
+    "e2e": "npm run e2e:cloudflare && npm run e2e:node",
+    "e2e:cloudflare": "playwright test",
+    "e2e:node": "playwright test --config playwright.node.config.ts",
     "db:generate": "drizzle-kit generate --config packages/core/drizzle.config.ts && node scripts/bundle-migrations.mjs",
     "seed:local": "node scripts/seed-local.mjs"
   },
   "dependencies": {
     "@housekey/cloudflare": "file:packages/cloudflare",
     "@housekey/core": "file:packages/core",
-    "@housekey/example-notes-module": "file:examples/modules/notes"
+    "@housekey/example-notes-module": "file:examples/modules/notes",
+    "@housekey/node": "file:packages/node"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.0",
@@ -40,6 +45,7 @@
     "@playwright/test": "1.66.1",
     "@types/node": "24.19.5",
     "drizzle-kit": "0.31.11",
+    "esbuild": "0.28.2",
     "typescript": "7.1.2",
     "vitest": "5.1.2",
     "wrangler": "4.176.0"

@@ -1,6 +1,6 @@
 # Module contract
 
-A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects passed to the framework in your instance's `src/worker.ts`. Your own modules go in `modules/<name>`, one npm workspace each. The repository ships one example module, `examples/modules/notes`.
+A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects passed to the framework in your instance's `src/worker.ts` (Cloudflare) and `src/server.ts` (Node), which load the same list. Your own modules go in `modules/<name>`, one npm workspace each. The repository ships one example module, `examples/modules/notes`.
 
 ## Trust model
 
@@ -60,7 +60,7 @@ interface ModuleContext {
 - **`permissions`**: the permissions the module defines, shown in the admin role editor grouped under the module's `name`. Ids match `^[a-z0-9][a-z0-9._:-]{0,63}$`, start with `<id>.` and are unique. Every permission needs a description. Localised texts need an `en` entry, which is the fallback; the admin sees the instance locale.
 - **`person`**: who the request acts for. While the admin views the app as someone, this is the viewed person, with their permissions and settings.
 - **`viewAs`**: `true` while the admin views the app as `person`. Writes are already blocked (see below); use it to skip side effects such as "last read" markers in GET handlers.
-- **`db`**: `db.orm` is a Drizzle SQLite database (async API); `db.batch([...])` runs several statements atomically. Check whether a write hit a row with `RETURNING`, not with driver-specific result metadata. A `select` inside `db.batch` must not return two columns with the same name (for example `id` from two joined tables): alias them, or Cloudflare D1 merges them.
+- **`db`**: `db.orm` is a Drizzle SQLite database (async API); `db.batch([...])` runs several statements atomically. Interactive transactions (`db.orm.transaction`) are not available on any platform; use `db.batch`. Check whether a write hit a row with `RETURNING`, not with driver-specific result metadata. A `select` inside `db.batch` must not return two columns with the same name (for example `id` from two joined tables): alias them, or Cloudflare D1 merges them.
 - **`readJson()`**: requires `Content-Type: application/json` (415 otherwise), enforces the size limit (default 64 KB, 413 above it, counted while reading so a missing or wrong `Content-Length` doesn't help) and parses the body (400 `invalid_body` if it isn't JSON). Let its errors propagate: the framework turns them into those 400, 413 and 415 responses. The parsed value can be anything JSON allows, `null` included, so check its shape. Some clients escape every non-ASCII character as `\uXXXX` (six bytes each), so leave room for that when you derive `maxBytes` from a limit in characters or UTF-8 bytes. Non-JSON bodies are the module's own responsibility.
 - **`waitUntil()`**: run work after the response is sent.
 - **`json()`**: a JSON response; framework security headers are added to every module response. Responses are per person: never mark them `Cache-Control: public`.
@@ -153,7 +153,7 @@ export const notes: HousekeyModule = {
 };
 ```
 
-Modules are wired up in `src/worker.ts`:
+Modules are wired up in `src/worker.ts`, and the same list in `src/server.ts` for the Node server (a test checks that the two match):
 
 ```ts
 import { createWorker } from '@housekey/cloudflare';
@@ -163,4 +163,4 @@ import { apps } from './generated/registry';
 export default createWorker({ apps, modules: [notes] });
 ```
 
-To add your own module, put it in `modules/<name>` with its own `package.json` (run `npm install` once so the workspace is linked), import it in `src/worker.ts`, add it to the `modules` list and deploy. Removing a module leaves its tables in place; roles that still grant its permissions show them in the role editor as "not declared by a module".
+To add your own module, put it in `modules/<name>` with its own `package.json` (run `npm install` once so the workspace is linked), import it in `src/worker.ts` and `src/server.ts`, add it to the `modules` list in both and deploy. Removing a module leaves its tables in place; roles that still grant its permissions show them in the role editor as "not declared by a module".

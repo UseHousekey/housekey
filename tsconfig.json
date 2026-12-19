@@ -12,6 +12,9 @@
     "paths": {
       "@housekey/test-support": [
         "./test/support/module-testing.ts"
+      ],
+      "@housekey/test-db": [
+        "./test/support/db-d1.ts"
       ]
     }
   },
@@ -20,6 +23,7 @@
     "test",
     "packages/core/test",
     "packages/cloudflare/test",
+    "packages/node/test",
     "examples/modules/*/test",
     "modules/*/test",
     "vitest.config.ts",

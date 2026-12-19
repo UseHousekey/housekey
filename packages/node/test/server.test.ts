@@ -1,0 +1,385 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { connect, createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { sql } from 'drizzle-orm';
+import { defaultRandom, hkSetup, invites, people, SESSION_COOKIE, type HousekeyModule } from '@housekey/core/internal';
+import { createNodeServer, type NodeServer } from '../src/server';
+import { ConfigError } from '../src/config';
+import { openDatabase, sqliteDb } from '../src/db';
+
+const ORIGIN = 'https://home.example.com';
+
+let dir: string;
+let assetsDir: string;
+let servers: NodeServer[];
+let warn: MockInstance<typeof console.warn>;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'hk-node-server-'));
+  assetsDir = join(dir, 'assets');
+  mkdirSync(join(assetsDir, '_hk'), { recursive: true });
+  writeFileSync(join(assetsDir, '_headers'), '/*\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n');
+  writeFileSync(join(assetsDir, '_hk/hk.css'), 'body{}');
+  writeFileSync(join(dir, 'secret.txt'), 'SECRET');
+  servers = [];
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(async () => {
+  for (const server of servers) await server.close({ drainMs: 100 });
+  warn.mockRestore();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function server(env: Record<string, string> = {}, modules: HousekeyModule[] = []): NodeServer {
+  const s = createNodeServer({ modules, env: { PUBLIC_ORIGIN: ORIGIN, DATABASE_PATH: join(dir, 'data/housekey.db'), ASSETS_DIR: assetsDir, PORT: '0', ...env } });
+  servers.push(s);
+  return s;
+}
+
+function checkSetupCode(s: NodeServer, peer: string, headers: Record<string, string> = {}): Promise<Response> {
+  return s.handle(
+    new Request('http://housekey:8787/api/setup/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: ORIGIN, ...headers },
+      body: JSON.stringify({ code: 'WRONGWRONGWRONG' }),
+    }),
+    peer,
+  );
+}
+
+async function errorCode(res: Response): Promise<string> {
+  return ((await res.json()) as { error: string }).error;
+}
+
+/** Runs the core's migrations through a first request, then marks setup complete in the server's database file. */
+async function completeSetup(s: NodeServer): Promise<void> {
+  await s.handle(new Request('http://housekey:8787/api/me'), '203.0.113.7');
+  const database = openDatabase(s.config.databasePath);
+  await sqliteDb(database).orm.update(hkSetup).set({ completedAt: Date.now(), generatedCode: null });
+  database.close();
+}
+
+/** Returns a session cookie for a new person, who joins with an invite. */
+async function signIn(s: NodeServer, base: string): Promise<string> {
+  await completeSetup(s);
+  const database = openDatabase(s.config.databasePath);
+  const svc = { db: sqliteDb(database), clock: Date.now, random: defaultRandom };
+  const person = await people.createPerson(svc, { name: 'Alice' });
+  const invite = await invites.createInvite(svc, person.id);
+  database.close();
+  const joined = await fetch(`${base}/join/${invite.token}`, { method: 'POST', headers: { Origin: ORIGIN }, redirect: 'manual' });
+  expect(joined.status).toBe(303);
+  const cookie = joined.headers.get('Set-Cookie')!;
+  expect(cookie).toMatch(new RegExp(`^${SESSION_COOKIE}=.*; Secure`));
+  return cookie.split(';')[0]!;
+}
+
+describe('createNodeServer', () => {
+  it('refuses to start without PUBLIC_ORIGIN', () => {
+    expect(() => createNodeServer({ env: { DATABASE_PATH: join(dir, 'x.db'), ASSETS_DIR: assetsDir } })).toThrow(ConfigError);
+  });
+
+  it('refuses to start without the static files', () => {
+    expect(() => server({ ASSETS_DIR: join(dir, 'missing') })).toThrow(/Run the build first/);
+  });
+
+  it('rebuilds the request URL from PUBLIC_ORIGIN, so the Origin check passes behind a TLS proxy', async () => {
+    const s = server();
+    expect(await errorCode(await checkSetupCode(s, '203.0.113.7'))).toBe('forbidden');
+    const wrongOrigin = await checkSetupCode(s, '203.0.113.7', { Origin: 'http://housekey:8787' });
+    expect(await errorCode(wrongOrigin)).toBe('bad_origin');
+  });
+
+  it('never takes the origin from X-Forwarded-Host or X-Forwarded-Proto', async () => {
+    const s = server({ TRUSTED_PROXIES: '10.0.0.0/8' });
+    const spoofed = await checkSetupCode(s, '10.0.0.2', { Origin: 'http://evil.example', 'X-Forwarded-Host': 'evil.example', 'X-Forwarded-Proto': 'http' });
+    expect(await errorCode(spoofed)).toBe('bad_origin');
+    const page = await s.handle(new Request('http://housekey:8787/', { headers: { 'X-Forwarded-Host': 'evil.example' }, redirect: 'manual' }), '10.0.0.2');
+    expect(page.headers.get('Location')).toBe('/setup');
+  });
+
+  it('keeps the configured host for a path that looks like another host', async () => {
+    const s = server();
+    const res = await s.handle(new Request('http://housekey:8787//evil.example/api/setup/check', { method: 'POST', headers: { Origin: 'https://evil.example' } }), '203.0.113.7');
+    expect(await errorCode(res)).toBe('bad_origin');
+    const ok = await s.handle(new Request('http://housekey:8787//evil.example/api/setup/check', { method: 'POST', headers: { Origin: ORIGIN } }), '203.0.113.7');
+    expect(await errorCode(ok)).not.toBe('bad_origin');
+  });
+
+  it('counts rate limits per socket address when the peer is not a trusted proxy, however X-Forwarded-For varies', async () => {
+    const s = server();
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await checkSetupCode(s, '203.0.113.7', { 'X-Forwarded-For': `198.51.100.${i}` })).status);
+    expect(statuses.slice(0, 10)).toEqual(Array(10).fill(403));
+    expect(statuses[10]).toBe(429);
+  });
+
+  it('counts rate limits per forwarded client behind a trusted proxy', async () => {
+    const s = server({ TRUSTED_PROXIES: '172.16.0.0/12' });
+    for (let i = 0; i < 12; i++) {
+      expect((await checkSetupCode(s, '::ffff:172.18.0.2', { 'X-Forwarded-For': `198.51.100.${i}` })).status).toBe(403);
+    }
+    const sameClient: number[] = [];
+    for (let i = 0; i < 11; i++) sameClient.push((await checkSetupCode(s, '172.18.0.2', { 'X-Forwarded-For': `1.2.3.${i}, 203.0.113.9` })).status);
+    expect(sameClient[10]).toBe(429);
+  });
+
+  it('serves static files through the core and answers unknown files with 404', async () => {
+    const s = server();
+    await completeSetup(s);
+    const css = await s.handle(new Request('http://housekey:8787/_hk/hk.css'), '203.0.113.7');
+    expect(css.status).toBe(200);
+    expect(css.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(await css.text()).toBe('body{}');
+    for (const path of ['/_hk/missing.js', '/_headers', '/%2e%2e/secret.txt', '/..%2fsecret.txt']) {
+      const res = await s.handle(new Request(`http://housekey:8787${path}`), '203.0.113.7');
+      expect(res.status, path).toBe(404);
+      expect(await res.text(), path).not.toContain('SECRET');
+    }
+  });
+
+  it('logs a generated setup code, never a configured one', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await server().handle(new Request('http://housekey:8787/setup'), '203.0.113.7');
+      expect(log.mock.calls.flat().join('\n')).toMatch(/housekey: setup code [A-Z0-9-]+/);
+      log.mockClear();
+      const configured = 'correct-horse-battery-staple';
+      const res = await server({ DATABASE_PATH: join(dir, 'other.db'), SETUP_CODE: configured }).handle(new Request('http://housekey:8787/setup'), '203.0.113.7');
+      expect(res.status).toBe(200);
+      expect(log.mock.calls.flat().join('\n')).not.toContain(configured);
+      expect(log.mock.calls.flat().join('\n')).not.toMatch(/setup code/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+describe('warnings for a likely misconfiguration', () => {
+  const warnings = () => warn.mock.calls.map((c) => String(c[0]));
+
+  it('warns at startup when PUBLIC_ORIGIN is set without TRUSTED_PROXIES', () => {
+    server();
+    expect(warnings().filter((w) => w.includes('TRUSTED_PROXIES is not set'))).toHaveLength(1);
+    warn.mockClear();
+    server({ DATABASE_PATH: join(dir, 'other.db'), TRUSTED_PROXIES: '10.0.0.0/8' });
+    expect(warnings()).toEqual([]);
+  });
+
+  it('warns about a catch-all TRUSTED_PROXIES entry', () => {
+    server({ TRUSTED_PROXIES: '0.0.0.0/0' });
+    expect(warnings().some((w) => w.includes('TRUSTED_PROXIES contains 0.0.0.0/0, which trusts every address'))).toBe(true);
+  });
+
+  it('warns once per peer that sends X-Forwarded-For without being trusted, for at most five peers', async () => {
+    const s = server({ TRUSTED_PROXIES: '10.0.0.0/8' });
+    const xff = (peer: string) => s.handle(new Request('http://housekey:8787/_hk/hk.css', { headers: { 'X-Forwarded-For': '198.51.100.1' } }), peer);
+    await xff('203.0.113.1');
+    await xff('203.0.113.1');
+    await xff('10.0.0.2');
+    expect(warnings().filter((w) => w.includes('ignored X-Forwarded-For'))).toEqual([
+      'housekey: ignored X-Forwarded-For from 203.0.113.1; if that is your reverse proxy, add it to TRUSTED_PROXIES',
+    ]);
+    for (let i = 2; i <= 7; i++) await xff(`203.0.113.${i}`);
+    expect(warnings().filter((w) => w.includes('ignored X-Forwarded-For'))).toHaveLength(5);
+  });
+
+  it('warns once when browsers send an Origin other than PUBLIC_ORIGIN, and still refuses them', async () => {
+    const s = server({ TRUSTED_PROXIES: '10.0.0.0/8' });
+    for (let i = 0; i < 2; i++) {
+      const res = await checkSetupCode(s, '203.0.113.7', { Origin: 'https://other.example' });
+      expect(res.status).toBe(403);
+      expect(await errorCode(res)).toBe('bad_origin');
+    }
+    await checkSetupCode(s, '203.0.113.7');
+    expect(warnings()).toEqual([
+      'housekey: a browser sent Origin https://other.example but PUBLIC_ORIGIN is https://home.example.com; its requests are refused. If people open Housekey at https://other.example, set PUBLIC_ORIGIN to it',
+    ]);
+  });
+});
+
+describe('the setup page on Node', () => {
+  it('points to the server output, not the Cloudflare dashboard', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const page = await (await server().handle(new Request('http://housekey:8787/setup'), '203.0.113.7')).text();
+      expect(page).toContain('docker logs');
+      expect(page).not.toContain('Cloudflare');
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+describe('the listening server', () => {
+  it('prints the setup code at startup while setup is not finished, the same code /setup accepts', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const first = server();
+      await first.listen();
+      const lines = log.mock.calls.map((c) => String(c[0]));
+      expect(lines).toContain('housekey: setup is not finished: open https://home.example.com/setup');
+      const code = lines.find((l) => l.startsWith('housekey: setup code '));
+      expect(code).toBeDefined();
+      log.mockClear();
+      await first.handle(new Request('http://housekey:8787/setup'), '203.0.113.7');
+      expect(log.mock.calls.map((c) => String(c[0]))).toContain(code);
+
+      await completeSetup(first);
+      await first.close({ drainMs: 0 });
+      log.mockClear();
+      await server().listen();
+      expect(log.mock.calls.flat().join('\n')).not.toMatch(/setup code|\/setup/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('never prints a configured setup code at startup', async () => {
+    const configured = 'correct-horse-battery-staple';
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await server({ SETUP_CODE: configured }).listen();
+      const output = log.mock.calls.flat().join('\n');
+      expect(output).toContain('/setup');
+      expect(output).not.toContain(configured);
+      expect(output).not.toMatch(/setup code/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('can listen again after the port was taken', async () => {
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+    const { port } = blocker.address() as AddressInfo;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const s = server({ PORT: String(port), HOST: '127.0.0.1' });
+      await expect(s.listen()).rejects.toMatchObject({ code: 'EADDRINUSE' });
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      expect((await s.listen()).port).toBe(port);
+    } finally {
+      log.mockRestore();
+      blocker.close();
+    }
+  });
+
+  it('abandons background work that never finishes shortly after the drain, then closes the database', async () => {
+    const stuck: HousekeyModule = {
+      id: 'stuck',
+      name: 'Stuck',
+      permissions: [],
+      migrations: [],
+      routes(r) {
+        r.post('/', { permission: 'signed-in' }, (c) => {
+          c.waitUntil(new Promise<void>(() => {}));
+          return c.json({ ok: true });
+        });
+      },
+    };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const s = server({}, [stuck]);
+      const { port } = await s.listen();
+      const base = `http://127.0.0.1:${port}`;
+      const cookie = await signIn(s, base);
+      const res = await fetch(`${base}/api/stuck`, { method: 'POST', headers: { Origin: ORIGIN, Cookie: cookie, 'Content-Type': 'application/json' }, body: '{}' });
+      expect(res.status).toBe(200);
+      const started = Date.now();
+      await s.close({ drainMs: 50 });
+      expect(Date.now() - started).toBeLessThan(2_000);
+      expect(warn.mock.calls.map((c) => String(c[0]))).toContain('housekey: 1 tasks still running at shutdown were abandoned');
+      const after = await s.handle(new Request('http://housekey:8787/api/me', { headers: { Cookie: cookie } }), '203.0.113.7');
+      expect(after.status).toBe(500);
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  it('refuses raw traversal request lines', async () => {
+    const s = server();
+    await completeSetup(s);
+    const { port } = await s.listen();
+    for (const target of ['/../secret.txt', '/..\\secret.txt', '/_hk/..%2f..%2fsecret.txt', '/%2e%2e/%2e%2e/secret.txt']) {
+      const response = await new Promise<string>((resolve, reject) => {
+        let data = '';
+        const socket = connect(port, '127.0.0.1', () => socket.write(`GET ${target} HTTP/1.1\r\nHost: housekey\r\nConnection: close\r\n\r\n`));
+        socket.on('data', (d) => (data += d.toString()));
+        socket.on('end', () => resolve(data));
+        socket.on('error', reject);
+      });
+      expect(response, target).toMatch(/^HTTP\/1\.1 (400|404)/);
+      expect(response, target).not.toContain('SECRET');
+    }
+  });
+
+  it('on SIGTERM stops accepting, finishes requests in flight, waits for background work, then closes the database', async () => {
+    let finishWork!: () => void;
+    let finishRequest!: () => void;
+    let startRequest!: () => void;
+    const requestStarted = new Promise<void>((resolve) => (startRequest = resolve));
+    const slow: HousekeyModule = {
+      id: 'slow',
+      name: 'Slow',
+      permissions: [],
+      migrations: [{ id: '0001_init', sql: 'CREATE TABLE slow_done (at INTEGER NOT NULL)' }],
+      routes(r) {
+        r.post('/', { permission: 'signed-in' }, (c) => {
+          c.waitUntil(
+            new Promise<void>((resolve) => (finishWork = resolve)).then(async () => {
+              await c.db.orm.run(sql`INSERT INTO slow_done (at) VALUES (1)`);
+            }),
+          );
+          return c.json({ ok: true });
+        });
+        r.get('/wait', { permission: 'signed-in' }, async (c) => {
+          startRequest();
+          await new Promise<void>((resolve) => (finishRequest = resolve));
+          return c.json({ waited: true });
+        });
+      },
+    };
+    const s = server({}, [slow]);
+    const before = process.listeners('SIGTERM');
+    const { port } = await s.listen();
+    const added = process.listeners('SIGTERM').filter((l) => !before.includes(l));
+    expect(added).toHaveLength(1);
+    const base = `http://127.0.0.1:${port}`;
+    expect((await fetch(`${base}/_hk/hk.css`)).status).toBe(200);
+    const cookie = await signIn(s, base);
+    const res = await fetch(`${base}/api/slow`, { method: 'POST', headers: { Origin: ORIGIN, Cookie: cookie, 'Content-Type': 'application/json' }, body: '{}' });
+    expect(res.status).toBe(200);
+    const inFlight = fetch(`${base}/api/slow/wait`, { headers: { Cookie: cookie } });
+    await requestStarted;
+
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    added[0]!('SIGTERM');
+    const closed = s.close();
+    let done = false;
+    void closed.then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(done).toBe(false);
+    await expect(fetch(`${base}/_hk/hk.css`)).rejects.toThrow();
+
+    finishRequest();
+    const waited = await inFlight;
+    expect(waited.status).toBe(200);
+    expect(await waited.json()).toEqual({ waited: true });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(done).toBe(false);
+    finishWork();
+    await closed;
+    expect(log).toHaveBeenCalledWith('housekey: SIGTERM received, shutting down');
+    log.mockRestore();
+    expect(process.listeners('SIGTERM')).toEqual(before);
+    const check = openDatabase(s.config.databasePath);
+    expect(check.prepare('SELECT count(*) AS n FROM slow_done').get()).toEqual({ n: 1 });
+    check.close();
+  });
+});

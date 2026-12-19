@@ -15,7 +15,7 @@ import { coreMigrations } from './migrations.generated';
 import { moduleMigrations, registerModuleRoutes, validateModules, type HousekeyModule, type ModuleSummary, describeModules } from './modules';
 import { resolveLocale, translator, type Translate } from './i18n';
 import { errorPage, gonePage, isInAppBrowser, joinPage, noAppPage, welcomePage } from './pages';
-import { registerSetupRoutes } from './setup-routes';
+import { openSetup, registerSetupRoutes } from './setup-routes';
 import type { ServiceContext } from './services/context';
 import { SingleAdminError, ValidationError } from './services/errors';
 import { findValidInvite, redeemInvite } from './services/invites';
@@ -46,6 +46,8 @@ export interface HousekeyConfig {
    * and never used to recover an instance that was set up before.
    */
   setupCode?: string;
+  /** Where the setup page tells the owner to find a generated setup code; `cloudflare` by default. */
+  setupCodeSource?: 'cloudflare' | 'server-output';
 }
 
 export interface HousekeyOptions {
@@ -108,6 +110,7 @@ export interface CoreDeps {
   configuredSetupCode: string | null;
   /** A `SETUP_CODE` was given but is too short to be used. */
   setupCodeTooShort: boolean;
+  setupCodeSource: 'cloudflare' | 'server-output';
   assets: AssetFetcher;
   /** Modules and their declared permissions, in the instance locale. */
   modules: ModuleSummary[];
@@ -224,6 +227,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     setup,
     configuredSetupCode: configuredSetupCode(options.config?.setupCode),
     setupCodeTooShort: (options.config?.setupCode?.trim() ?? '') !== '' && configuredSetupCode(options.config?.setupCode) === null,
+    setupCodeSource: options.config?.setupCodeSource ?? 'cloudflare',
     assets: options.assets,
     modules: describeModules(modules, locale),
     auth,
@@ -448,5 +452,23 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
 
   app.all('*', (c) => options.assets.fetch(c.req.raw));
 
+  setupAnnouncers.set(app, async () => {
+    await runMigrations();
+    return (await openSetup(deps)) !== null;
+  });
   return app;
+}
+
+const setupAnnouncers = new WeakMap<HousekeyApp, () => Promise<boolean>>();
+
+/**
+ * For adapters whose process starts once and runs for long (Node): runs pending migrations and,
+ * while setup is not finished, logs the generated setup code exactly as opening `/setup` does, so
+ * the owner finds it in the output right after startup. A configured `SETUP_CODE` is never logged.
+ * Resolves whether setup is still open.
+ */
+export function announceSetup(app: HousekeyApp): Promise<boolean> {
+  const announce = setupAnnouncers.get(app);
+  if (!announce) throw new Error('announceSetup needs an app made by createHousekey');
+  return announce();
 }

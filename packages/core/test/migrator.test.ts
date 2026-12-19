@@ -1,7 +1,4 @@
-import { env } from 'cloudflare:workers';
-import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { createWorker, type CloudflareEnv } from '@housekey/cloudflare';
 import {
   coreMigrations,
   createHousekey,
@@ -13,7 +10,7 @@ import {
   type HkDb,
   type Migration,
 } from '@housekey/core/internal';
-import { emptyDb } from '../../../test/support/helpers';
+import { emptyDb, execute, queryRows } from '../../../test/support/helpers';
 
 const testMigration: Migration = {
   id: 'test/0001_counter',
@@ -23,13 +20,18 @@ INSERT INTO test_counter (note) VALUES ('applied');`,
 };
 
 async function tableNames(): Promise<string[]> {
-  const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all<{ name: string }>();
+  const results = await queryRows<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
   return results.map((r) => r.name);
 }
 
 async function appliedIds(): Promise<string[]> {
-  const { results } = await env.DB.prepare('SELECT id FROM hk_migrations ORDER BY id').all<{ id: string }>();
+  const results = await queryRows<{ id: string }>('SELECT id FROM hk_migrations ORDER BY id');
   return results.map((r) => r.id);
+}
+
+async function hmacSecret(): Promise<string | undefined> {
+  const rows = await queryRows<{ value: string }>("SELECT value FROM hk_meta WHERE key = 'hmac_secret'");
+  return rows[0]?.value;
 }
 
 /**
@@ -98,28 +100,26 @@ describe('migrate', () => {
       expect(tables).toContain(t);
     }
     expect(await appliedIds()).toEqual(coreMigrations.map((m) => m.id));
-    const setup = await env.DB.prepare('SELECT id, generated_code, completed_at FROM hk_setup').all();
-    expect(setup.results).toEqual([{ id: 1, generated_code: null, completed_at: null }]);
+    expect(await queryRows('SELECT id, generated_code, completed_at FROM hk_setup')).toEqual([{ id: 1, generated_code: null, completed_at: null }]);
   });
 
   it('upgrades a database created by the first release without touching its data', async () => {
     const db = await emptyDb();
     await migrate(db, coreMigrations.slice(0, 1));
-    await env.DB.prepare("UPDATE hk_setup SET generated_code = 'ABCDEFGHJKMN' WHERE id = 1").run();
-    const secret = await env.DB.prepare("SELECT value FROM hk_meta WHERE key = 'hmac_secret'").first<{ value: string }>();
+    await execute("UPDATE hk_setup SET generated_code = 'ABCDEFGHJKMN' WHERE id = 1");
+    const secret = await hmacSecret();
 
     await migrate(db);
     expect(await appliedIds()).toEqual(coreMigrations.map((m) => m.id));
     expect(coreMigrations.length).toBeGreaterThan(1);
-    const setup = await env.DB.prepare('SELECT id, generated_code, completed_at, configured_retired_at FROM hk_setup').all();
-    expect(setup.results).toEqual([{ id: 1, generated_code: 'ABCDEFGHJKMN', completed_at: null, configured_retired_at: null }]);
-    expect(await env.DB.prepare("SELECT value FROM hk_meta WHERE key = 'hmac_secret'").first<{ value: string }>()).toEqual(secret);
+    expect(await queryRows('SELECT id, generated_code, completed_at, configured_retired_at FROM hk_setup')).toEqual([{ id: 1, generated_code: 'ABCDEFGHJKMN', completed_at: null, configured_retired_at: null }]);
+    expect(await hmacSecret()).toBe(secret);
   });
 
-  it('stores a 64-char hex hmac_secret (randomblob works on local D1)', async () => {
+  it('stores a 64-char hex hmac_secret (randomblob works on the database)', async () => {
     const db = await emptyDb();
     await migrate(db);
-    const { results } = await env.DB.prepare("SELECT value FROM hk_meta WHERE key = 'hmac_secret'").all<{ value: string }>();
+    const results = await queryRows<{ value: string }>("SELECT value FROM hk_meta WHERE key = 'hmac_secret'");
     expect(results).toHaveLength(1);
     expect(results[0]!.value).toMatch(/^[0-9a-f]{64}$/);
   });
@@ -127,9 +127,9 @@ describe('migrate', () => {
   it('is a no-op when everything is applied', async () => {
     const db = await emptyDb();
     await migrate(db);
-    const before = await env.DB.prepare("SELECT value FROM hk_meta WHERE key = 'hmac_secret'").first<string>('value');
+    const before = await hmacSecret();
     await migrate(db);
-    const after = await env.DB.prepare("SELECT value FROM hk_meta WHERE key = 'hmac_secret'").first<string>('value');
+    const after = await hmacSecret();
     expect(after).toBe(before);
   });
 
@@ -140,9 +140,7 @@ describe('migrate', () => {
     expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
     expect(db.uniqueRejections).toBeGreaterThanOrEqual(1);
     expect(await appliedIds()).toEqual([...coreMigrations.map((m) => m.id), testMigration.id].sort());
-    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM test_counter').first('n')).toBe(1);
-    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM hk_meta').first('n')).toBe(1);
-    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM hk_setup').first('n')).toBe(1);
+    for (const table of ['test_counter', 'hk_meta', 'hk_setup']) expect(await queryRows(`SELECT COUNT(*) AS n FROM ${table}`)).toEqual([{ n: 1 }]);
   });
 
   it('rolls back a failing migration completely and names it', async () => {
@@ -180,67 +178,6 @@ describe('createMigrationGate', () => {
     await expect(gate()).resolves.toBeUndefined();
     await gate();
     expect(runs).toBe(2);
-  });
-});
-
-describe('migration failure through the Worker', () => {
-  it('answers 500 internal, then succeeds on the next request', async () => {
-    await emptyDb();
-    let failNextBatch = true;
-    const flakyDb = new Proxy(env.DB, {
-      get(target, prop) {
-        if (prop === 'batch' && failNextBatch) {
-          failNextBatch = false;
-          return () => Promise.reject(new Error('simulated D1 outage'));
-        }
-        const value = Reflect.get(target, prop) as unknown;
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
-    const worker = createWorker();
-    const testEnv: CloudflareEnv = { DB: flakyDb, ASSETS: env.ASSETS, LOCALE: 'en' };
-
-    const ctx1 = createExecutionContext();
-    const first = await worker.fetch!(new Request('https://hk.test/api/me') as never, testEnv, ctx1);
-    await waitOnExecutionContext(ctx1);
-    expect(first.status).toBe(500);
-    expect(await first.json()).toEqual({ error: 'internal' });
-    expect(first.headers.get('X-Content-Type-Options')).toBe('nosniff');
-    expect(first.headers.get('Cache-Control')).toBe('private, no-store');
-    expect(first.headers.get('Vary')).toMatch(/\bCookie\b/);
-    expect(first.headers.get('Content-Security-Policy')).toBe("default-src 'none'; frame-ancestors 'none'; sandbox");
-    expect(await tableNames()).not.toContain('hk_person');
-
-    const ctx2 = createExecutionContext();
-    const second = await worker.fetch!(new Request('https://hk.test/api/me') as never, testEnv, ctx2);
-    await waitOnExecutionContext(ctx2);
-    expect(second.status).toBe(503);
-    expect(await second.json()).toEqual({ error: 'setup_required' });
-    expect(await appliedIds()).toEqual(coreMigrations.map((m) => m.id));
-  });
-
-  it('answers a failing first navigation with the HTML error page, then recovers', async () => {
-    await emptyDb();
-    let failNextBatch = true;
-    const flakyDb = new Proxy(env.DB, {
-      get(target, prop) {
-        if (prop === 'batch' && failNextBatch) {
-          failNextBatch = false;
-          return () => Promise.reject(new Error('simulated D1 outage'));
-        }
-        const value = Reflect.get(target, prop) as unknown;
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
-    const worker = createWorker();
-    const testEnv: CloudflareEnv = { DB: flakyDb, ASSETS: env.ASSETS, LOCALE: 'en' };
-    const first = await worker.fetch!(new Request('https://hk.test/', { headers: { Accept: 'text/html' } }) as never, testEnv, createExecutionContext());
-    expect(first.status).toBe(500);
-    expect(first.headers.get('Content-Type')).toMatch(/^text\/html/);
-    expect(first.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
-    expect(await first.text()).toContain('Something went wrong');
-    const second = await worker.fetch!(new Request('https://hk.test/', { redirect: 'manual' }) as never, testEnv, createExecutionContext());
-    expect(second.status).toBe(302);
   });
 });
 

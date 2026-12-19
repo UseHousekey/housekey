@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import type { ChildProcess } from 'node:child_process';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { freePort, ONE_APP_CONFIG, ONE_APP_PERSIST_DIR, querySql, startWrangler, stopProcessTree, waitForServer } from './server';
+import { freePort, ONE_APP_PERSIST_DIR, querySql, startServer, stopProcessTree, waitForServer } from './server';
 
 // An instance with only the notes app, from an empty database: nobody is ever assigned an app.
 let server: ChildProcess | null = null;
@@ -12,7 +12,7 @@ test.beforeAll(async () => {
   rmSync(ONE_APP_PERSIST_DIR, { recursive: true, force: true });
   const port = await freePort();
   baseUrl = `http://localhost:${port}`;
-  server = startWrangler(port, ONE_APP_PERSIST_DIR, await freePort(), ONE_APP_CONFIG);
+  server = await startServer(port, ONE_APP_PERSIST_DIR, { oneApp: true, inspector: true });
   await waitForServer(baseUrl);
 });
 

@@ -1,6 +1,7 @@
 import { html, type SafeHtml } from './escape';
 import { pageHeaders, type PageHeaderOptions } from './http/headers';
 import type { Translate } from './i18n';
+import { setupOutputTexts } from './i18n/setup-output';
 
 export const FRAMEWORK_CSS = '/_hk/hk.css';
 // An explicit icon keeps browsers from requesting /favicon.ico with a join URL as Referer.
@@ -158,8 +159,10 @@ export function setupPage(
   t: Translate,
   mode: { recovery: boolean; source: 'configured' | 'generated'; configuredRetired: boolean },
   setupCodeTooShort = false,
+  codeSource: 'cloudflare' | 'server-output' = 'cloudflare',
 ): Response {
   const codeHint = mode.source === 'configured' ? t('setup.codeConfigured') : t('setup.codeGenerated');
+  const outputTexts = setupOutputTexts[locale] ?? setupOutputTexts.en!;
   const notices = [
     ...(setupCodeTooShort && !mode.recovery ? [t('setup.codeTooShort')] : []),
     ...(mode.configuredRetired ? [t('setup.codeRetired')] : []),
@@ -182,13 +185,18 @@ ${notices.map((n) => html`<p class="hk-notice">${n}</p>
 <label for="hk-setup-code-input">${t('setup.codeLabel')}</label>
 <input id="hk-setup-code-input" name="code" class="hk-input" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
 <p class="hk-muted">${codeHint}</p>
-${mode.source === 'generated'
-    ? html`<ol class="hk-muted hk-setup-where">
+${mode.source !== 'generated'
+    ? ''
+    : codeSource === 'server-output'
+      ? html`<ol class="hk-muted hk-setup-where">
+<li>${outputTexts.findOutput}</li>
+<li>${outputTexts.findSqlite}<pre class="hk-code">sqlite3 housekey.db "SELECT generated_code FROM hk_setup"</pre></li>
+</ol>`
+      : html`<ol class="hk-muted hk-setup-where">
 <li>${t('setup.findConsole')}<pre class="hk-code">SELECT generated_code FROM hk_setup</pre></li>
 <li>${t('setup.findLogs')}</li>
 <li>${t('setup.findWrangler')}<pre class="hk-code">npx wrangler d1 execute DB --remote --command "SELECT generated_code FROM hk_setup"</pre></li>
-</ol>`
-    : ''}
+</ol>`}
 <button type="submit" class="hk-button">${t('setup.continue')}</button>
 </form>
 <form id="hk-setup-name" hidden>

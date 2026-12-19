@@ -1,6 +1,4 @@
-import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createWorker } from '@housekey/cloudflare';
 import {
   API_CSP,
   coreMigrations,
@@ -16,7 +14,7 @@ import {
   type ModuleContext,
 } from '@housekey/core/internal';
 import { adminApi, makeAdmin } from '../../../test/support/admin';
-import { cookieHeader, emptyDb, joinAs, makeCore, ORIGIN, type TestCore } from '../../../test/support/helpers';
+import { cookieHeader, emptyDb, execute, joinAs, makeCore, ORIGIN, queryRows, type TestCore } from '../../../test/support/helpers';
 
 type Spy = ReturnType<typeof vi.fn<(c: ModuleContext) => Response | Promise<Response>>>;
 
@@ -144,10 +142,9 @@ describe('module validation at startup', () => {
     expect(migrations([{ id: '0001_init', sql: 'CREATE TABLE other_a (x)' }])).toMatch(/0001_init.*names must start with "test_"/);
   });
 
-  it('stops createHousekey and createWorker with the list of problems', () => {
+  it('stops createHousekey with the list of problems', () => {
     const bad = { ...ok(), id: 'admin' };
     expect(() => createHousekey({ db: {} as never, assets: { fetch: async () => new Response() }, modules: [bad] })).toThrow(ModuleError);
-    expect(() => createWorker({ modules: [bad] })).toThrow(/invalid module configuration[\s\S]*reserved/);
   });
 });
 
@@ -296,13 +293,13 @@ describe('module routes', () => {
     const db = await emptyDb();
     const fresh = createHousekey({ db, assets: { fetch: async () => new Response(null, { status: 404 }) }, modules: [testModule(spy)] });
     await fresh.fetch(new Request(`${ORIGIN}/api/me`), { platform: { clientIp: null, waitUntil: () => {} } });
-    const { results } = await env.DB.prepare('SELECT id FROM hk_migrations ORDER BY rowid').all<{ id: string }>();
+    const results = await queryRows<{ id: string }>('SELECT id FROM hk_migrations ORDER BY rowid');
     expect(results.map((r) => r.id)).toEqual([...coreMigrations.map((m) => m.id), 'test/0001_init', 'test/0002_trigger']);
 
     const person = await people.createPerson(core.svc, { name: 'Trigger' });
-    await env.DB.prepare("INSERT INTO test_item (id, person_id, body) VALUES ('i1', ?, 'a')").bind(person.id).run();
-    await env.DB.prepare("UPDATE test_item SET body = 'b' WHERE id = 'i1'").run();
-    expect(await env.DB.prepare("SELECT edits FROM test_item WHERE id = 'i1'").first('edits')).toBe(1);
+    await execute("INSERT INTO test_item (id, person_id, body) VALUES ('i1', ?, 'a')", person.id);
+    await execute("UPDATE test_item SET body = 'b' WHERE id = 'i1'");
+    expect(await queryRows("SELECT edits FROM test_item WHERE id = 'i1'")).toEqual([{ edits: 1 }]);
   });
 
   it('answers 401 and 403 before the handler runs', async () => {

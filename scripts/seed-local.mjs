@@ -1,6 +1,7 @@
-// npm run seed:local [-- <seed.json>] [--base-url http://localhost:8787] [--days 7] [--persist-to <dir>] [--config <wrangler.jsonc>] [--out <file.json>]
+// npm run seed:local [-- <seed.json>] [--base-url http://localhost:8787] [--days 7] [--persist-to <dir>] [--config <wrangler.jsonc>] [--database <file.db>] [--out <file.json>]
 //
-// Seeds the LOCAL D1 database used by `wrangler dev` through `wrangler d1 execute --local`:
+// Seeds the LOCAL D1 database used by `wrangler dev` through `wrangler d1 execute --local`, or with
+// `--database` the SQLite file of the Node server (its DATABASE_PATH; stop the server or seed before it starts):
 // applies pending core migrations, marks setup complete, creates or updates roles and people
 // from a JSON file (default scripts/seed.example.json), creates a fresh invite per person and
 // prints the join URLs (`--out` also writes them as JSON). `--persist-to` selects the local state
@@ -8,10 +9,11 @@
 // never touches a remote database.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { readCoreMigrations } from './bundle-migrations.mjs';
 
@@ -24,12 +26,13 @@ const MIGRATIONS_TABLE_DDL =
   'CREATE TABLE IF NOT EXISTS hk_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)';
 
 function parseArgs(argv) {
-  const args = { file: join(root, 'scripts/seed.example.json'), baseUrl: 'http://localhost:8787', days: 7, persistTo: null, config: null, out: null };
+  const args = { file: join(root, 'scripts/seed.example.json'), baseUrl: 'http://localhost:8787', days: 7, persistTo: null, config: null, database: null, out: null };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--base-url') args.baseUrl = argv[++i];
     else if (argv[i] === '--days') args.days = Number(argv[++i]);
     else if (argv[i] === '--persist-to') args.persistTo = resolve(argv[++i]);
     else if (argv[i] === '--config') args.config = resolve(argv[++i]);
+    else if (argv[i] === '--database') args.database = resolve(argv[++i]);
     else if (argv[i] === '--out') args.out = resolve(argv[++i]);
     else args.file = resolve(argv[i]);
   }
@@ -46,6 +49,8 @@ const wranglerPackage = createRequire(import.meta.url).resolve('wrangler/package
 const wranglerBin = join(dirname(wranglerPackage), JSON.parse(readFileSync(wranglerPackage, 'utf8')).bin.wrangler);
 
 let persistArgs = [];
+/** The Node server's SQLite file, when seeding that instead of local D1. */
+let sqlite = null;
 
 function wrangler(args) {
   const result = spawnSync(process.execPath, [wranglerBin, 'd1', 'execute', 'DB', '--local', ...persistArgs, ...args], {
@@ -58,6 +63,10 @@ function wrangler(args) {
 }
 
 function executeFile(sql) {
+  if (sqlite) {
+    sqlite.exec(`BEGIN IMMEDIATE;\n${sql}\nCOMMIT;`);
+    return;
+  }
   const dir = mkdtempSync(join(tmpdir(), 'hk-seed-'));
   const file = join(dir, 'seed.sql');
   try {
@@ -96,10 +105,18 @@ function readSeed(file) {
   return { roles, people };
 }
 
-function applyMigrations(now) {
+function appliedMigrations() {
+  if (sqlite) {
+    sqlite.exec(MIGRATIONS_TABLE_DDL);
+    return new Set(sqlite.prepare('SELECT id FROM hk_migrations').all().map((row) => row.id));
+  }
   const out = wrangler(['--json', '--command', `${MIGRATIONS_TABLE_DDL}; SELECT id FROM hk_migrations;`]);
   const results = JSON.parse(out);
-  const applied = new Set(results.flatMap((r) => r.results ?? []).map((row) => row.id).filter(Boolean));
+  return new Set(results.flatMap((r) => r.results ?? []).map((row) => row.id).filter(Boolean));
+}
+
+function applyMigrations(now) {
+  const applied = appliedMigrations();
   const pending = readCoreMigrations().filter((m) => !applied.has(m.id));
   for (const m of pending) {
     const statements = m.sql
@@ -118,6 +135,12 @@ function main() {
   const seed = readSeed(args.file);
   if (args.persistTo) persistArgs = ['--persist-to', args.persistTo];
   if (args.config) persistArgs.push('--config', args.config);
+  if (args.database) {
+    if (args.persistTo || args.config) fail('--database cannot be combined with --persist-to or --config');
+    mkdirSync(dirname(args.database), { recursive: true });
+    sqlite = new DatabaseSync(args.database, { timeout: 10_000 });
+    sqlite.exec('PRAGMA journal_mode = WAL');
+  }
   const now = Date.now();
   applyMigrations(now);
 
@@ -151,10 +174,11 @@ function main() {
   executeFile(sql.join('\n'));
   if (args.out) writeFileSync(args.out, JSON.stringify(links, null, 2));
 
-  console.log(`\nSeeded ${seed.people.length} people and ${seed.roles.length} roles into the local D1 database.`);
+  sqlite?.close();
+  console.log(`\nSeeded ${seed.people.length} people and ${seed.roles.length} roles into ${args.database ?? 'the local D1 database'}.`);
   console.log(`Invite links (valid ${args.days} days, single use):\n`);
   for (const link of links) console.log(`  ${link.name.padEnd(12)} ${link.url}`);
-  console.log('\nStart the dev server with `npm run dev` and open a link to join.');
+  console.log(args.database ? '\nStart the Node server with this DATABASE_PATH and open a link to join.' : '\nStart the dev server with `npm run dev` and open a link to join.');
 }
 
 main();

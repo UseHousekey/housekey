@@ -1,4 +1,5 @@
 export {
+  announceSetup,
   createHousekey,
   type AssetFetcher,
   type HousekeyApp,

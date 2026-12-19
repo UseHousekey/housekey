@@ -17,11 +17,13 @@ npx playwright install chromium   # once, for the end-to-end tests
 
 ```sh
 npm run typecheck   # every package, the examples, owner workspaces, e2e and the root tests
-npm test            # Vitest: Node tests plus tests inside the Workers runtime with a local D1 database
-npm run e2e         # Playwright (Chromium) against wrangler dev
+npm test            # Vitest: Node tests, the core tests inside the Workers runtime with a local D1 database, and the same core tests on Node with SQLite
+npm run e2e         # Playwright (Chromium) against wrangler dev, then against the Node server (e2e:cloudflare and e2e:node run one each)
 npm run build       # the deployable build: admin section, apps, dist/assets, app registry, Worker size check (warns above 10 MiB, fails above 64 MiB)
 npm run dev         # build, then wrangler dev on http://localhost:8787
-npm run seed:local  # example people in the local database, prints invite links
+npm run build:node  # the same static files plus the Node server bundle, dist/server/server.mjs
+npm run start:node  # runs the Node server bundle; configured by environment variables (see below)
+npm run seed:local  # example people in the local database, prints invite links (add -- --database <file> for the Node server's database)
 npm run db:generate # after changing the framework's Drizzle schema: new migration plus the bundled SQL module
 ```
 
@@ -30,10 +32,24 @@ Run `npm run typecheck`, `npm test` and `npm run e2e` before opening a pull requ
 ## Tests
 
 - **Node project** (`test/node`, `packages/build/test`, `packages/client/test`): the build CLI, the client toolkit, repository and configuration checks, the bundle size check.
+- **Node project** also runs the Node adapter's tests (`packages/node/test`): the static file server, client address and proxy trust, configuration, the SQLite port (including several processes migrating one file at once) and graceful shutdown.
 - **Workers project** (`packages/core/test`, `packages/cloudflare/test`, `examples/modules/*/test`, `modules/*/test`, `test/workers`): runs inside workerd through `@cloudflare/vitest-plugin`, with a local D1 database isolated per test file. Helpers are in `test/support`; module tests import them as `@housekey/test-support`.
+- **core-node project**: the same core and module tests on Node, against an in-memory SQLite database through the Node adapter. The helpers reach the database through `@housekey/test-db`, which each project maps to its own implementation (`test/support/db-d1.ts`, `test/support/db-node.ts`). Tests that only make sense on Cloudflare (the Worker entry, the Workers CPU budget) live in `packages/cloudflare/test`.
 - The tests never use the instance files (`src/worker.ts`, `housekey.apps.json`). They run their own Worker (`test/worker.ts`, `test/wrangler.jsonc`) with the example and two small fixture apps from `test/housekey.apps.json`, built by `npm run build:test` (run automatically by `npm test`) into `dist/test/assets` and `test/generated/`. `test/wrangler.jsonc` must keep the same settings as the root `wrangler.jsonc` apart from its entry and asset folder; a test checks that. `test/wrangler.one-app.jsonc` (entry `test/worker-one-app.ts`, the test build with only the notes app) must stay identical to `test/wrangler.jsonc` apart from `main`; a test checks that too.
-- **End-to-end** (`e2e/`): Playwright starts `wrangler dev` on a free port with its own state folder under `.wrangler/`, so your dev database is never touched. One run uses a seeded database, the setup and admin flow and the single-app flow each start from an empty one and use a virtual passkey authenticator (Chromium's DevTools protocol). Set `HK_E2E_SCREENSHOT_DIR` to keep phone-size screenshots of the admin section.
+- **End-to-end** (`e2e/`): Playwright starts `wrangler dev` on a free port with its own state folder under `.wrangler/`, so your dev database is never touched. `playwright.node.config.ts` runs the same tests against the Node server (bundled from `test/server.ts` and `test/server-one-app.ts`, plain HTTP on localhost), with its databases under `dist/e2e-node/`. One run uses a seeded database, the setup and admin flow and the single-app flow each start from an empty one and use a virtual passkey authenticator (Chromium's DevTools protocol). Set `HK_E2E_SCREENSHOT_DIR` to keep phone-size screenshots of the admin section.
 - A test that needs the real browser (cookies, service worker, Fetch Metadata, passkeys) belongs in `e2e/`; everything else in Vitest.
+
+### Running the Node server locally
+
+`npm run build:node`, then `npm run start:node` with the configuration in environment variables:
+
+- `PUBLIC_ORIGIN`: the HTTPS address people open, such as `https://home.example.com`. Required: the server rebuilds every request URL from it, because behind a TLS-terminating proxy it only sees plain HTTP. It never uses `X-Forwarded-Host` or `X-Forwarded-Proto`.
+- `HOUSEKEY_INSECURE_LOCAL=1` (or `true`; `0`, `false` or empty mean off): instead of `PUBLIC_ORIGIN`, for a quick try on your own computer: plain HTTP on the loopback address, opened as `http://localhost:<port>`.
+- `DATABASE_PATH` (default `/data/housekey.db`, or `.data/housekey.db` in the working folder in the insecure local mode; a new file and folder are readable by the server's user only), `PORT` (default 8787), `HOST` (bind address; default every interface, or `127.0.0.1` in the insecure local mode), `LOCALE`, `SETUP_CODE`.
+- `TRUSTED_PROXIES`: addresses or CIDR ranges of your reverse proxy. Only requests from those addresses have their `X-Forwarded-For` read (right-most address that isn't a trusted proxy); otherwise the client address is the socket peer. Rate limits count per address. Without it, every visitor behind the proxy shares the proxy's address, and the server warns at startup.
+- `ASSETS_DIR`: the static files; default `../assets` next to the server bundle, which is `dist/assets`.
+
+For example, in Git Bash or another POSIX shell: `HOUSEKEY_INSECURE_LOCAL=1 npm run start:node` (the database goes to `.data/`, which is ignored by git). While setup is not finished, a generated setup code is printed to the console at startup and each time `/setup` opens. The bundle contains the core and every npm dependency and uses Node's built-in SQLite, so running it needs only Node and the `dist/server` and `dist/assets` folders.
 
 ### Testing on a phone
 

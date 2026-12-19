@@ -1,10 +1,10 @@
-import { buildAndSeed, freePort, startWrangler, stopProcessTree, waitForServer } from './server';
+import { buildAndSeed, freePort, startServer, stopProcessTree, waitForServer } from './server';
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   const port = await freePort();
   const baseUrl = `http://localhost:${port}`;
   const links = buildAndSeed(baseUrl);
-  const server = startWrangler(port);
+  const server = await startServer(port);
   try {
     await waitForServer(baseUrl);
   } catch (err) {

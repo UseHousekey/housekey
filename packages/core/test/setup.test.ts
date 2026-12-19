@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
+import { announceSetup } from '@housekey/core';
 import { ADMIN_PAGE_HEADER, hkAudit, hkInvite, hkPairCode, hkPasskey, hkPerson, hkRate, hkSession, hkSetup, invites, SETUP_CODE_MIN_LENGTH } from '@housekey/core/internal';
 import { adminApi, adminHeaders, adminPageNonceFor, makeAdmin, postJson } from '../../../test/support/admin';
 import { cookieHeader, makeCore, ORIGIN, sessionTokenFrom, type TestCore } from '../../../test/support/helpers';
@@ -90,6 +91,45 @@ describe('setup page and code', () => {
     expect(where.indexOf('Observability')).toBeLessThan(where.indexOf('npx wrangler d1 execute'));
     expect(where).toContain('<pre class="hk-code">SELECT generated_code FROM hk_setup</pre>');
     expect(where).toContain('D1 SQL database');
+  });
+
+  it('points to the server output and the database file instead when the adapter says so', async () => {
+    const core = await makeCore({ setupComplete: false, setupCodeSource: 'server-output' });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const page = await (await core.request('/setup')).text();
+    const where = page.slice(page.indexOf('<ol class="hk-muted hk-setup-where">'));
+    expect(where).toContain('docker logs');
+    expect(where).toContain('<pre class="hk-code">sqlite3 housekey.db "SELECT generated_code FROM hk_setup"</pre>');
+    expect(page).not.toContain('Cloudflare');
+    expect(page).not.toContain('wrangler');
+  });
+
+  it('has the server output texts in Dutch too', async () => {
+    const core = await makeCore({ setupComplete: false, setupCodeSource: 'server-output', locale: 'nl' });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const page = await (await core.request('/setup')).text();
+    expect(page).toContain('In de uitvoer van deze server');
+    expect(page).not.toContain('Cloudflare');
+  });
+
+  it('logs the generated code when the adapter announces setup, the same code /setup accepts', async () => {
+    const core = await makeCore({ setupComplete: false });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await announceSetup(core.app)).toBe(true);
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('housekey: setup code '));
+    log.mockRestore();
+    expect(lines).toHaveLength(1);
+    expect(await loggedCode(core)).toBe(lines[0]!.slice('housekey: setup code '.length));
+  });
+
+  it('never logs a configured code when the adapter announces setup, and reports a finished setup', async () => {
+    const configured = await makeCore({ setupComplete: false, setupCode: CONFIGURED });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await announceSetup(configured.app)).toBe(true);
+    expect(log).not.toHaveBeenCalled();
+    const finished = await makeCore();
+    expect(await announceSetup(finished.app)).toBe(false);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it('treats an empty or short SETUP_CODE as unset', async () => {

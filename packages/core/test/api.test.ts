@@ -1,8 +1,7 @@
-import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { hkSetup } from '@housekey/core/internal';
-import { cookieHeader, joinAs, makeCore, ORIGIN } from '../../../test/support/helpers';
+import { cookieHeader, execute, joinAs, makeCore, ORIGIN } from '../../../test/support/helpers';
 
 function expectApiHeaders(res: Response) {
   expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
@@ -57,7 +56,7 @@ describe('/api/* responses', () => {
   it('turns unexpected errors into 500 internal (JSON for the API, a page otherwise)', async () => {
     const core = await makeCore();
     const { token } = await joinAs(core, 'Alice');
-    await env.DB.prepare('DROP TABLE hk_person_permission').run();
+    await execute('DROP TABLE hk_person_permission');
     const api = await core.request('/api/me', { headers: cookieHeader(token) });
     expect(api.status).toBe(500);
     expect(await api.json()).toEqual({ error: 'internal' });
