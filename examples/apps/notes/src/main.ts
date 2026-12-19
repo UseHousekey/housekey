@@ -1,0 +1,228 @@
+// EXAMPLE app: lists, creates, edits and deletes the signed-in person's notes through the notes
+// example module. All person and module data is rendered with textContent, never as HTML.
+import { api, can, HousekeyError, install, me, onAppChange, pairing, signOut, type Me } from '@housekey/client';
+import { formatDate, setLocale, t, type Key } from './i18n';
+import './style.css';
+
+interface Note {
+  id: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const MAX_NOTE_LENGTH = 4096;
+const KNOWN_ERRORS = new Set(['network', 'view_as_read_only', 'payload_too_large', 'forbidden', 'not_found']);
+const main = document.getElementById('main')!;
+const footer = document.getElementById('footer')!;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: { class?: string; text?: string } = {}, ...children: Node[]) {
+  const node = document.createElement(tag);
+  if (props.class) node.className = props.class;
+  if (props.text !== undefined) node.textContent = props.text;
+  node.append(...children);
+  return node;
+}
+
+function button(text: string, onClick: () => void, className = 'secondary'): HTMLButtonElement {
+  const b = el('button', { class: className, text });
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function errorText(err: unknown): string {
+  if (!(err instanceof HousekeyError)) return t('error.other', { code: 'error' });
+  if (err.code === 'rate_limited') return t('error.rate_limited', { minutes: Math.max(1, Math.ceil((err.retryAfter ?? 60) / 60)) });
+  return KNOWN_ERRORS.has(err.code) ? t(`error.${err.code}` as Key) : t('error.other', { code: err.code });
+}
+
+/** A place for one error message, cleared by the next action. */
+function errorSlot() {
+  const slot = el('p', { class: 'error' });
+  slot.setAttribute('role', 'alert');
+  slot.hidden = true;
+  return {
+    node: slot,
+    show(err: unknown) {
+      slot.textContent = errorText(err);
+      slot.hidden = false;
+    },
+    clear() {
+      slot.hidden = true;
+    },
+  };
+}
+
+async function run(target: HTMLButtonElement, errors: ReturnType<typeof errorSlot>, action: () => Promise<void>) {
+  errors.clear();
+  target.disabled = true;
+  try {
+    await action();
+  } catch (err) {
+    errors.show(err);
+  } finally {
+    target.disabled = false;
+  }
+}
+
+/** Client-side storage is keyed by person id, so a device that changes hands never shows the previous person's draft. */
+function draftStore(personId: string) {
+  const key = `notes.draft.${personId}`;
+  return {
+    get: () => {
+      try {
+        return localStorage.getItem(key) ?? '';
+      } catch {
+        return '';
+      }
+    },
+    set: (value: string) => {
+      try {
+        if (value) localStorage.setItem(key, value);
+        else localStorage.removeItem(key);
+      } catch {
+        // Storage unavailable: the draft just isn't kept.
+      }
+    },
+  };
+}
+
+function noteEditor(initial: string, label: string, id: string): HTMLTextAreaElement {
+  const area = el('textarea');
+  area.id = id;
+  area.name = 'body';
+  area.rows = 3;
+  area.maxLength = MAX_NOTE_LENGTH;
+  area.required = true;
+  area.value = initial;
+  area.setAttribute('aria-label', label);
+  return area;
+}
+
+function renderNotes(list: HTMLUListElement, notes: Note[], canWrite: boolean, reload: () => Promise<void>) {
+  if (notes.length === 0) {
+    list.replaceChildren(el('li', { class: 'muted empty', text: t('empty') }));
+    return;
+  }
+  list.replaceChildren(
+    ...notes.map((note) => {
+      const item = el('li', { class: 'note' });
+      item.dataset.noteId = note.id;
+      const show = () => {
+        const body = el('p', { class: 'body', text: note.body });
+        const meta = el('p', { class: 'muted small', text: t('updated', { date: formatDate(note.updatedAt) }) });
+        item.replaceChildren(body, meta);
+        if (!canWrite) return;
+        const errors = errorSlot();
+        const remove = button(t('delete'), () => {
+          if (!confirm(t('deleteConfirm'))) return;
+          void run(remove, errors, async () => {
+            await api('notes', `/${encodeURIComponent(note.id)}`, { method: 'DELETE' });
+            await reload();
+          });
+        });
+        item.append(el('div', { class: 'actions' }, button(t('edit'), edit), remove), errors.node);
+      };
+      const edit = () => {
+        const errors = errorSlot();
+        const area = noteEditor(note.body, t('editLabel'), `edit-${note.id}`);
+        const form = el('form', { class: 'editor' }, area);
+        const save = el('button', { class: 'primary', text: t('save') });
+        save.type = 'submit';
+        form.append(el('div', { class: 'actions' }, save, button(t('cancel'), show)), errors.node);
+        form.addEventListener('submit', (event) => {
+          event.preventDefault();
+          void run(save, errors, async () => {
+            await api('notes', `/${encodeURIComponent(note.id)}`, { method: 'PUT', json: { body: area.value } });
+            await reload();
+          });
+        });
+        item.replaceChildren(form);
+        area.focus();
+      };
+      show();
+      return item;
+    }),
+  );
+}
+
+function composer(who: Me, reload: () => Promise<void>): HTMLElement {
+  const draft = draftStore(who.person.id);
+  const errors = errorSlot();
+  const area = noteEditor(draft.get(), t('newNote'), 'new-note-body');
+  area.addEventListener('input', () => draft.set(area.value));
+  const add = el('button', { class: 'primary', text: t('add') });
+  add.type = 'submit';
+  const label = el('label', { text: t('newNote') });
+  label.htmlFor = area.id;
+  const form = el('form', { class: 'composer' }, label, area, el('div', { class: 'actions' }, add), errors.node);
+  form.id = 'new-note';
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void run(add, errors, async () => {
+      await api('notes', '', { json: { body: area.value } });
+      area.value = '';
+      draft.set('');
+      await reload();
+    });
+  });
+  return form;
+}
+
+function pairingSection(): HTMLElement {
+  const errors = errorSlot();
+  const show = button(t('pairButton'), () => void run(show, errors, async () => void (await pairing.show())), 'primary');
+  return el('section', { class: 'pairing' }, el('h2', { text: t('pairHeading') }), el('p', { text: t('pairBody') }), show, errors.node);
+}
+
+async function start() {
+  onAppChange();
+  let who: Me;
+  try {
+    who = await me();
+  } catch (err) {
+    main.replaceChildren(el('p', { class: 'error', text: errorText(err) }));
+    return;
+  }
+  setLocale(who.locale);
+  document.title = t('title');
+  document.getElementById('title')!.textContent = t('title');
+  document.getElementById('who')!.textContent = t('who', { name: who.person.name });
+
+  const readOnly = who.viewAs !== null;
+  const canWrite = can('notes.write') && !readOnly;
+  const sections: Node[] = [];
+  if (readOnly) sections.push(el('p', { class: 'notice', text: t('viewAs', { admin: who.viewAs!.adminName, name: who.person.name }) }));
+  if (!can('notes.read')) {
+    main.replaceChildren(...sections, el('p', { class: 'notice', text: t('noAccess') }));
+  } else {
+    const list = el('ul', { class: 'notes' }, el('li', { class: 'muted', text: t('loading') }));
+    const loadErrors = errorSlot();
+    const reload = async () => {
+      const { notes } = await api<{ notes: Note[] }>('notes');
+      renderNotes(list, notes, canWrite, reload);
+    };
+    if (canWrite) sections.push(composer(who, reload));
+    else if (!readOnly) sections.push(el('p', { class: 'muted hint', text: t('readOnly') }));
+    sections.push(loadErrors.node, list);
+    main.replaceChildren(...sections);
+    try {
+      await reload();
+    } catch (err) {
+      loadErrors.show(err);
+    }
+  }
+
+  // Pairing codes sign in the installed app on iPhone, which doesn't share Safari's cookies. The
+  // admin pairs from the admin section, and nobody can create one while the admin views as them.
+  if (!readOnly && !who.permissions.includes('admin') && install.platform() === 'ios-safari') main.append(pairingSection());
+  if (!readOnly) {
+    const errors = errorSlot();
+    const out = button(t('signOut'), () => void run(out, errors, signOut), 'link');
+    footer.replaceChildren(out, errors.node);
+  }
+  document.body.dataset.ready = 'true';
+}
+
+void start();

@@ -22,6 +22,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message?: string,
+    /** Machine-readable detail for some errors, such as `fresh` or `last_passkey`. */
+    readonly reason?: string,
   ) {
     super(message ?? code);
     this.name = "ApiError";
@@ -90,10 +92,10 @@ async function send<T>(
     // Not JSON; handled below.
   }
   if (!res.ok) {
-    const error = data as { error?: string; message?: string } | null;
+    const error = data as { error?: string; message?: string; reason?: string } | null;
     const code = typeof error?.error === "string" ? error.error : "http_error";
     // Only a rejected token means the step-up is gone; a failed confirmation leaves a valid token alone.
-    if (withToken && code === "stepup_required" && error?.message !== "fresh") {
+    if (withToken && code === "stepup_required" && error?.reason !== "fresh") {
       storeToken(null);
       for (const listener of stepUpListeners) listener();
     }
@@ -101,6 +103,7 @@ async function send<T>(
       res.status,
       code,
       typeof error?.message === "string" ? error.message : undefined,
+      typeof error?.reason === "string" ? error.reason : undefined,
     );
   }
   return data as T;
@@ -150,7 +153,7 @@ export async function addPasskey(name: string): Promise<void> {
     if (!(
       err instanceof ApiError &&
       err.code === "stepup_required" &&
-      err.message === "fresh"
+      err.reason === "fresh"
     ))
       throw err;
     await stepUp();
@@ -202,7 +205,14 @@ export interface AdminState {
     permissions: string[];
   }[];
   permissions: string[];
+  modules: ModuleSummary[];
   locale: string;
+}
+
+export interface ModuleSummary {
+  id: string;
+  name: string;
+  permissions: { id: string; label: string; description: string }[];
 }
 
 export interface PersonSummary {
@@ -280,5 +290,10 @@ export interface AuditEntry {
   action: string;
   target: string | null;
   targetName: string | null;
+  targetDevice: {
+    personName: string | null;
+    label: string | null;
+    userAgent: string | null;
+  } | null;
   detail: Record<string, unknown>;
 }

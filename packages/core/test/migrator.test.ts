@@ -1,18 +1,18 @@
 import { env } from 'cloudflare:workers';
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { createWorker, type HousekeyEnv } from '@housekey/cloudflare';
+import { createWorker, type CloudflareEnv } from '@housekey/cloudflare';
 import {
   coreMigrations,
   createHousekey,
   createMigrationGate,
-  lintMigrationSql,
+  lintCoreMigrationSql,
   migrate,
   MigrationError,
   splitStatements,
   type HkDb,
   type Migration,
-} from '@housekey/core';
+} from '@housekey/core/internal';
 import { emptyDb } from '../../../test/support/helpers';
 
 const testMigration: Migration = {
@@ -184,7 +184,7 @@ describe('migration failure through the Worker', () => {
       },
     });
     const worker = createWorker();
-    const testEnv: HousekeyEnv = { DB: flakyDb, ASSETS: env.ASSETS, LOCALE: 'en' };
+    const testEnv: CloudflareEnv = { DB: flakyDb, ASSETS: env.ASSETS, LOCALE: 'en' };
 
     const ctx1 = createExecutionContext();
     const first = await worker.fetch!(new Request('https://hk.test/api/me') as never, testEnv, ctx1);
@@ -219,7 +219,7 @@ describe('migration failure through the Worker', () => {
       },
     });
     const worker = createWorker();
-    const testEnv: HousekeyEnv = { DB: flakyDb, ASSETS: env.ASSETS, LOCALE: 'en' };
+    const testEnv: CloudflareEnv = { DB: flakyDb, ASSETS: env.ASSETS, LOCALE: 'en' };
     const first = await worker.fetch!(new Request('https://hk.test/', { headers: { Accept: 'text/html' } }) as never, testEnv, createExecutionContext());
     expect(first.status).toBe(500);
     expect(first.headers.get('Content-Type')).toMatch(/^text\/html/);
@@ -241,19 +241,19 @@ describe('core without an adapter', () => {
   });
 });
 
-describe('lintMigrationSql', () => {
+describe('lintCoreMigrationSql', () => {
   it('rejects PRAGMA foreign_keys, BEGIN and COMMIT', () => {
-    expect(lintMigrationSql('PRAGMA foreign_keys=OFF;')).toHaveLength(1);
-    expect(lintMigrationSql('pragma   FOREIGN_KEYS = on;')).toHaveLength(1);
-    expect(lintMigrationSql('BEGIN TRANSACTION;\n--> statement-breakpoint\nCREATE TABLE x (a);')).toHaveLength(1);
-    expect(lintMigrationSql('CREATE TABLE x (a);\n--> statement-breakpoint\nCOMMIT;')).toHaveLength(1);
-    expect(lintMigrationSql('CREATE TABLE x (a); COMMIT;')).toHaveLength(1);
+    expect(lintCoreMigrationSql('PRAGMA foreign_keys=OFF;')).toHaveLength(1);
+    expect(lintCoreMigrationSql('pragma   FOREIGN_KEYS = on;')).toHaveLength(1);
+    expect(lintCoreMigrationSql('BEGIN TRANSACTION;\n--> statement-breakpoint\nCREATE TABLE x (a);')).toHaveLength(1);
+    expect(lintCoreMigrationSql('CREATE TABLE x (a);\n--> statement-breakpoint\nCOMMIT;')).toHaveLength(1);
+    expect(lintCoreMigrationSql('CREATE TABLE x (a); COMMIT;')).toHaveLength(1);
   });
 
   it('accepts ordinary migrations and defer_foreign_keys', () => {
-    expect(lintMigrationSql('PRAGMA defer_foreign_keys = on;\n--> statement-breakpoint\nCREATE TABLE x (begin_at INTEGER);')).toEqual([]);
-    expect(lintMigrationSql("INSERT INTO t (note) VALUES ('commit message');")).toEqual([]);
-    for (const m of coreMigrations) expect(lintMigrationSql(m.sql)).toEqual([]);
+    expect(lintCoreMigrationSql('PRAGMA defer_foreign_keys = on;\n--> statement-breakpoint\nCREATE TABLE x (begin_at INTEGER);')).toEqual([]);
+    expect(lintCoreMigrationSql("INSERT INTO t (note) VALUES ('commit message');")).toEqual([]);
+    for (const m of coreMigrations) expect(lintCoreMigrationSql(m.sql)).toEqual([]);
   });
 
   it('splits on statement breakpoints', () => {

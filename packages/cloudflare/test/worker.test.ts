@@ -1,7 +1,7 @@
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { d1Db } from '@housekey/cloudflare';
-import { invites, people } from '@housekey/core';
+import { invites, people } from '@housekey/core/internal';
 import { completeSetup, emptyDb, migratedDb, serviceContext } from '../../../test/support/helpers';
 
 const ORIGIN = 'https://example.com';
@@ -10,7 +10,7 @@ function fetchWorker(path: string, init?: RequestInit): Promise<Response> {
   return exports.default.fetch(new Request(ORIGIN + path, init));
 }
 
-describe('Cloudflare Worker (src/worker.ts)', () => {
+describe('Cloudflare Worker', () => {
   it('migrates an empty database on the first request and runs the full join flow', async () => {
     await emptyDb();
     const first = await fetchWorker('/', { redirect: 'manual' });
@@ -42,7 +42,7 @@ describe('Cloudflare Worker (src/worker.ts)', () => {
   });
 });
 
-describe('app serving through the Worker (src/worker.ts with the generated registry)', () => {
+describe('app serving through the Worker with a generated registry', () => {
   async function joinWithApp(appId: string): Promise<string> {
     // The Worker's core already migrated this isolate, so the test re-creates the tables itself.
     const svc = serviceContext(await migratedDb());

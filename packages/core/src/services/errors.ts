@@ -1,6 +1,12 @@
-/** Invalid input to a service function; the HTTP layer answers 400 `invalid_body` with the message. */
+/**
+ * Invalid input to a service function; the HTTP layer answers 400 `invalid_body` with the message and,
+ * when given, a stable `reason` code that clients can translate.
+ */
 export class ValidationError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly reason?: string,
+  ) {
     super(message);
     this.name = 'ValidationError';
   }

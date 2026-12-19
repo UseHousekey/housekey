@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { ADMIN_PAGE_HEADER, hkPasskey, hkSession, instanceKey, people, roles, sha256Hex, stepup, webauthn } from '@housekey/core';
+import { ADMIN_PAGE_HEADER, hkPasskey, hkSession, instanceKey, people, roles, sha256Hex, stepup, webauthn } from '@housekey/core/internal';
 import { cookieHeader, joinAs, ORIGIN, type TestCore } from './helpers';
 import { softPasskey, type SoftPasskey } from './webauthn';
 

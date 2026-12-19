@@ -11,14 +11,14 @@ import { ValidationError } from './services/errors';
 import { runHousekeeping } from './services/housekeeping';
 import { createInvite, listInvites, revokeInvite } from './services/invites';
 import { beginPasskeyRegistration, finishPasskeyRegistration, removePasskey, renamePasskey } from './services/passkeys';
-import { createPerson, disablePerson, getPerson, listPeople, updatePersonFields } from './services/people';
+import { createPerson, disablePerson, enablePerson, getPerson, listPeople, updatePersonFields } from './services/people';
 import { listOverrides, removePermissionOverride, setPermissionOverride } from './services/permissions';
 import { createRole, listRoles, rolesOf, setPersonRoles, updateRole } from './services/roles';
 import { listActiveSessions, listSessions, revokeAllSessions, revokeSession, setSessionLabel } from './services/sessions';
 import { ADMIN_PAGE_HEADER, adminPageNonce, beginStepUp, checkStepUp, finishStepUp, fromAdminPage, hasFreshAssertion, STEPUP_HEADER } from './services/stepup';
 import { exitViewAs, startViewAs } from './services/viewas';
 import { listPasskeys, relyingParty } from './services/webauthn';
-import { hkPerson, hkPersonPermission, hkPersonRole, hkSession } from './schema';
+import { hkInvite, hkPasskey, hkPerson, hkPersonPermission, hkPersonRole, hkRole, hkSession } from './schema';
 
 type Body = Record<string, unknown>;
 
@@ -122,7 +122,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
     // Checked before the step-up, whose sliding extension writes: a request that doesn't come from
     // the admin page itself (an app tab, a page restored from the back/forward cache) changes nothing.
     if (!(await fromAdminPage(c.req.header(ADMIN_PAGE_HEADER), deps.key, result.session.id))) {
-      return errorResponse('stepup_required', 'Open the admin section to confirm');
+      return errorResponse('stepup_required', 'Open the admin section to confirm', undefined, 'admin_page');
     }
     if (c.req.path.startsWith('/api/admin/stepup/')) {
       if (result.readOnly) return errorResponse('view_as_read_only', 'Exit view-as first');
@@ -136,7 +136,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
   app.post('/api/admin/stepup/options', async (c) => {
     const admin = c.get('admin');
     const started = await beginStepUp(svc, relyingParty(c.req.raw), admin.session);
-    if (!started) return errorResponse('forbidden', 'No passkey registered');
+    if (!started) return errorResponse('forbidden', 'No passkey registered', undefined, 'no_passkey');
     return c.json(started);
   });
 
@@ -144,7 +144,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
     const admin = c.get('admin');
     const body = await readBody(c);
     const result = await finishStepUp(svc, relyingParty(c.req.raw), admin.session, { challengeId: body.challengeId, response: body.response });
-    if (!result.ok) return errorResponse('stepup_required', 'Passkey confirmation failed');
+    if (!result.ok) return errorResponse('stepup_required', 'Passkey confirmation failed', undefined, 'passkey_failed');
     c.env.platform.waitUntil(
       runHousekeeping(svc).catch((err: unknown) => console.error('housekey: housekeeping failed', err instanceof Error ? err.message : err)),
     );
@@ -159,6 +159,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
       return { id, name: entry.name, description: entry.description ?? null, permissions: entry.permissions };
     });
     const known = new Set<string>([ADMIN_PERMISSION]);
+    for (const m of deps.modules) for (const p of m.permissions) known.add(p.id);
     for (const a of apps) for (const p of a.permissions) known.add(p);
     for (const r of roles) for (const p of r.permissions) known.add(p);
     for (const o of overrides) known.add(o.permission);
@@ -169,6 +170,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
       stepupUntil: admin.session.stepupUntil,
       viewAs: viewing,
       apps,
+      modules: deps.modules,
       permissions: [...known].sort(),
       locale,
     });
@@ -198,7 +200,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
 
   function validAppId(value: unknown): string | null {
     if (value === null) return null;
-    if (typeof value !== 'string' || !registry.get(value)) throw new ValidationError('Unknown app');
+    if (typeof value !== 'string' || !registry.get(value)) throw new ValidationError('Unknown app', 'unknown_app');
     return value;
   }
 
@@ -263,6 +265,13 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
     return c.json({ person: await getPerson(svc, person.id) });
   });
 
+  app.post('/api/admin/people/:id/enable', async (c) => {
+    const admin = c.get('admin');
+    const person = await requirePerson(c.req.param('id'));
+    await enablePerson(svc, person.id, admin.person.id);
+    return c.json({ person: await getPerson(svc, person.id) });
+  });
+
   app.put('/api/admin/people/:id/roles', async (c) => {
     const admin = c.get('admin');
     const person = await requirePerson(c.req.param('id'));
@@ -286,7 +295,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
   app.post('/api/admin/people/:id/invites', async (c) => {
     const admin = c.get('admin');
     const person = await requirePerson(c.req.param('id'));
-    if (person.disabledAt !== null) throw new ValidationError('This person is disabled');
+    if (person.disabledAt !== null) throw new ValidationError('This person is disabled', 'person_disabled');
     const body = await readBody(c);
     if (body.days !== undefined && typeof body.days !== 'number') throw new ValidationError('days must be a number');
     const invite = await createInvite(svc, person.id, { days: body.days as number | undefined, actorPersonId: admin.person.id });
@@ -322,7 +331,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
 
   app.post('/api/admin/sessions/:id/revoke', async (c) => {
     const admin = c.get('admin');
-    if (c.req.param('id') === admin.session.id) throw new ValidationError('Use sign out on this device');
+    if (c.req.param('id') === admin.session.id) throw new ValidationError('Use sign out on this device', 'own_session');
     if (!(await revokeSession(svc, c.req.param('id'), { actorPersonId: admin.person.id, audit: true }))) return errorResponse('not_found');
     return c.json({ ok: true });
   });
@@ -355,7 +364,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
 
   app.post('/api/admin/passkeys/options', async (c) => {
     const admin = c.get('admin');
-    if (!hasFreshAssertion(admin.session, svc.clock())) return errorResponse('stepup_required', 'fresh');
+    if (!hasFreshAssertion(admin.session, svc.clock())) return errorResponse('stepup_required', 'Confirm with your passkey again', undefined, 'fresh');
     return c.json(await beginPasskeyRegistration(svc, relyingParty(c.req.raw), admin.session, admin.person.name));
   });
 
@@ -367,7 +376,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
       response: body.response,
       name: body.name,
     });
-    if (!added) return errorResponse('invalid_body', 'The passkey could not be verified');
+    if (!added) return errorResponse('invalid_body', 'The passkey could not be verified', undefined, 'passkey_failed');
     return c.json({ passkey: { id: added.id, name: added.name, createdAt: added.createdAt } }, 201);
   });
 
@@ -382,19 +391,38 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
     const admin = c.get('admin');
     const result = await removePasskey(svc, admin.person.id, c.req.param('id'));
     if (result === 'not_found') return errorResponse('not_found');
-    if (result === 'last') throw new ValidationError('The last passkey cannot be removed');
+    if (result === 'last') throw new ValidationError('The last passkey cannot be removed', 'last_passkey');
     return c.json({ ok: true });
   });
 
   app.get('/api/admin/audit', async (c) => {
-    const [rows, people] = await Promise.all([listAudit(svc, 200), svc.db.orm.select({ id: hkPerson.id, name: hkPerson.name }).from(hkPerson)]);
+    const rows = await listAudit(svc, 200);
+    const { orm } = svc.db;
+    // A target is a person, role, session, invite or passkey id; resolve each to something readable.
+    // These tables stay small (housekeeping prunes ended sessions and invites), so they are read whole
+    // rather than filtered by a long id list, which would also hit D1's bound-parameter limit.
+    const [people, roles, sessions, invites, passkeys] = await svc.db.batch([
+      orm.select({ id: hkPerson.id, name: hkPerson.name }).from(hkPerson),
+      orm.select({ id: hkRole.id, name: hkRole.name }).from(hkRole),
+      orm
+        .select({ id: hkSession.id, personId: hkSession.personId, label: hkSession.label, userAgent: hkSession.userAgent })
+        .from(hkSession),
+      orm.select({ id: hkInvite.id, personId: hkInvite.personId }).from(hkInvite),
+      orm.select({ id: hkPasskey.id, name: hkPasskey.name }).from(hkPasskey),
+    ]);
     const names = new Map(people.map((p) => [p.id, p.name]));
+    const targetNames = new Map<string, string>([...names]);
+    for (const r of roles) targetNames.set(r.id, r.name);
+    for (const p of passkeys) targetNames.set(p.id, p.name);
+    for (const i of invites) if (names.has(i.personId)) targetNames.set(i.id, names.get(i.personId)!);
+    const devices = new Map(sessions.map((s) => [s.id, { personName: names.get(s.personId) ?? null, label: s.label, userAgent: s.userAgent }]));
     return c.json({
       entries: rows.map((r) => ({
         ...r,
         detail: JSON.parse(r.detail) as unknown,
         actorName: r.actorPersonId ? (names.get(r.actorPersonId) ?? null) : null,
-        targetName: r.target ? (names.get(r.target) ?? null) : null,
+        targetName: r.target ? (targetNames.get(r.target) ?? devices.get(r.target)?.personName ?? null) : null,
+        targetDevice: r.target ? (devices.get(r.target) ?? null) : null,
       })),
     });
   });
@@ -402,7 +430,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
   app.post('/api/admin/view-as', async (c) => {
     const admin = c.get('admin');
     const body = await readBody(c);
-    if (!(await startViewAs(svc, admin.session, body.personId))) throw new ValidationError('Unknown or disabled person');
+    if (!(await startViewAs(svc, admin.session, body.personId))) throw new ValidationError('Unknown or disabled person', 'unknown_person');
     return c.json({ ok: true });
   });
 

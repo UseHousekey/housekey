@@ -116,12 +116,20 @@ describe('head processing', () => {
     expect(() => head('<p>just a fragment</p>')).toThrow(/no <head>/);
   });
 
-  it('replaces <base href="/"> with the app base, warns, and leaves no duplicate', () => {
-    const out = head('<!doctype html><html><head>\n<meta charset="utf-8">\n<base href="/" />\n<title>T</title>\n</head><body></body></html>');
-    expect(out.match(/<base /g)).toHaveLength(1);
+  it('replaces the template defaults <base href="/"> and "./" silently, and leaves no duplicate', () => {
+    for (const href of ['/', './']) {
+      const out = head(`<!doctype html><html><head>\n<meta charset="utf-8">\n<base href="${href}" />\n<title>T</title>\n</head><body></body></html>`);
+      expect(out.match(/<base /g)).toHaveLength(1);
+      expect(out).toContain('<base href="/apps/demo/">');
+      expect(out).not.toContain(`<base href="${href}" />`);
+    }
+    expect(warnings).toEqual([]);
+  });
+
+  it('warns when it replaces any other base', () => {
+    const out = head('<html><head><base href="/x/"><title>T</title></head></html>');
     expect(out).toContain('<base href="/apps/demo/">');
-    expect(out).not.toContain('<base href="/" />');
-    expect(warnings).toEqual(['<base href="/"> replaced by <base href="/apps/demo/">']);
+    expect(warnings).toEqual(['<base href="/x/"> replaced by <base href="/apps/demo/">']);
   });
 
   it('replaces a base that already points at the app without a warning', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { hkChallenge, webauthn } from '@housekey/core';
+import { hkChallenge, webauthn } from '@housekey/core/internal';
 import { registerPasskey } from '../../../test/support/admin';
 import { joinAs, makeCore, ORIGIN } from '../../../test/support/helpers';
 

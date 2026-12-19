@@ -1,8 +1,28 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2023"],
-    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types", "node"]
+    "lib": [
+      "ES2023"
+    ],
+    "types": [
+      "@cloudflare/workers-types",
+      "@cloudflare/vitest-plugin/types",
+      "node"
+    ],
+    "paths": {
+      "@housekey/test-support": [
+        "./test/support/module-testing.ts"
+      ]
+    }
   },
-  "include": ["src", "test", "packages/core/test", "packages/cloudflare/test", "vitest.config.ts", "packages/core/drizzle.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "packages/core/test",
+    "packages/cloudflare/test",
+    "examples/modules/*/test",
+    "modules/*/test",
+    "vitest.config.ts",
+    "packages/core/drizzle.config.ts"
+  ]
 }

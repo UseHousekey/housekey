@@ -9,6 +9,7 @@ import {
   hkPairCode,
   hkPasskey,
   hkPerson,
+  hkPersonRole,
   hkRate,
   hkSession,
   housekeeping,
@@ -21,7 +22,7 @@ import {
   STEPUP_CAP_MS,
   STEPUP_EXTEND_EVERY_MS,
   STEPUP_WINDOW_MS,
-} from '@housekey/core';
+} from '@housekey/core/internal';
 import { adminApi, adminHeaders, adminPageNonceFor, ceremonyHeaders, makeAdmin, postJson, registerPasskey, stepUp, stepUpResponse, type TestAdmin } from '../../../test/support/admin';
 import { cookieHeader, joinAs, makeCore, ORIGIN, type TestCore } from '../../../test/support/helpers';
 
@@ -85,7 +86,7 @@ describe('admin API gate', () => {
       body: JSON.stringify({ name: 'Mallory' }),
     });
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'stepup_required', message: 'Open the admin section to confirm' });
+    expect(await res.json()).toEqual({ error: 'stepup_required', reason: 'admin_page', message: 'Open the admin section to confirm' });
     expect((await core.request('/api/admin/people', { headers: withoutNonce })).status).toBe(403);
     expect((await core.svc.db.orm.select().from(hkPerson)).length).toBe(persons);
     expect((await auditActions()).length).toBe(audit);
@@ -101,7 +102,7 @@ describe('admin API gate', () => {
       headers: { ...adminHeaders(admin), [ADMIN_PAGE_HEADER]: await adminPageNonceFor(core, other.token) },
     });
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'stepup_required', message: 'Open the admin section to confirm' });
+    expect(await res.json()).toEqual({ error: 'stepup_required', reason: 'admin_page', message: 'Open the admin section to confirm' });
     expect((await adminApi(core, admin, 'GET', '/people')).status).toBe(200);
   });
 
@@ -287,6 +288,13 @@ describe('single admin', () => {
     expect((await adminApi(core, admin, 'PUT', `/people/${bob.personId}/overrides`, { permission: 'admin', effect: 'deny' })).status).toBe(200);
   });
 
+  it('refuses enabling a disabled person who would become a second admin', async () => {
+    await people.disablePerson(core.svc, bob.personId);
+    await core.svc.db.orm.insert(hkPersonRole).values({ personId: bob.personId, roleId: adminRoleId });
+    await expectRefused(await adminApi(core, admin, 'POST', `/people/${bob.personId}/enable`, {}));
+    expect((await people.getPerson(core.svc, bob.personId))!.disabledAt).not.toBeNull();
+  });
+
   it('refuses disabling the last admin', async () => {
     await expectRefused(await adminApi(core, admin, 'POST', `/people/${admin.personId}/disable`, {}));
     expect((await people.getPerson(core.svc, admin.personId))!.disabledAt).toBeNull();
@@ -320,7 +328,7 @@ describe('people, roles and invites', () => {
     const bob = await people.createPerson(core.svc, { name: 'Bob' });
     const unknownApp = await adminApi(core, admin, 'PATCH', `/people/${bob.id}`, { appId: 'nope' });
     expect(unknownApp.status).toBe(400);
-    expect(await unknownApp.json()).toEqual({ error: 'invalid_body', message: 'Unknown app' });
+    expect(await unknownApp.json()).toEqual({ error: 'invalid_body', reason: 'unknown_app', message: 'Unknown app' });
     expect((await adminApi(core, admin, 'PATCH', `/people/${bob.id}`, { settings: [1] })).status).toBe(400);
     expect((await adminApi(core, admin, 'PATCH', `/people/${bob.id}`, { settings: { x: 'y'.repeat(9000) } })).status).toBe(400);
     expect((await adminApi(core, admin, 'POST', '/people', { name: '  ' })).status).toBe(400);
@@ -399,6 +407,19 @@ describe('people, roles and invites', () => {
     expect((await core.svc.db.orm.select().from(hkSession).where(and(eq(hkSession.personId, bob.personId))).get())!.revokedAt).toBe(core.clock.now);
     expect((await adminApi(core, admin, 'POST', `/people/${bob.personId}/invites`, {})).status).toBe(400);
   });
+
+  it('enables a disabled person again, audited once, without restoring old sessions', async () => {
+    const bob = await joinAs(core, 'Bob');
+    await adminApi(core, admin, 'POST', `/people/${bob.personId}/disable`, {});
+    const res = await adminApi(core, admin, 'POST', `/people/${bob.personId}/enable`, {});
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { person: { disabledAt: number | null } }).person.disabledAt).toBeNull();
+    expect((await adminApi(core, admin, 'POST', `/people/${bob.personId}/enable`, {})).status).toBe(200);
+    expect((await auditActions()).filter((a) => a === 'person.enable')).toHaveLength(1);
+    expect((await core.request('/api/me', { headers: cookieHeader(bob.token) })).status).toBe(401);
+    expect((await adminApi(core, admin, 'POST', `/people/${bob.personId}/invites`, {})).status).toBe(201);
+    expect((await adminApi(core, admin, 'POST', '/people/nobody/enable', {})).status).toBe(404);
+  });
 });
 
 describe('sessions', () => {
@@ -434,7 +455,7 @@ describe('passkeys', () => {
     core.clock.advance(6 * 60_000);
     const stale = await adminApi(core, admin, 'POST', '/passkeys/options', {});
     expect(stale.status).toBe(403);
-    expect(await stale.json()).toEqual({ error: 'stepup_required', message: 'fresh' });
+    expect(await stale.json()).toEqual({ error: 'stepup_required', reason: 'fresh', message: 'Confirm with your passkey again' });
     admin.stepup = await stepUp(core, admin.token, admin.passkey);
     const started = await adminApi(core, admin, 'POST', '/passkeys/options', {});
     const { challengeId, options } = (await started.json()) as {
@@ -510,6 +531,26 @@ describe('audit and housekeeping', () => {
   it('returns the latest audit entries with names', async () => {
     const body = (await (await adminApi(core, admin, 'GET', '/audit')).json()) as { entries: { action: string; actorName: string | null }[] };
     expect(body.entries[0]).toMatchObject({ action: 'stepup.success', actorName: 'Admin' });
+  });
+
+  it('resolves targets to people, roles, invites and devices', async () => {
+    const bob = await joinAs(core, 'Bob');
+    const role = (await (await adminApi(core, admin, 'POST', '/roles', { name: 'family', permissions: [] })).json()) as { role: { id: string } };
+    const invite = (await (await adminApi(core, admin, 'POST', `/people/${bob.personId}/invites`, {})).json()) as { id: string };
+    const session = (await sessions.listSessions(core.svc, bob.personId))[0]!;
+    await adminApi(core, admin, 'PATCH', `/sessions/${session.id}`, { label: 'Kitchen tablet' });
+    await adminApi(core, admin, 'POST', `/sessions/${session.id}/revoke`, {});
+    const { entries } = (await (await adminApi(core, admin, 'GET', '/audit')).json()) as {
+      entries: { action: string; target: string | null; targetName: string | null; targetDevice: unknown }[];
+    };
+    const find = (action: string) => entries.find((e) => e.action === action)!;
+    expect(find('role.create')).toMatchObject({ target: role.role.id, targetName: 'family', targetDevice: null });
+    expect(find('invite.create')).toMatchObject({ target: invite.id, targetName: 'Bob' });
+    expect(find('session.revoke')).toMatchObject({
+      target: session.id,
+      targetName: 'Bob',
+      targetDevice: { personName: 'Bob', label: 'Kitchen tablet', userAgent: session.userAgent },
+    });
   });
 
   it('removes expired rows, ended sessions and invites after 30 days, and trims the audit log', async () => {

@@ -1,8 +1,6 @@
 # App contract
 
-> Housekey is under construction. Everything in this contract exists except modules and the example app.
-
-An app is a folder of static files with an `app.json` and an `index.html`. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on.
+An app is a folder of static files with an `app.json` and an `index.html`. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on. The repository ships one example app, `examples/apps/notes` (TypeScript, Vite, plain DOM), which talks to the example notes module.
 
 ## Folder layout
 
@@ -16,8 +14,10 @@ my-app/
 List the folder in your instance's `housekey.apps.json` (paths are relative to that file):
 
 ```json
-{ "apps": ["apps/notes", "apps/photos"] }
+{ "apps": ["examples/apps/notes/dist", "apps/photos"] }
 ```
+
+Use forward slashes and paths relative to the file; the build rejects absolute paths and backslashes, because the deploy build runs on Linux.
 
 The build copies everything except `index.html` to `/apps/<id>/`; the entry page is served by the Worker. Files ending in `.br` or `.gz` are skipped when the uncompressed file is also there (Cloudflare compresses files itself). A file over 25 MiB, or more than 20 000 files in total, fails the build.
 
@@ -48,13 +48,15 @@ Strict JSON. Unknown keys are a build error.
   "icon": "icon-512.png",
   "themeColor": "#2554d9",
   "backgroundColor": "#ffffff",
-  "permissions": ["notes.read", "notes.write"]
+  "permissions": ["notes.read"]
 }
 ```
 
+Put `permissions` to the minimum the app needs to be useful; the notes example lists `notes.read` and hides its write controls for people without `notes.write`.
+
 ## Paths and the base URL
 
-- The app lives at `/apps/<id>/`. The build sets `<base href="/apps/<id>/">` in `index.html`, replacing any existing `<base>` (with a warning).
+- The app lives at `/apps/<id>/`. The build sets `<base href="/apps/<id>/">` in `index.html`, replacing any existing `<base>`; it warns when that base was anything other than `/` or `./`, the defaults of the usual templates.
 - Use **relative URLs** for your own files (`app.js`, `img/logo.png`). The build warns about root-absolute `src`/`href` values other than `/`, `/apps/<id>/…`, `/_hk/…`, `/api/…` and `/manifest/…`.
 - Call APIs with **root-absolute URLs**: `/api/me`, `/api/<module>/...`.
 - Don't add your own manifest link, `theme-color`, Apple touch icon, `apple-mobile-web-app-capable`, `apple-mobile-web-app-title` or `mobile-web-app-capable`; the build replaces them with the framework's (with a warning). `apple-mobile-web-app-status-bar-style` and `apple-touch-startup-image` are yours and are kept.
@@ -79,15 +81,18 @@ Strict JSON. Unknown keys are a build error.
 ```
 
 - `settings` is a JSON object the admin edits per person. Apps can read it but not change it in v1.
+- `app` is `null` when the person has no app assigned, or the assigned id isn't in the current build. An app page normally never sees that, since the person would get the "no app yet" page instead, but a page that stayed open while the admin removed the assignment can.
 - `viewAs` is `{ "adminName": "…" }` while the admin views the app as this person. Writes are refused during that time.
 
 ### View-as
 
-When the admin views the app as someone, your app runs exactly as for that person: `/api/me` describes them and module APIs act as them, but every request other than `GET`/`HEAD` is refused with `view_as_read_only` (403), including pairing codes. This lasts until the admin stops viewing, not on a timer. When `me().viewAs` is set, hide or disable your write UI, and show a friendly message for `view_as_read_only` instead of a generic failure. The page's runtime tag has `data-view-as="1"` and the response carries `X-Hk-View-As: 1`. `/_hk/boot.js` shows a fixed banner at the top of the page with a link back to the admin section, where the admin stops viewing; it sets the CSS variable `--hk-banner-height` on `<html>` (unset otherwise), so a layout with fixed headers can use `padding-top: var(--hk-banner-height, 0px)`. When view-as ends, the page reloads the next time it becomes visible. Signing out is refused during view-as too: `signOut()` throws a `HousekeyError` with code `view_as_read_only` and changes nothing, so show the same read-only message.
+When the admin views the app as someone, your app runs exactly as for that person: `/api/me` describes them and module APIs act as them, but every request other than `GET`/`HEAD` is refused with `view_as_read_only` (403), including pairing codes. This lasts until the admin stops viewing, not on a timer. When `me().viewAs` is set, hide or disable your write UI, and show a friendly message for `view_as_read_only` instead of a generic failure. The page's runtime tag has `data-view-as="1"` and the response carries `X-Hk-View-As: 1`. `/_hk/boot.js` shows a fixed banner at the top of the page with a link back to the admin section, where the admin stops viewing.
+
+The banner must not hide your content. By default `/_hk/boot.js` adds the banner height to the `padding-top` of `<body>`, which is enough for normal flow layouts. It also sets the CSS variable `--hk-banner-height` on `<html>` (unset outside view-as): give fixed or sticky headers `top: var(--hk-banner-height, 0px)`. A layout that handles the offset itself (for example a full-height app shell) opts out of the body padding with `<meta name="hk-banner" content="manual">` and uses the variable. When view-as ends, the page reloads the next time it becomes visible. Signing out is refused during view-as too: `signOut()` throws a `HousekeyError` with code `view_as_read_only` and changes nothing, so show the same read-only message.
 
 ## Errors
 
-All API errors are JSON: `{ "error": "<code>", "message"?: "…" }`.
+All API errors are JSON: `{ "error": "<code>", "reason"?: "<detail code>", "message"?: "…" }`. `message` is English text for developers; show your own text based on `error` (and `reason`, where present: a stable code for one specific cause, such as `name_required` with `invalid_body`).
 
 | Code | Status | Meaning |
 |---|---|---|
@@ -110,40 +115,76 @@ Modules may return their own codes.
 
 ## Client toolkit
 
-Import `@housekey/client` in a bundled app, or load `/_hk/client.js` as an ES module in any other app.
+Apps inside this repository's npm workspaces import `@housekey/client` and get it bundled. Apps built elsewhere load the same toolkit from the server at `/_hk/client.js`, an ES module.
+
+A plain script needs nothing else:
+
+```html
+<script type="module">
+  import { me, api } from '/_hk/client.js';
+</script>
+```
+
+With TypeScript and Vite, copy `packages/client/client.d.ts` from the repository into your app as `src/housekey-client.d.ts`, map the URL to it in `tsconfig.json`, keep it out of the bundle, and import it statically:
+
+```jsonc
+// tsconfig.json
+{ "compilerOptions": { "paths": { "/_hk/client.js": ["./src/housekey-client.d.ts"] } } }
+```
+
+```ts
+// vite.config.ts
+export default defineConfig({ base: './', build: { rollupOptions: { external: ['/_hk/client.js'] } } });
+
+// src/main.ts
+import { me, api } from '/_hk/client.js';
+```
+
+Use one variant per page: a bundled copy and `/_hk/client.js` keep separate state (separate `me()` caches, and `instanceof HousekeyError` only matches errors of its own copy).
 
 ```ts
 import { me, can, api, signOut, pairing, install, onAppChange } from '@housekey/client';
 
+onAppChange();                     // once, at startup
 const who = await me();            // cached per page; me({ refresh: true }) to refetch
-if (can('notes.write')) { /* show edit UI */ }   // throws "not_ready" before me() resolved
+if (can('notes.write') && !who.viewAs) { /* show edit UI */ }
 
-const notes = await api<Note[]>('notes', '/');   // GET /api/notes/
-await api('notes', '/', { method: 'POST', json: { body: 'Milk' } });
-
-onAppChange();
+const { notes } = await api<{ notes: Note[] }>('notes');          // GET /api/notes
+await api('notes', '', { json: { body: 'Milk' } });               // POST /api/notes
+await api('notes', `/${id}`, { method: 'PUT', json: { body } });  // PUT /api/notes/<id>
 ```
 
 | Function | Behaviour |
 |---|---|
-| `me(opts?)` | Fetches `/api/me`, cached per page. |
-| `can(permission)` | Checks the cached permissions. |
-| `api(module, path, init?)` | Fetches `/api/<module><path>` (`path` is `""` or starts with `/`). Sends `json` as a JSON body. Returns parsed JSON, or `undefined` for 204. Throws `HousekeyError { status, code, message? }`; a network failure is `{ status: 0, code: "network" }`. On `revoked` it clears caches and shows a no-access screen; on `unauthenticated` it goes to `/`. |
-| `signOut()` | Signs this device out, clears app caches and goes to `/`. During view-as it throws `view_as_read_only` instead. |
-| `pairing.createCode()` | Creates an 8-digit pairing code for signing in the installed app on iPhone. Returns `{ code, expiresAt }`. At most 3 per device per hour (`rate_limited` after that); a new code cancels the previous one. For the admin it answers `stepup_required`: the admin pairs devices from the admin section. |
+| `me(opts?)` | Fetches `/api/me` (type `MeResponse`, also exported as `Me`), cached per page. |
+| `can(permission)` | Checks the cached permissions. Throws `HousekeyError` `not_ready` (status 0) until `me()` has resolved. |
+| `api(module, path?, init?)` | Fetches `/api/<module><path>`. `path` is `""` or starts with `/`, may carry a query string (`api('notes', '/?limit=20')`) and must stay under `/api/<module>/`; encode parameters with `encodeURIComponent`. `init` is `fetch` options plus `json`, a value sent as the JSON body; with `json` and no `method` it POSTs. Resolves with the parsed JSON, or `undefined` for 204. Always returns a promise: invalid arguments (a bad module id, a path that leaves the module, `json` with GET or HEAD) reject with a `TypeError`, failures with a `HousekeyError`. On `revoked` it clears the app caches and shows the framework's no-access screen; on `unauthenticated` it goes to `/` (on a page not served by Housekey, such as a dev server, it only rejects). |
+| `HousekeyError` | `status`, `code` (the `error` field; `network` with status 0 when the server can't be reached), `reason` and `detail` (the server's `reason` and `message`), and `retryAfter` in seconds for `rate_limited`. `message` always starts with the code (`forbidden: …`), so it survives being turned into a plain string, for example by Blazor's `JSException`. |
+| `handleStatus(status, body?)` | The `revoked`/`unauthenticated` handling of `api()`, for requests your app makes some other way (for example Blazor's `HttpClient`). Pass the status and the parsed error body. |
+| `signOut()` | Signs this device out, clears the app caches and goes to `/`. If the request fails it rejects (`network`, or the server's code) and changes nothing, so the device is not left signed in while looking signed out. During view-as it rejects with `view_as_read_only`. |
+| `pairing.show()` | Creates a pairing code and shows it in a framework dialog, with the localised instructions and warning and the expiry time. Resolves with `{ code, expiresAt }`; rejects like `createCode()`. |
+| `pairing.createCode()` | Creates an 8-digit pairing code for signing in the installed app on iPhone. Returns `{ code, expiresAt }`. At most 3 per device per hour (`rate_limited` after that, with `retryAfter`); a new code cancels the previous one. For the admin it answers `stepup_required`: the admin pairs devices from the admin section. |
 | `pairing.format(code)` | Formats a code for display: `1234 5678`. |
 | `clearAppCaches()` | Deletes the service worker's page and app caches. |
 | `install.platform()` | `'ios-safari'`, `'ios-standalone'`, `'android'`, `'desktop'`, `'in-app-browser'` or `'other'`, for showing install instructions. |
 | `install.isStandalone()` | Whether the app runs installed. |
-| `onAppChange()` | Call once at startup. Starts watching for a changed app assignment or new app version (on load and when the app returns to the foreground, at most once a minute). On a change it clears app caches and reloads. Does nothing when the page wasn't served by Housekey (for example a Vite dev server). |
+| `onAppChange()` | **Call once at startup.** Watches for a changed app assignment, a new app version, or a different person behind the session (view-as starting or ending, another person joining on this device), on load and when the app returns to the foreground, at most once a minute. On a change it clears the app caches and reloads. Does nothing when the page wasn't served by Housekey (for example a Vite dev server). |
+
+## Storing data on the device
+
+Several people can use the same device one after another, and the admin can view the app as someone else on theirs. Key everything your app keeps in `localStorage`, `IndexedDB` or its own caches by `me().person.id` (the notes example stores its draft as `notes.draft.<person id>`), and never show data stored under another id. The framework also asks the browser to clear the site's caches and storage (`Clear-Site-Data: "cache", "storage"`) when a device signs out, when the device's session was revoked or has otherwise ended, and when an invite or pairing code signs in a device that already had a session; this also removes the service worker, which `/_hk/boot.js` registers again. Treat that as a safety net: not every browser supports it fully, so keying by person id is the rule.
 
 ## Pairing an installed iPhone app
 
-On iPhone, an app added to the home screen does not share Safari's cookies, so it starts signed out. Show a pairing button in your app when `install.platform()` is `'ios-safari'`; it calls `pairing.createCode()` and displays the code (`pairing.format(code)`) with the text: "Type this into the app on this phone. Never read it out or send it to anyone." The installed app opens on the framework's welcome page, which in standalone mode shows a code field. A correct code signs the installed app in as the same person. Codes are valid for 10 minutes and work once.
+On iPhone, an app added to the home screen does not share Safari's cookies, so it starts signed out. Show a pairing button in your app when `install.platform()` is `'ios-safari'` and call `pairing.show()`: it displays the code with the text "Type this into the app on this phone. Never read it out or send it to anyone." in the instance language. (If you build your own dialog with `pairing.createCode()`, show that same warning.) The installed app opens on the framework's welcome page, which in standalone mode shows a code field. A correct code signs the installed app in as the same person. Codes are valid for 10 minutes and work once.
 
-## Untrusted data
+iOS keeps the name and icon an app had when it was added to the home screen. After the admin assigns a different app, the installed icon opens the new app but keeps the old name and icon until the person removes it and adds it again.
 
-Names, settings and module data are written by other people. Render them as text (`textContent`, or your framework's default escaping), never as HTML (`innerHTML`).
+## Untrusted data and the trust model
+
+Names, settings and module data are written by other people. Render them as text (`textContent`, or your framework's default escaping), never as HTML (`innerHTML`). The notes example renders every note with `textContent`.
+
+All apps share one origin with each other and with the framework. Any script running in an app page acts as the signed-in person: it can call every module API they may use, and it can create a pairing code, which signs in another device as that person. So a cross-site scripting bug in one app is a bug in all of them: only install apps you trust, and keep them free of HTML injection. Every pairing code is recorded in the audit log as `pair.create`, with the person it was created for; check the log if you suspect misuse.
 
 ## Offline and app switching
 
@@ -151,21 +192,102 @@ The framework service worker caches your app's entry page and files as they are 
 
 ## Languages
 
-The instance has one locale (`en` by default, `nl` also shipped). Your app reads it from `me().locale`. Translating the app itself is up to the app.
+The instance has one locale (`en` by default, `nl` also shipped). Your app reads it from `me().locale`. Translating the app itself is up to the app; the notes example ships English and Dutch strings.
+
+## Accessibility
+
+Framework pages, the banner and the toolkit's dialogs are keyboard-usable and use the instance language. In your app: set `<html lang>` from `me().locale`, keep text as text (not images), give buttons and form fields visible labels, and keep touch targets at least 44 px high. If your app has client-side routes, move focus to the new page's heading and update `document.title` on each route change.
+
+## Vite
+
+`examples/apps/notes` is a complete Vite app. The points that matter:
+
+- Set `base: './'` in `vite.config.ts`. With the default `'/'`, Vite writes `/assets/…` URLs, which the build warns about and which don't load at `/apps/<id>/`.
+- Put `app.json` and the icons in `public/`, so Vite copies them unchanged into `dist/`.
+- Your apps go in `apps/<name>`, one npm workspace each (run `npm install` once so it is linked). Every workspace under `apps/` and `examples/apps/` with a `build` script is built by `npm run build` before the Housekey build; `dist/` is not committed.
+- List the build output, not the source folder: `"apps/myapp/dist"` in `housekey.apps.json`. An app built outside the workspaces must be built before `npm run build`, or the build stops with "app folder … not found".
+- A client-side router takes its base from the document, not from `import.meta.env.BASE_URL` (which is `./`): `new URL(document.baseURI).pathname` is `/apps/<id>/`.
 
 ## Blazor WebAssembly
 
-- Keep a `<base href>` in `index.html`; the build rewrites it to `/apps/<id>/`.
-- Set `HttpClient.BaseAddress` to the site origin (not the base href), because API URLs are `/api/...`.
-- Don't use Blazor's PWA service worker template.
-- Set `cacheBootResources: false` in the Blazor start options; the framework service worker handles caching.
-- Import the toolkit through JS interop: `await JS.InvokeAsync<IJSObjectReference>("import", "/_hk/client.js")`.
-- `JSException` loses the error fields, so wrap toolkit calls in a small JavaScript function that returns a plain object such as `{ ok, status, code, data }`.
-- Commit the published output (`wwwroot`) and point `housekey.apps.json` at it; the Cloudflare build environment has no .NET SDK.
+- Use the **standalone** template (`dotnet new blazorwasm`). The "Blazor Web App" template needs an ASP.NET server and has no `index.html`.
+- Put `app.json` and the icons in the project's `wwwroot/`, so `dotnet publish` copies them next to `index.html`.
+- Keep the `<base href>` in `index.html`; the build rewrites it to `/apps/<id>/`.
+- Don't use the PWA template's service worker; the framework owns the service worker.
+- Turn off Blazor's own cache of boot resources in the project file, so the framework's service worker is the only cache: `<BlazorCacheBootResources>false</BlazorCacheBootResources>`. Check that your .NET version still has this property; newer versions may already leave caching to the browser.
+- Optionally add `<CompressionEnabled>false</CompressionEnabled>`: Cloudflare compresses files itself and the build skips `.br`/`.gz` files anyway.
+- Publish to a folder outside `bin/` and `obj/`, which the usual .NET `.gitignore` excludes: `dotnet publish -c Release -o ../apps/myapp-publish`, then list `apps/myapp-publish/wwwroot` in `housekey.apps.json` and commit that folder. The Cloudflare build environment has no .NET SDK.
+- API URLs are root-absolute (`/api/...`), so give `HttpClient` the site origin, not the base href:
+
+  ```csharp
+  var origin = new Uri(new Uri(builder.HostEnvironment.BaseAddress).GetLeftPart(UriPartial.Authority));
+  builder.Services.AddScoped(sp => new HttpClient(new HousekeyHandler(sp.GetRequiredService<IJSRuntime>())) { BaseAddress = origin });
+  ```
+
+- `HttpClient` requests bypass the toolkit's handling of a revoked session. Add a `DelegatingHandler` that, on a 401, reads the JSON body and calls `handleStatus(status, body)` through JS interop, so the person gets the same no-access screen as with `api()`. A sketch to adapt:
+
+  ```csharp
+  public sealed class HousekeyHandler : DelegatingHandler
+  {
+      private readonly IJSRuntime js;
+      private IJSObjectReference? module;
+
+      public HousekeyHandler(IJSRuntime js)
+      {
+          this.js = js;
+          InnerHandler = new HttpClientHandler();
+      }
+
+      private async ValueTask<IJSObjectReference> ModuleAsync() =>
+          module ??= await js.InvokeAsync<IJSObjectReference>("import", "/_hk/client.js");
+
+      protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+      {
+          var response = await base.SendAsync(request, ct);
+          if (response.StatusCode == HttpStatusCode.Unauthorized)
+          {
+              await response.Content.LoadIntoBufferAsync();
+              var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+              await (await ModuleAsync()).InvokeVoidAsync("handleStatus", 401, body);
+          }
+          return response;
+      }
+  }
+  ```
+
+- Call `onAppChange()` once, for example in `App.razor`:
+
+  ```csharp
+  protected override async Task OnAfterRenderAsync(bool firstRender)
+  {
+      if (!firstRender) return;
+      var hk = await JS.InvokeAsync<IJSObjectReference>("import", "/_hk/client.js");
+      await hk.InvokeVoidAsync("onAppChange");
+  }
+  ```
+- `JSException` keeps only the message; `HousekeyError.message` starts with the error code, so you can still tell `view_as_read_only` from `network`.
 
 ## Development loop
 
-- `npm run build` validates and builds every app in `housekey.apps.json` and prints warnings; `npm run dev` builds and starts `wrangler dev` on `http://localhost:8787`. Re-run the build after changing an app (the entry page is built into the Worker).
-- `npm run seed:local` creates roles, people and app assignments from a JSON file (default `scripts/seed.example.json`; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. The `app` of each person is an app id from `housekey.apps.json`; an unknown id shows the "no app yet" page.
-- For a faster loop you can run your app's own dev server (for example Vite) with a proxy for `/api`, `/_hk` and `/manifest` to `http://localhost:8787` that rewrites the `Origin` header to the proxy target. `onAppChange()` does nothing in that setup.
+- `npm run build` builds the app workspaces (`apps/*` and `examples/apps/*`), validates and builds every app in `housekey.apps.json` and prints warnings; `npm run dev` builds and starts `wrangler dev` on `http://localhost:8787`. Re-run the build after changing an app (the entry page is built into the Worker).
+- `npm run seed:local` creates roles, people and app assignments from a JSON file (default `scripts/seed.example.json`, which gives Alice and Bob the notes app with read and write access, and Grandma read access only; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. The `app` of each person is an app id from `housekey.apps.json`; an unknown id shows the "no app yet" page.
+- For a faster loop, run your app's own dev server next to `npm run dev`. The notes example does this with `npm run dev -w examples/apps/notes`:
+  - Open an invite link on `http://localhost:8787` first. Cookies don't depend on the port, so the session then also works on the dev server's port (Safari may not send the cookie to `http://localhost`; use Chrome or Firefox for this).
+  - Proxy `/api`, `/_hk` and `/manifest` to `http://localhost:8787`. The framework checks the `Origin` header on every write (Vite's `changeOrigin` changes `Host`, not `Origin`), so rewrite it for the dev server's own requests only; any other site's Origin passes through and is still refused:
+
+    ```ts
+    const target = 'http://localhost:8787';
+    const port = 5173;
+    const proxy = {
+      target,
+      configure: (p) =>
+        p.on('proxyReq', (proxyReq, req) => {
+          if (req.headers.origin === `http://localhost:${port}`) proxyReq.setHeader('origin', target);
+        }),
+    };
+    export default defineConfig({ base: './', server: { port, strictPort: true, proxy: { '/api': proxy, '/_hk': proxy, '/manifest': proxy } } });
+    ```
+
+  - On the dev server, `onAppChange()` does nothing, and an `unauthenticated` error only rejects instead of going to `/` (which would be the dev server itself).
+  - Blazor's `dotnet watch` has no such proxy; use the full `npm run build` and `npm run dev` loop.
 - Testing on a real phone needs HTTPS: `wrangler dev --local-protocol https` plus a tunnel.

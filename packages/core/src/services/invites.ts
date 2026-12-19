@@ -28,7 +28,7 @@ export async function createInvite(
 ): Promise<CreatedInvite> {
   const days = options.days ?? DEFAULT_INVITE_DAYS;
   if (!Number.isInteger(days) || days < MIN_INVITE_DAYS || days > MAX_INVITE_DAYS) {
-    throw new ValidationError(`Invite validity must be ${MIN_INVITE_DAYS} to ${MAX_INVITE_DAYS} days`);
+    throw new ValidationError(`Invite validity must be ${MIN_INVITE_DAYS} to ${MAX_INVITE_DAYS} days`, 'invite_days');
   }
   const now = svc.clock();
   const token = newToken(svc.random);

@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { hkSetup } from '@housekey/core';
+import { hkSetup } from '@housekey/core/internal';
 import { cookieHeader, joinAs, makeCore, ORIGIN } from '../../../test/support/helpers';
 
 function expectApiHeaders(res: Response) {

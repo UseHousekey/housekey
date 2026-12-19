@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { lintMigrationSql, MIGRATIONS_TABLE_DDL } from '../../packages/core/src/migrator';
+import { lintCoreMigrationSql } from '../../packages/core/src/migration-lint';
+import { MIGRATIONS_TABLE_DDL } from '../../packages/core/src/migrator';
 // @ts-expect-error plain .mjs script without type declarations
 import { generatedModulePath, readCoreMigrations, renderModule } from '../../scripts/bundle-migrations.mjs';
 
@@ -17,7 +18,7 @@ describe('core migrations', () => {
   });
 
   it('pass the migration lint', () => {
-    for (const m of migrations) expect(lintMigrationSql(m.sql), m.id).toEqual([]);
+    for (const m of migrations) expect(lintCoreMigrationSql(m.sql), m.id).toEqual([]);
   });
 
   it('insert the instance secret and the setup row in the initial migration', () => {

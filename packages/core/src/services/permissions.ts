@@ -15,7 +15,7 @@ export interface PermissionOverride {
 }
 
 export function assertPermissionString(permission: string): void {
-  if (!PERMISSION_PATTERN.test(permission)) throw new ValidationError(`Invalid permission: ${permission}`);
+  if (!PERMISSION_PATTERN.test(permission)) throw new ValidationError(`Invalid permission: ${permission}`, 'invalid_permission');
 }
 
 export function parsePermissionList(text: string): string[] {

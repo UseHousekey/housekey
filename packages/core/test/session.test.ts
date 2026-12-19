@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { DAY_MS, hkPerson, hkSession, people, permissions, roles, sessions } from '@housekey/core';
+import { DAY_MS, hkPerson, hkSession, people, permissions, roles, sessions } from '@housekey/core/internal';
 import { cookieHeader, joinAs, makeCore, ORIGIN, type TestCore } from '../../../test/support/helpers';
 
 let core: TestCore;
@@ -141,7 +141,7 @@ describe('POST /api/me/signout', () => {
     const { token } = await joinAs(core, 'Alice');
     const res = await core.request('/api/me/signout', { method: 'POST', headers: { ...cookieHeader(token), Origin: ORIGIN } });
     expect(res.status).toBe(204);
-    expect(res.headers.get('Clear-Site-Data')).toBe('"cache"');
+    expect(res.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
     expect(res.headers.get('Set-Cookie')).toBe('__Host-hk_session=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax');
     expect(await (await me(token)).json()).toEqual({ error: 'revoked' });
   });
@@ -221,6 +221,18 @@ describe('dead session cookies', () => {
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: 'revoked' });
     expect(res.headers.get('Set-Cookie')).toBe(CLEAR);
+  });
+
+  it('asks the browser to clear site data whenever it clears a dead cookie', async () => {
+    const revoked = await me(await revokedToken());
+    expect(revoked.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
+    const unknown = await me('Z'.repeat(43));
+    expect(unknown.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
+    const page = await core.request('/', { headers: cookieHeader(await revokedToken()) });
+    expect(page.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
+    expect((await core.request('/api/me')).headers.get('Clear-Site-Data')).toBeNull();
+    const { token } = await joinAs(core, 'Carol');
+    expect((await me(token)).headers.get('Clear-Site-Data')).toBeNull();
   });
 
   it('never clears an active session and sends nothing without a cookie', async () => {

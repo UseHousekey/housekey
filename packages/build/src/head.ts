@@ -85,7 +85,9 @@ export function processHead(source: string, options: HeadOptions, warn: Warn): s
     const tag = el.tagName;
     if (tag === 'base') {
       const href = attr(el, 'href');
-      remove(el, href === base ? '' : `<base href="${href ?? ''}"> replaced by <base href="${base}">`);
+      // "/" and "./" are what Blazor and plain templates ship; replacing them is expected.
+      const expected = href === base || href === '/' || href === './';
+      remove(el, expected ? '' : `<base href="${href ?? ''}"> replaced by <base href="${base}">`);
       continue;
     }
     if (tag === 'link') {

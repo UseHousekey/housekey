@@ -67,7 +67,7 @@ export function readAppsConfig(configFile: string): string[] {
 
 export function loadApp(folder: string, warn: Warn): AppSource {
   const label = folder;
-  if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new BuildError(`app folder ${folder} not found`);
+  if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new BuildError(`app folder ${folder} not found (if this app has its own build step, such as Vite, build it first)`);
   const prefix = (message: string) => `${label}: ${message}`;
   let json: unknown;
   try {

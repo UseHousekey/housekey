@@ -8,6 +8,8 @@ export const PERSIST_DIR = join(ROOT, '.wrangler/e2e');
 export const ADMIN_PERSIST_DIR = join(ROOT, '.wrangler/e2e-admin');
 const WRANGLER = join(ROOT, 'node_modules/wrangler/bin/wrangler.js');
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
+export const TEST_CONFIG = join(ROOT, 'test/wrangler.jsonc');
+const TEST_BUILD_ARGS = ['--config', 'test/housekey.apps.json', '--out', 'dist/test/assets', '--registry', 'test/generated/registry.ts'];
 
 function run(args: string[]): string {
   const result = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' } });
@@ -27,13 +29,19 @@ export function freePort(): Promise<number> {
   });
 }
 
+/** The same steps as `npm run build:test`: admin section, app workspaces, test registry and assets. */
+function buildForTests(): void {
+  run([VITE, 'build', join(ROOT, 'packages/admin-ui'), '--logLevel', 'warn']);
+  run([join(ROOT, 'scripts/build-apps.mjs')]);
+  run([join(ROOT, 'packages/build/bin/housekey-build.mjs'), ...TEST_BUILD_ARGS]);
+}
+
 /** Builds, seeds a fresh e2e database and returns the invite links by person name. */
 export function buildAndSeed(baseUrl: string): Record<string, string> {
-  run([VITE, 'build', join(ROOT, 'packages/admin-ui'), '--logLevel', 'warn']);
-  run([join(ROOT, 'packages/build/bin/housekey-build.mjs')]);
+  buildForTests();
   rmSync(PERSIST_DIR, { recursive: true, force: true });
   const out = join(PERSIST_DIR, 'links.json');
-  run([join(ROOT, 'scripts/seed-local.mjs'), join(ROOT, 'e2e/seed.json'), '--persist-to', PERSIST_DIR, '--base-url', baseUrl, '--out', out]);
+  run([join(ROOT, 'scripts/seed-local.mjs'), join(ROOT, 'e2e/seed.json'), '--persist-to', PERSIST_DIR, '--config', TEST_CONFIG, '--base-url', baseUrl, '--out', out]);
   const links = JSON.parse(readFileSync(out, 'utf8')) as { name: string; url: string }[];
   return Object.fromEntries(links.map((l) => [l.name, l.url]));
 }
@@ -42,7 +50,7 @@ export function startWrangler(port: number, persistTo = PERSIST_DIR, inspectorPo
   const inspector = inspectorPort === undefined ? [] : ['--inspector-port', String(inspectorPort)];
   const child = spawn(
     process.execPath,
-    [WRANGLER, 'dev', '--port', String(port), '--persist-to', persistTo, ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
+    [WRANGLER, 'dev', '--config', TEST_CONFIG, '--port', String(port), '--persist-to', persistTo, ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
     { cwd: ROOT, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));
@@ -73,11 +81,11 @@ export function stopProcessTree(child: ChildProcess): void {
 
 /** Runs SQL against an e2e database while wrangler dev is running. */
 export function executeSql(sql: string, persistTo = PERSIST_DIR): void {
-  run([WRANGLER, 'd1', 'execute', 'DB', '--local', '--persist-to', persistTo, '--command', sql]);
+  run([WRANGLER, 'd1', 'execute', 'DB', '--local', '--config', TEST_CONFIG, '--persist-to', persistTo, '--command', sql]);
 }
 
 /** Runs a query against an e2e database and returns its rows. */
 export function querySql<T>(sql: string, persistTo = PERSIST_DIR): T[] {
-  const out = run([WRANGLER, 'd1', 'execute', 'DB', '--local', '--persist-to', persistTo, '--json', '--command', sql]);
+  const out = run([WRANGLER, 'd1', 'execute', 'DB', '--local', '--config', TEST_CONFIG, '--persist-to', persistTo, '--json', '--command', sql]);
   return (JSON.parse(out) as { results: T[] }[])[0]!.results;
 }

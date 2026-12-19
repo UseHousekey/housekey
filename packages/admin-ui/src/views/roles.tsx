@@ -1,14 +1,53 @@
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { api, type AdminState, type Role } from '../api';
 import { t } from '../i18n';
 import { Notice, Section, useAction, useLoad } from '../ui';
 
 const PERMISSION = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 
-function PermissionPicker({ known, value, onChange }: { known: string[]; value: string[]; onChange: (next: string[]) => void }) {
+interface PermissionGroup {
+  id: string;
+  name: string;
+  hint?: string;
+  permissions: { id: string; label: string | null; description: string | null; unknown: boolean }[];
+}
+
+/**
+ * Framework permissions first, then one group per installed module, then everything else that is in
+ * use: permissions apps expect, those of other roles, and those this role had or has (left over from
+ * a removed module, or typed by hand). Only those that no module declares and no app expects are
+ * tagged as undeclared.
+ */
+function permissionGroups(state: AdminState, seen: Iterable<string>): PermissionGroup[] {
+  const modules = state.modules;
+  const declared = new Set(['admin', ...modules.flatMap((m) => m.permissions.map((p) => p.id))]);
+  const groups: PermissionGroup[] = [
+    { id: 'hk', name: t('roles.core'), permissions: [{ id: 'admin', label: null, description: t('roles.coreAdmin'), unknown: false }] },
+    ...modules.map((m) => ({
+      id: m.id,
+      name: m.name,
+      permissions: m.permissions.map((p) => ({ id: p.id, label: p.label === p.id ? null : p.label, description: p.description, unknown: false })),
+    })),
+  ];
+  const fromApps = new Set(state.apps.flatMap((a) => a.permissions));
+  const other = [...new Set([...state.permissions, ...seen])].filter((p) => !declared.has(p)).sort();
+  if (other.length > 0) {
+    groups.push({
+      id: 'other',
+      name: t('roles.other'),
+      hint: t('roles.otherHint'),
+      permissions: other.map((id) => ({ id, label: null, description: null, unknown: !fromApps.has(id) })),
+    });
+  }
+  return groups;
+}
+
+function PermissionPicker({ state, value, onChange }: { state: AdminState; value: string[]; onChange: (next: string[]) => void }) {
+  // Every permission this editor has shown stays listed until the page reloads, also once unticked.
+  const seen = useRef(new Set<string>());
+  for (const p of value) seen.current.add(p);
   const [extra, setExtra] = useState('');
   const [invalid, setInvalid] = useState(false);
-  const all = [...new Set([...known, ...value])].sort();
   const toggle = (p: string, on: boolean) => onChange(on ? [...value, p].sort() : value.filter((v) => v !== p));
   const addExtra = () => {
     const p = extra.trim();
@@ -21,11 +60,22 @@ function PermissionPicker({ known, value, onChange }: { known: string[]; value: 
   return (
     <fieldset class="permissions">
       <legend>{t('roles.permissions')}</legend>
-      {all.map((p) => (
-        <label class="check">
-          <input type="checkbox" checked={value.includes(p)} onChange={(e) => toggle(p, e.currentTarget.checked)} />
-          <code>{p}</code>
-        </label>
+      {permissionGroups(state, seen.current).map((group) => (
+        <div class="permission-group" data-group={group.id}>
+          <h3>{group.name}</h3>
+          {group.hint ? <p class="muted small">{group.hint}</p> : null}
+          {group.permissions.map((p) => (
+            <label class="check permission">
+              <input type="checkbox" checked={value.includes(p.id)} onChange={(e) => toggle(p.id, e.currentTarget.checked)} />
+              <span>
+                {p.label ? <strong>{p.label} </strong> : null}
+                <code>{p.id}</code>
+                {p.unknown ? <span class="tag warn">{t('roles.unknown')}</span> : null}
+                {p.description ? <span class="muted small description">{p.description}</span> : null}
+              </span>
+            </label>
+          ))}
+        </div>
       ))}
       <div class="row">
         <label>
@@ -51,7 +101,7 @@ function PermissionPicker({ known, value, onChange }: { known: string[]; value: 
   );
 }
 
-function RoleEditor({ role, known, onSaved }: { role: Role; known: string[]; onSaved: () => void }) {
+function RoleEditor({ role, state, onSaved }: { role: Role; state: AdminState; onSaved: () => void }) {
   const [name, setName] = useState(role.name);
   const [permissions, setPermissions] = useState(role.permissions);
   const action = useAction();
@@ -69,7 +119,7 @@ function RoleEditor({ role, known, onSaved }: { role: Role; known: string[]; onS
           {t('roles.name')}
           <input value={name} onInput={(e) => setName(e.currentTarget.value)} required maxLength={64} />
         </label>
-        <PermissionPicker known={known} value={permissions} onChange={setPermissions} />
+        <PermissionPicker state={state} value={permissions} onChange={setPermissions} />
         <button type="submit" class="primary" disabled={action.busy}>
           {t('common.save')}
         </button>
@@ -102,14 +152,14 @@ export function RolesView({ state, reloadState }: { state: AdminState; reloadSta
       <p class="muted">{t('roles.hint')}</p>
       <Notice error={roles.error} />
       {roles.data?.roles.length === 0 ? <p class="muted">{t('roles.empty')}</p> : null}
-      {roles.data?.roles.map((role) => <RoleEditor key={role.id} role={role} known={state.permissions} onSaved={() => void refresh()} />)}
+      {roles.data?.roles.map((role) => <RoleEditor key={role.id} role={role} state={state} onSaved={() => void refresh()} />)}
       <Section title={t('roles.create')}>
         <form onSubmit={submit}>
           <label>
             {t('roles.name')}
             <input value={name} onInput={(e) => setName(e.currentTarget.value)} required maxLength={64} />
           </label>
-          <PermissionPicker known={state.permissions} value={permissions} onChange={setPermissions} />
+          <PermissionPicker state={state} value={permissions} onChange={setPermissions} />
           <button type="submit" class="primary" disabled={create.busy}>
             {t('roles.create')}
           </button>

@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { newId } from '../crypto';
 import { hkInvite, hkPerson, hkSession } from '../schema';
 import { assertSingleAdmin } from './admins';
@@ -36,21 +36,21 @@ function toPerson(row: PersonRow): Person {
 }
 
 export function normalizeName(name: unknown): string {
-  if (typeof name !== 'string') throw new ValidationError('Name is required');
+  if (typeof name !== 'string') throw new ValidationError('Name is required', 'name_required');
   const trimmed = name.trim();
-  if (!trimmed) throw new ValidationError('Name is required');
-  if (trimmed.length > MAX_NAME_LENGTH) throw new ValidationError(`Name is longer than ${MAX_NAME_LENGTH} characters`);
+  if (!trimmed) throw new ValidationError('Name is required', 'name_required');
+  if (trimmed.length > MAX_NAME_LENGTH) throw new ValidationError(`Name is longer than ${MAX_NAME_LENGTH} characters`, 'name_too_long');
   return trimmed;
 }
 
 /** Serialises settings, enforcing a JSON object of at most 8 KB in UTF-8. */
 export function serializeSettings(settings: unknown): string {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
-    throw new ValidationError('Settings must be a JSON object');
+    throw new ValidationError('Settings must be a JSON object', 'settings_not_object');
   }
   const text = JSON.stringify(settings);
   if (new TextEncoder().encode(text).byteLength > MAX_SETTINGS_BYTES) {
-    throw new ValidationError(`Settings exceed ${MAX_SETTINGS_BYTES} bytes`);
+    throw new ValidationError(`Settings exceed ${MAX_SETTINGS_BYTES} bytes`, 'settings_too_large');
   }
   return text;
 }
@@ -148,6 +148,24 @@ export async function updatePersonFields(svc: ServiceContext, id: string, change
     ...audits.map((a) => auditInsertWhere(svc, { actorPersonId, action: a.action, target: id, detail: a.detail }, exists)),
   ] as never);
   return (results[0] as unknown[]).length > 0;
+}
+
+/**
+ * Enables a disabled person again. Their old sessions and invites stay revoked, so they need a new
+ * invite. Refused when they hold `admin` through their roles while someone else is the admin.
+ */
+export async function enablePerson(svc: ServiceContext, id: string, actorPersonId: string | null = null): Promise<boolean> {
+  await assertSingleAdmin(svc, { kind: 'enable', personId: id });
+  const disabled = sql`EXISTS (SELECT 1 FROM ${hkPerson} WHERE ${hkPerson.id} = ${id} AND ${hkPerson.disabledAt} IS NOT NULL)`;
+  const [, rows] = await svc.db.batch([
+    auditInsertWhere(svc, { actorPersonId, action: 'person.enable', target: id }, disabled),
+    svc.db.orm
+      .update(hkPerson)
+      .set({ disabledAt: null })
+      .where(and(eq(hkPerson.id, id), isNotNull(hkPerson.disabledAt)))
+      .returning({ id: hkPerson.id }),
+  ]);
+  return rows.length > 0;
 }
 
 /** Disables a person and ends all their sessions and live invites, atomically. Never the last admin. */

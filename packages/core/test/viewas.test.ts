@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { ADMIN_PAGE_HEADER, hkAudit, hkSession, people, STEPUP_WINDOW_MS } from '@housekey/core';
-import { apps } from '../../../src/generated/registry';
+import { ADMIN_PAGE_HEADER, hkAudit, hkSession, people, STEPUP_WINDOW_MS } from '@housekey/core/internal';
+import { apps } from '../../../test/generated/registry';
 import { adminApi, makeAdmin, stepUp, stepUpResponse, type TestAdmin } from '../../../test/support/admin';
 import { cookieHeader, joinAs, makeCore, ORIGIN, type TestCore } from '../../../test/support/helpers';
 

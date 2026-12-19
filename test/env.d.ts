@@ -5,6 +5,6 @@ declare namespace Cloudflare {
     LOCALE: string;
   }
   interface GlobalProps {
-    mainModule: typeof import('../src/worker');
+    mainModule: typeof import('./worker');
   }
 }

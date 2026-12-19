@@ -97,11 +97,35 @@ test('fresh install: setup, admin, invite, join, view-as and revoke', async ({ b
   await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
 
   await admin.getByRole('link', { name: 'Roles' }).click();
+  // A route change moves focus to the new heading and updates the title and the current link.
+  await expect(admin).toHaveTitle('Roles · Housekey admin');
+  await expect(admin.getByRole('link', { name: 'Roles' })).toHaveAttribute('aria-current', 'page');
+  await expect(admin.getByRole('heading', { name: 'Roles', level: 1 })).toBeFocused();
   const create = section(admin, 'Create role');
+  // Module permissions are grouped under their module, with label and description.
+  const notesGroup = create.locator('[data-group="notes"]');
+  await expect(notesGroup.getByRole('heading', { name: 'Notes' })).toBeVisible();
+  await expect(notesGroup.getByRole('checkbox')).toHaveCount(2);
+  await expect(notesGroup.getByRole('checkbox', { name: /Read notes/ })).toBeVisible();
+  await expect(notesGroup.getByText('Create, edit and delete their own notes.')).toBeVisible();
+  await expect(create.locator('[data-group="hk"]').getByRole('checkbox', { name: /admin/ })).toBeVisible();
+  // A permission an app expects is offered without a module declaring it; one typed by hand is
+  // flagged, and stays listed after unticking it.
+  const other = create.locator('[data-group="other"]');
+  await expect(other.getByRole('checkbox', { name: /chores\.read/ })).toBeVisible();
+  await expect(other.getByText('not declared by a module')).toHaveCount(0);
+  await create.getByLabel('Other permission').fill('garden.water');
+  await create.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(other.getByText('not declared by a module')).toHaveCount(1);
+  await create.getByRole('checkbox', { name: /garden\.water/ }).uncheck();
+  await expect(create.getByRole('checkbox', { name: /garden\.water/ })).not.toBeChecked();
   await create.getByLabel('Role name').fill('family');
   await create.getByRole('checkbox', { name: 'notes.read' }).check();
   await create.getByRole('button', { name: 'Create role' }).click();
   await expect(section(admin, 'family')).toBeVisible();
+
+  await admin.getByRole('link', { name: 'Audit log' }).click();
+  await expect(admin.getByText('Alice created the role family')).toBeVisible();
 
   await admin.getByRole('link', { name: 'People' }).click();
   await section(admin, 'Add a person').getByLabel('Name').fill('Grandma');
@@ -185,6 +209,52 @@ test('fresh install: setup, admin, invite, join, view-as and revoke', async ({ b
   });
   expect(pairWithoutNonce).toEqual({ status: 403, body: { error: 'stepup_required' } });
 
+  // The notes example during view-as: Grandma may write notes, but the app shows them read-only.
+  const adminJson = <T>(method: string, path: string, body?: unknown) =>
+    admin.evaluate(
+      async ([m, p, b]) => {
+        const headers = {
+          'X-HK-Stepup': sessionStorage.getItem('hk.stepup')!,
+          'X-HK-Admin-Page': document.querySelector('meta[name="hk-admin-page"]')!.getAttribute('content')!,
+          'Content-Type': 'application/json',
+        };
+        const res = await fetch(`/api/admin${p}`, { method: m, headers, body: b === undefined ? undefined : JSON.stringify(b) });
+        if (!res.ok) throw new Error(`${m} ${p}: ${res.status}`);
+        return (await res.json()) as unknown;
+      },
+      [method, path, body] as const,
+    ) as Promise<T>;
+  const grandmaId = decodeURIComponent(personUrl.split('/').pop()!);
+  const { roles: roleList } = await adminJson<{ roles: { id: string; name: string }[] }>('GET', '/roles');
+  const familyId = roleList.find((r) => r.name === 'family')!.id;
+  await adminJson('PATCH', `/roles/${familyId}`, { permissions: ['notes.read', 'notes.write'] });
+  await adminJson('PATCH', `/people/${grandmaId}`, { appId: 'notes' });
+  await adminJson('POST', '/view-as', { personId: grandmaId });
+  const notesTab = await adminContext.newPage();
+  await notesTab.setViewportSize({ width: 390, height: 700 });
+  await notesTab.goto(baseUrl);
+  await expect(notesTab).toHaveURL(`${baseUrl}/apps/notes/`);
+  await expect(notesTab.locator('body[data-ready="true"]')).toHaveCount(1);
+  await expect(notesTab.getByText('Read-only: Alice is viewing these notes as Grandma.')).toBeVisible();
+  await expect(notesTab.locator('form#new-note')).toHaveCount(0);
+  await expect(notesTab.getByRole('button', { name: /Add note|Sign out|pairing/ })).toHaveCount(0);
+  // The banner pushes the page down and the sticky header stays below it.
+  const layout = await notesTab.evaluate(() => ({
+    banner: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hk-banner-height')),
+    bodyPadding: parseFloat(getComputedStyle(document.body).paddingTop),
+    headerTop: document.querySelector('header')!.getBoundingClientRect().top,
+  }));
+  expect(layout.banner).toBeGreaterThan(0);
+  expect(layout.bodyPadding).toBeGreaterThanOrEqual(layout.banner - 1);
+  expect(layout.headerTop).toBeGreaterThanOrEqual(layout.banner - 1);
+  if (process.env.HK_E2E_SCREENSHOT_DIR) {
+    mkdirSync(process.env.HK_E2E_SCREENSHOT_DIR, { recursive: true });
+    await notesTab.screenshot({ path: join(process.env.HK_E2E_SCREENSHOT_DIR, 'notes-view-as-phone.png') });
+  }
+  await notesTab.close();
+  await adminJson('DELETE', '/view-as');
+  await adminJson('PATCH', `/people/${grandmaId}`, { appId: 'hello' });
+
   const screenshotDir = process.env.HK_E2E_SCREENSHOT_DIR;
   if (screenshotDir) {
     mkdirSync(screenshotDir, { recursive: true });
@@ -202,7 +272,8 @@ test('fresh install: setup, admin, invite, join, view-as and revoke', async ({ b
       }
       for (const [url, file, fullPage] of shots) {
         await page.goto(url);
-        await expect(page.getByText('Grandma').first()).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+        await expect(page.getByText(/^(Loading|Laden)…$/)).toHaveCount(0);
         await page.screenshot({ path: join(screenshotDir, file), fullPage });
       }
       await context.close();
@@ -211,9 +282,17 @@ test('fresh install: setup, admin, invite, join, view-as and revoke', async ({ b
     await shoot(phoneOptions, null, [
       [personUrl, 'admin-person-phone.png', true],
       [`${baseUrl}/admin/`, 'admin-people-phone.png', false],
+      [`${baseUrl}/admin/roles`, 'admin-roles-phone.png', true],
+      [`${baseUrl}/admin/audit`, 'admin-audit-phone.png', false],
     ]);
-    await shoot({ viewport: { width: 1280, height: 900 } }, null, [[personUrl, 'admin-person-desktop.png', false]]);
-    await shoot(phoneOptions, 'nl', [[personUrl, 'admin-person-phone-nl.png', true]]);
+    await shoot({ viewport: { width: 1280, height: 900 } }, null, [
+      [personUrl, 'admin-person-desktop.png', false],
+      [`${baseUrl}/admin/roles`, 'admin-roles-desktop.png', true],
+    ]);
+    await shoot(phoneOptions, 'nl', [
+      [personUrl, 'admin-person-phone-nl.png', true],
+      [`${baseUrl}/admin/audit`, 'admin-audit-phone-nl.png', false],
+    ]);
   }
 
   await section(admin, 'Devices').getByRole('button', { name: 'Sign out all devices' }).click();

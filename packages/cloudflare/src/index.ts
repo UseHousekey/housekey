@@ -1,7 +1,9 @@
-import { createHousekey, schema, type HkDb, type HousekeyApp, type HousekeyOptions } from '@housekey/core';
+import { createHousekey, validateModules, type HkDb, type HousekeyApp, type HousekeyOptions } from '@housekey/core';
+import { schema } from '@housekey/core/internal';
 import { drizzle } from 'drizzle-orm/d1';
 
-export interface HousekeyEnv {
+/** The bindings and variables the Worker reads (see `wrangler.jsonc`). */
+export interface CloudflareEnv {
   DB: D1Database;
   ASSETS: Fetcher;
   LOCALE?: string;
@@ -36,11 +38,13 @@ export function d1Db(d1: D1Database): HkDb {
 }
 
 /**
- * Creates the Worker entry. The core instance is built lazily on the first request of an isolate
- * (the core then runs pending migrations itself). Per request it passes the client IP from
- * `CF-Connecting-IP` and `ctx.waitUntil`.
+ * Creates the Worker entry. Modules are checked right away, so a broken module stops the Worker
+ * at startup. The core instance is built lazily on the first request of an isolate (the core then
+ * runs pending migrations itself). Per request it passes the client IP from `CF-Connecting-IP` and
+ * `ctx.waitUntil`.
  */
-export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler<HousekeyEnv> {
+export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler<CloudflareEnv> {
+  validateModules(options.modules ?? []);
   let app: HousekeyApp | null = null;
 
   return {

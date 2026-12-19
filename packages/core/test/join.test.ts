@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DAY_MS, hkAudit, hkInvite, hkPerson, hkSession, invites, people, sha256Hex } from '@housekey/core';
+import { DAY_MS, hkAudit, hkInvite, hkPerson, hkSession, invites, people, sha256Hex } from '@housekey/core/internal';
 import { eq } from 'drizzle-orm';
-import { makeCore, ORIGIN, postJoin, sessionTokenFrom, type TestCore } from '../../../test/support/helpers';
+import { cookieHeader, makeCore, ORIGIN, postJoin, sessionTokenFrom, type TestCore } from '../../../test/support/helpers';
 
 let core: TestCore;
 
@@ -107,6 +107,24 @@ describe('POST /join/:token', () => {
     expect(session?.createdVia).toBe('invite');
     expect(session?.userAgent).toHaveLength(256);
     expect(session?.expiresAt).toBe(core.clock.now + 400 * DAY_MS);
+  });
+
+  it('clears site data only when the device already had a session cookie', async () => {
+    const { invite } = await inviteFor('Alice');
+    const first = await postJoin(core, invite.token);
+    expect(first.headers.get('Clear-Site-Data')).toBeNull();
+    const bob = await inviteFor('Bob');
+    const replacing = await postJoin(core, bob.invite.token, cookieHeader(sessionTokenFrom(first)));
+    expect(replacing.status).toBe(303);
+    expect(replacing.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
+  });
+
+  it('sends Clear-Site-Data once when a join replaces a dead session cookie', async () => {
+    const { invite } = await inviteFor('Dora');
+    const res = await postJoin(core, invite.token, cookieHeader('Z'.repeat(43)));
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
+    expect([...res.headers].filter(([name]) => name === 'clear-site-data')).toHaveLength(1);
   });
 
   it('sets the cookie with the exact attributes', async () => {

@@ -6,6 +6,12 @@
         "notes.read",
         "notes.write"
       ]
+    },
+    {
+      "name": "readers",
+      "permissions": [
+        "notes.read"
+      ]
     }
   ],
   "people": [
@@ -45,6 +51,27 @@
     {
       "name": "Frank",
       "app": "hello",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Nina",
+      "app": "notes",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Rita",
+      "app": "notes",
+      "roles": [
+        "readers"
+      ]
+    },
+    {
+      "name": "Wendy",
+      "app": "notes",
       "roles": [
         "family"
       ]

@@ -4,23 +4,29 @@
   "license": "MIT",
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "examples/modules/*",
+    "examples/apps/*",
+    "modules/*",
+    "apps/*"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "npm run build:admin && node packages/build/bin/housekey-build.mjs",
-    "build:registry": "node packages/build/bin/housekey-build.mjs --registry-only",
+    "build": "npm run build:admin && npm run build:apps && node packages/build/bin/housekey-build.mjs",
+    "build:admin": "npm run build -w @housekey/admin-ui",
+    "build:apps": "node scripts/build-apps.mjs",
+    "build:registry": "npm run build:apps && node packages/build/bin/housekey-build.mjs --registry-only && node packages/build/bin/housekey-build.mjs --registry-only --config test/housekey.apps.json --out dist/test/assets --registry test/generated/registry.ts",
+    "build:test": "npm run build:admin && npm run build:apps && node packages/build/bin/housekey-build.mjs --config test/housekey.apps.json --out dist/test/assets --registry test/generated/registry.ts",
     "dev": "npm run build && wrangler dev",
     "pretypecheck": "npm run build:registry",
-    "typecheck": "tsc -p packages/core && tsc -p packages/cloudflare && tsc -p packages/client && tsc -p packages/admin-ui && tsc -p packages/build && tsc -p packages/build/runtime && tsc -p packages/build/runtime/tsconfig.sw.json && tsc -p e2e && tsc -p .",
-    "pretest": "npm run build",
+    "typecheck": "tsc -p packages/core && tsc -p packages/cloudflare && tsc -p packages/client && tsc -p packages/client/test/consumer && tsc -p packages/admin-ui && tsc -p packages/build && tsc -p packages/build/runtime && tsc -p packages/build/runtime/tsconfig.sw.json && npm run typecheck --workspaces --if-present && tsc -p e2e && tsc -p .",
+    "pretest": "npm run build:test",
     "test": "vitest run",
     "e2e": "playwright test",
     "db:generate": "drizzle-kit generate --config packages/core/drizzle.config.ts && node scripts/bundle-migrations.mjs",
-    "seed:local": "node scripts/seed-local.mjs",
-    "build:admin": "npm run build -w @housekey/admin-ui"
+    "seed:local": "node scripts/seed-local.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.0",

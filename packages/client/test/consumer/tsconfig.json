@@ -1,0 +1,10 @@
+// An app outside this repository typing /_hk/client.js the documented way (checked by npm run typecheck).
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": [],
+    "paths": { "/_hk/client.js": ["../../client.d.ts"] }
+  },
+  "include": ["app.ts"]
+}

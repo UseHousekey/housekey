@@ -20,32 +20,6 @@ export function splitStatements(source: string): string[] {
     .filter((s) => s.length > 0);
 }
 
-function stripSqlComments(statement: string): string {
-  return statement.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
-}
-
-/**
- * Checks framework migration SQL. Returns a list of problems (empty when fine).
- * D1 runs each migration inside its own transaction and ignores `PRAGMA foreign_keys` there,
- * so table rebuilds must use `PRAGMA defer_foreign_keys = on` instead.
- */
-export function lintMigrationSql(source: string): string[] {
-  const problems: string[] = [];
-  for (const statement of splitStatements(source)) {
-    const code = stripSqlComments(statement);
-    if (/\bPRAGMA\s+foreign_keys\b/i.test(code)) {
-      problems.push('PRAGMA foreign_keys has no effect inside a migration; use PRAGMA defer_foreign_keys = on');
-    }
-    if (/^\s*BEGIN\b/i.test(code) || /;\s*BEGIN\b/i.test(code)) {
-      problems.push('BEGIN is not allowed: every migration already runs in its own transaction');
-    }
-    if (/^\s*(COMMIT|END)\b/i.test(code) || /;\s*(COMMIT|END)\b/i.test(code)) {
-      problems.push('COMMIT is not allowed: every migration already runs in its own transaction');
-    }
-  }
-  return problems;
-}
-
 function isUniqueViolation(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; current && depth < 5; depth++) {

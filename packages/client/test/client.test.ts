@@ -33,6 +33,8 @@ function fakeElement(): Record<string, unknown> {
     append: (...children: unknown[]) => void children,
     addEventListener: () => {},
     attachShadow: () => fakeElement(),
+    remove: () => {},
+    focus: () => {},
     textContent: '',
     className: '',
   };
@@ -95,14 +97,37 @@ describe('api()', () => {
     expect(await client.api('notes', '/1', { method: 'DELETE' })).toBeUndefined();
   });
 
-  it('maps error bodies to HousekeyError', async () => {
+  it('sends json with POST unless a method is given', async () => {
+    const client = await loadClient();
+    fetchMock.mockImplementation(async () => json(201, { ok: 1 }));
+    await client.api('notes', '', { json: { body: 'Milk' } });
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].method).toBe('POST');
+    await client.api('notes', '/1', { method: 'PUT', json: { body: 'Eggs' } });
+    expect((fetchMock.mock.calls[1] as [string, RequestInit])[1].method).toBe('PUT');
+    await client.api('notes');
+    expect((fetchMock.mock.calls[2] as [string, RequestInit])[1].method).toBeUndefined();
+  });
+
+  it('maps error bodies to HousekeyError, with the code in the message', async () => {
     const client = await loadClient();
     fetchMock.mockResolvedValueOnce(json(403, { error: 'forbidden', message: 'nope' }));
-    await expect(client.api('notes')).rejects.toMatchObject({ name: 'HousekeyError', status: 403, code: 'forbidden', message: 'nope' });
+    await expect(client.api('notes')).rejects.toMatchObject({ name: 'HousekeyError', status: 403, code: 'forbidden', message: 'forbidden: nope', detail: 'nope' });
+    fetchMock.mockResolvedValueOnce(json(400, { error: 'invalid_body', reason: 'name_required' }));
+    await expect(client.api('notes')).rejects.toMatchObject({ code: 'invalid_body', reason: 'name_required', message: 'invalid_body' });
     fetchMock.mockResolvedValueOnce(new Response('<html>', { status: 502 }));
     await expect(client.api('notes')).rejects.toMatchObject({ status: 502, code: 'http_error' });
     fetchMock.mockResolvedValueOnce(new Response('not json', { status: 200 }));
     await expect(client.api('notes')).rejects.toMatchObject({ status: 200, code: 'invalid_response' });
+  });
+
+  it('exposes Retry-After as retryAfter', async () => {
+    const client = await loadClient();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'rate_limited' }), { status: 429, headers: { 'Retry-After': '120' } }));
+    await expect(client.pairing.createCode()).rejects.toMatchObject({ status: 429, code: 'rate_limited', retryAfter: 120 });
+    fetchMock.mockResolvedValueOnce(json(429, { error: 'rate_limited' }));
+    const err = await client.pairing.createCode().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(client.HousekeyError);
+    expect((err as InstanceType<Client['HousekeyError']>).retryAfter).toBeUndefined();
   });
 
   it('maps a network failure to status 0, code network', async () => {
@@ -121,16 +146,49 @@ describe('api()', () => {
   });
 
   it('on 401 unauthenticated goes to /', async () => {
+    doc.scriptData = { app: 'hello', version: 'v1' };
     const client = await loadClient();
     fetchMock.mockResolvedValueOnce(json(401, { error: 'unauthenticated' }));
     await expect(client.api('notes')).rejects.toMatchObject({ code: 'unauthenticated' });
     expect(location.assign).toHaveBeenCalledWith('/');
   });
 
-  it('validates the module id and path', async () => {
+  it('on 401 unauthenticated only throws on a page not served by Housekey (a dev server)', async () => {
     const client = await loadClient();
-    expect(() => client.api('../admin')).toThrow(TypeError);
-    expect(() => client.api('notes', 'items')).toThrow(/path/);
+    fetchMock.mockResolvedValueOnce(json(401, { error: 'unauthenticated' }));
+    await expect(client.api('notes')).rejects.toMatchObject({ code: 'unauthenticated' });
+    expect(location.assign).not.toHaveBeenCalled();
+  });
+
+  it('handleStatus() runs the same handling for responses fetched elsewhere', async () => {
+    const client = await loadClient();
+    await client.handleStatus(403, { error: 'forbidden' });
+    expect(doc.appended).toHaveLength(0);
+    await client.handleStatus(401, { error: 'revoked' });
+    expect(deletedCaches.sort()).toEqual(['hk-apps', 'hk-pages']);
+    expect(doc.appended).toHaveLength(1);
+  });
+
+  it('rejects paths that leave the module, and json with GET or HEAD, before fetching', async () => {
+    const client = await loadClient();
+    for (const path of ['/../me/pair-code', '/%2e%2e/me', '/x/../../me', '/%2E%2E/admin/state']) {
+      await expect(client.api('notes', path), path).rejects.toThrow(TypeError);
+    }
+    await expect(client.api('notes', '', { method: 'GET', json: {} })).rejects.toThrow(/GET/);
+    await expect(client.api('notes', '', { method: 'head', json: {} })).rejects.toThrow(/HEAD/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockImplementation(async () => json(200, { ok: 1 }));
+    await client.api('notes', '/?q=1');
+    await client.api('notes', '/a/../b');
+    expect(fetchMock.mock.calls.map((c) => (c as [string])[0])).toEqual(['/api/notes/?q=1', '/api/notes/a/../b']);
+  });
+
+  it('rejects (never throws synchronously) on a bad module id or path', async () => {
+    const client = await loadClient();
+    const bad = client.api('../admin');
+    expect(bad).toBeInstanceOf(Promise);
+    await expect(bad).rejects.toThrow(TypeError);
+    await expect(client.api('notes', 'items')).rejects.toThrow(/path/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -177,9 +235,19 @@ describe('signOut()', () => {
     expect(location.assign).not.toHaveBeenCalled();
   });
 
-  it('still clears local state when offline', async () => {
+  it('rejects without changing anything when offline or refused', async () => {
     const client = await loadClient();
     fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+    await expect(client.signOut()).rejects.toMatchObject({ status: 0, code: 'network' });
+    fetchMock.mockResolvedValueOnce(json(500, { error: 'internal' }));
+    await expect(client.signOut()).rejects.toMatchObject({ status: 500, code: 'internal' });
+    expect(deletedCaches).toEqual([]);
+    expect(location.assign).not.toHaveBeenCalled();
+  });
+
+  it('treats 401 (already signed out) as done', async () => {
+    const client = await loadClient();
+    fetchMock.mockResolvedValueOnce(json(401, { error: 'revoked' }));
     await client.signOut();
     expect(location.assign).toHaveBeenCalledWith('/');
   });
@@ -193,6 +261,13 @@ describe('pairing', () => {
     expect(fetchMock.mock.calls[0]![0]).toBe('/api/me/pair-code');
     expect((fetchMock.mock.calls[0]![1] as RequestInit).method).toBe('POST');
     expect(client.pairing.format('12345678')).toBe('1234 5678');
+  });
+
+  it('show() creates a code and draws the dialog', async () => {
+    const client = await loadClient();
+    fetchMock.mockResolvedValueOnce(json(200, { code: '12345678', expiresAt: Date.UTC(2026, 0, 1, 12, 0) }));
+    expect(await client.pairing.show()).toMatchObject({ code: '12345678' });
+    expect(doc.appended).toHaveLength(1);
   });
 });
 
@@ -249,6 +324,21 @@ describe('onAppChange()', () => {
     onVisible();
     await vi.waitFor(() => expect(location.reload).toHaveBeenCalledTimes(1));
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reloads when the page now answers for another person (view-as started or ended)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    doc.scriptData = { app: 'hello', version: 'v1' };
+    const client = await loadClient();
+    fetchMock.mockImplementation(async () => json(200, ME));
+    client.onAppChange();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(location.reload).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(61_000);
+    fetchMock.mockImplementation(async () => json(200, { ...ME, person: { id: 'p2', name: 'Bob' } }));
+    doc.listeners.get('visibilitychange')!();
+    await vi.waitFor(() => expect(location.reload).toHaveBeenCalledTimes(1));
   });
 
   it('reloads when the person no longer has an app', async () => {

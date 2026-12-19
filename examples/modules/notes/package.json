@@ -1,0 +1,17 @@
+{
+  "name": "@housekey/example-notes-module",
+  "version": "0.0.0",
+  "private": true,
+  "description": "EXAMPLE: a Housekey server module that stores short notes per person.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@housekey/core": "0.0.0",
+    "drizzle-orm": "0.45.4"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  }
+}

@@ -1,5 +1,9 @@
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
+import { join } from 'node:path';
 import { defineConfig } from 'vitest/config';
+
+// Module tests import the in-repo test helpers by this name, wherever the module folder lives.
+const testSupport = { '@housekey/test-support': join(import.meta.dirname, 'test/support/module-testing.ts') };
 
 export default defineConfig({
   test: {
@@ -12,10 +16,11 @@ export default defineConfig({
         },
       },
       {
-        plugins: [cloudflareTest({ wrangler: { configPath: './wrangler.jsonc' } })],
+        plugins: [cloudflareTest({ wrangler: { configPath: './test/wrangler.jsonc' } })],
+        resolve: { alias: testSupport },
         test: {
           name: 'workers',
-          include: ['packages/core/test/**/*.test.ts', 'packages/cloudflare/test/**/*.test.ts', 'test/workers/**/*.test.ts'],
+          include: ['packages/core/test/**/*.test.ts', 'packages/cloudflare/test/**/*.test.ts', 'examples/modules/*/test/**/*.test.ts', 'modules/*/test/**/*.test.ts', 'test/workers/**/*.test.ts'],
         },
       },
     ],

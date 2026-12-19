@@ -11,8 +11,9 @@ import {
   type HkDb,
   type HousekeyAppEntry,
   type HousekeyApp,
+  type HousekeyModule,
   type ServiceContext,
-} from '@housekey/core';
+} from '@housekey/core/internal';
 
 export const ORIGIN = 'https://hk.test';
 
@@ -31,15 +32,15 @@ export function makeClock(start = Date.UTC(2026, 0, 1)): TestClock {
   return clock;
 }
 
-/** Drops every framework table so a test starts from an empty database. */
+/** Drops every framework and module table so a test starts from an empty database. */
 export async function emptyDb(): Promise<HkDb> {
   const { results } = await env.DB.prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'hk\\_%' ESCAPE '\\' OR name LIKE 'test\\_%' ESCAPE '\\')",
-  ).all<{ name: string }>();
+    "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'",
+  ).all<{ name: string; type: string }>();
   if (results.length > 0) {
     await env.DB.batch([
       env.DB.prepare('PRAGMA defer_foreign_keys = on'),
-      ...results.map((r) => env.DB.prepare(`DROP TABLE "${r.name}"`)),
+      ...results.map((r) => env.DB.prepare(`DROP ${r.type === 'view' ? 'VIEW' : 'TABLE'} "${r.name}"`)),
     ]);
   }
   return d1Db(env.DB);
@@ -74,6 +75,7 @@ export interface MakeCoreOptions {
   /** Static files the assets port serves, by path; everything else is a 404. */
   assets?: Record<string, string>;
   setupCode?: string;
+  modules?: readonly HousekeyModule[];
   /** Reuse a database (and clock) instead of a fresh one, e.g. to model a second isolate. */
   shared?: Pick<TestCore, 'svc' | 'clock'>;
 }
@@ -94,6 +96,7 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
     },
     config: { locale: options.locale ?? 'en', setupCode: options.setupCode },
     apps: options.apps ?? [],
+    modules: options.modules ?? [],
   });
   return {
     app,

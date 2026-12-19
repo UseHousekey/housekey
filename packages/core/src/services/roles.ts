@@ -17,7 +17,7 @@ export interface Role {
 
 function normalizeRoleName(name: unknown): string {
   const trimmed = typeof name === 'string' ? name.trim() : '';
-  if (!trimmed || trimmed.length > 64) throw new ValidationError('Role name must be 1 to 64 characters');
+  if (!trimmed || trimmed.length > 64) throw new ValidationError('Role name must be 1 to 64 characters', 'role_name');
   return trimmed;
 }
 
@@ -36,7 +36,7 @@ async function assertNameFree(svc: ServiceContext, name: string, exceptId?: stri
     .from(hkRole)
     .where(exceptId ? and(eq(hkRole.name, name), ne(hkRole.id, exceptId)) : eq(hkRole.name, name))
     .get();
-  if (clash) throw new ValidationError(`A role named "${name}" already exists`);
+  if (clash) throw new ValidationError(`A role named "${name}" already exists`, 'role_name_taken');
 }
 
 export async function createRole(
@@ -113,7 +113,7 @@ export async function setPersonRoles(
   if (wanted.some((id) => typeof id !== 'string')) throw new ValidationError('Role ids must be strings');
   if (wanted.length > 0) {
     const known = await svc.db.orm.select({ id: hkRole.id }).from(hkRole).where(inArray(hkRole.id, wanted));
-    if (known.length !== wanted.length) throw new ValidationError('Unknown role');
+    if (known.length !== wanted.length) throw new ValidationError('Unknown role', 'unknown_role');
   }
   const current = await rolesOf(svc, personId);
   const added = wanted.filter((id) => !current.includes(id));

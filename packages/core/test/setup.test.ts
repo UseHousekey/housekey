@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { ADMIN_PAGE_HEADER, hkAudit, hkInvite, hkPairCode, hkPasskey, hkPerson, hkRate, hkSession, hkSetup, invites, SETUP_CODE_MIN_LENGTH } from '@housekey/core';
+import { ADMIN_PAGE_HEADER, hkAudit, hkInvite, hkPairCode, hkPasskey, hkPerson, hkRate, hkSession, hkSetup, invites, SETUP_CODE_MIN_LENGTH } from '@housekey/core/internal';
 import { adminApi, adminHeaders, adminPageNonceFor, makeAdmin, postJson } from '../../../test/support/admin';
 import { cookieHeader, makeCore, ORIGIN, sessionTokenFrom, type TestCore } from '../../../test/support/helpers';
 import { softPasskey, type SoftPasskey } from '../../../test/support/webauthn';

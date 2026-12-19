@@ -1,0 +1,157 @@
+/* EXAMPLE app styles. */
+:root {
+  --accent: #c2410c;
+  --paper: #fff8e7;
+  --ink: #292524;
+  --muted: #6b5e4f;
+  color-scheme: light;
+  font: 1.0625rem/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+body {
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: 0 1rem 2rem;
+}
+
+/* The framework pads <body> below its view-as banner; a sticky header also needs the offset. */
+.top {
+  position: sticky;
+  top: var(--hk-banner-height, 0px);
+  z-index: 1;
+  padding: 0.75rem 0;
+  background: var(--paper);
+  border-bottom: 2px solid var(--accent);
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  color: var(--accent);
+}
+
+h2 {
+  font-size: 1.125rem;
+  margin: 0 0 0.5rem;
+}
+
+.muted {
+  color: var(--muted);
+  margin: 0;
+}
+
+.hint {
+  margin: 1rem 0;
+}
+
+.small {
+  font-size: 0.875rem;
+}
+
+.notice {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: #ffedd5;
+}
+
+.error {
+  margin: 0.5rem 0;
+  color: #b91c1c;
+}
+
+form {
+  display: grid;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+label {
+  font-weight: 600;
+}
+
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem;
+  border: 1px solid #d6c6a8;
+  border-radius: 0.5rem;
+  font: inherit;
+  resize: vertical;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+button {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border-radius: 0.5rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.primary {
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+}
+
+button.secondary {
+  border: 1px solid var(--accent);
+  background: #fff;
+  color: var(--accent);
+}
+
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  text-decoration: underline;
+}
+
+button:disabled {
+  opacity: 0.6;
+}
+
+.notes {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.note {
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.note .body {
+  margin: 0 0 0.25rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note .actions {
+  margin-top: 0.5rem;
+}
+
+.pairing {
+  margin: 2rem 0 1rem;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  background: #fff;
+}
+
+footer {
+  margin-top: 2rem;
+}

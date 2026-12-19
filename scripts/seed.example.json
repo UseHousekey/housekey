@@ -4,8 +4,8 @@
     { "name": "readers", "permissions": ["notes.read"] }
   ],
   "people": [
-    { "name": "Alice", "app": "hello", "roles": ["family"], "settings": { "theme": "light" } },
-    { "name": "Bob", "app": "second", "roles": ["family"] },
-    { "name": "Grandma", "app": null, "roles": ["readers"], "settings": { "fontSize": "large" } }
+    { "name": "Alice", "app": "notes", "roles": ["family"], "settings": { "theme": "light" } },
+    { "name": "Bob", "app": "notes", "roles": ["family"] },
+    { "name": "Grandma", "app": "notes", "roles": ["readers"], "settings": { "fontSize": "large" } }
   ]
 }

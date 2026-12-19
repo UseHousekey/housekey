@@ -1,10 +1,11 @@
-// npm run seed:local [-- <seed.json>] [--base-url http://localhost:8787] [--days 7] [--persist-to <dir>] [--out <file.json>]
+// npm run seed:local [-- <seed.json>] [--base-url http://localhost:8787] [--days 7] [--persist-to <dir>] [--config <wrangler.jsonc>] [--out <file.json>]
 //
 // Seeds the LOCAL D1 database used by `wrangler dev` through `wrangler d1 execute --local`:
 // applies pending core migrations, marks setup complete, creates or updates roles and people
 // from a JSON file (default scripts/seed.example.json), creates a fresh invite per person and
 // prints the join URLs (`--out` also writes them as JSON). `--persist-to` selects the local state
-// directory, as for `wrangler dev --persist-to`. It never touches a remote database.
+// directory, as for `wrangler dev --persist-to`, and `--config` another Wrangler configuration. It
+// never touches a remote database.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,11 +24,12 @@ const MIGRATIONS_TABLE_DDL =
   'CREATE TABLE IF NOT EXISTS hk_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)';
 
 function parseArgs(argv) {
-  const args = { file: join(root, 'scripts/seed.example.json'), baseUrl: 'http://localhost:8787', days: 7, persistTo: null, out: null };
+  const args = { file: join(root, 'scripts/seed.example.json'), baseUrl: 'http://localhost:8787', days: 7, persistTo: null, config: null, out: null };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--base-url') args.baseUrl = argv[++i];
     else if (argv[i] === '--days') args.days = Number(argv[++i]);
     else if (argv[i] === '--persist-to') args.persistTo = resolve(argv[++i]);
+    else if (argv[i] === '--config') args.config = resolve(argv[++i]);
     else if (argv[i] === '--out') args.out = resolve(argv[++i]);
     else args.file = resolve(argv[i]);
   }
@@ -115,6 +117,7 @@ function main() {
   if (!Number.isInteger(args.days) || args.days < 1 || args.days > 30) fail('--days must be 1 to 30');
   const seed = readSeed(args.file);
   if (args.persistTo) persistArgs = ['--persist-to', args.persistTo];
+  if (args.config) persistArgs.push('--config', args.config);
   const now = Date.now();
   applyMigrations(now);
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { AppRegistry, invites, people, RUNTIME_PLACEHOLDER, type HousekeyAppEntry } from '@housekey/core';
-import { apps } from '../../../src/generated/registry';
+import { AppRegistry, invites, people, RUNTIME_PLACEHOLDER, type HousekeyAppEntry } from '@housekey/core/internal';
+import { apps } from '../../../test/generated/registry';
 import { cookieHeader, joinAs, makeCore, type TestCore } from '../../../test/support/helpers';
 
 const NAVIGATE = { 'Sec-Fetch-Mode': 'navigate', Accept: 'text/html' };

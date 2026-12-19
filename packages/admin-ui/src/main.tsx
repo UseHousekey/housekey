@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { api, ApiError, exitViewAsWithoutStepUp, fetchLocale, hasStepUp, onStepUpRequired, stepUp, type AdminState } from './api';
 import { setLocale, t } from './i18n';
 import { Link, Notice, useAction } from './ui';
@@ -98,23 +98,54 @@ function Admin({ state, reloadState }: { state: AdminState; reloadState: () => P
   else if (rest === 'roles') view = <RolesView state={state} reloadState={reloadState} />;
   else if (rest === 'sessions') view = <SessionsView state={state} navigate={navigate} />;
   else if (rest === 'passkeys') view = <PasskeysView />;
-  else if (rest === 'audit') view = <AuditView />;
+  else if (rest === 'audit') view = <AuditView state={state} />;
   else view = <p>{t('notFound')}</p>;
+
+  // A route change is a page change for screen readers and keyboard users: move focus to the new
+  // heading and update the title. On the first render the browser's own focus handling stays.
+  const main = useRef<HTMLElement>(null);
+  const firstRender = useRef(true);
+  useEffect(() => {
+    const moveFocus = !firstRender.current;
+    firstRender.current = false;
+    // On a phone the menu is one scrolling row; keep the current item in view.
+    document.querySelector('.sidebar a[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const apply = (heading: HTMLHeadingElement) => {
+      document.title = `${heading.textContent} · ${t('app.title')}`;
+      if (!moveFocus) return;
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    };
+    const heading = main.current?.querySelector('h1');
+    if (heading) {
+      apply(heading);
+      return;
+    }
+    // Views that load their data first render the heading later.
+    const observer = new MutationObserver(() => {
+      const later = main.current?.querySelector('h1');
+      if (!later) return;
+      observer.disconnect();
+      apply(later);
+    });
+    if (main.current) observer.observe(main.current, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [path]);
 
   return (
     <div class="layout">
       <header class="sidebar">
         <p class="brand">{t('app.title')}</p>
-        <nav>
+        <nav aria-label={t('nav.menu')}>
           {NAV.map((item) => (
-            <Link href={item.href} navigate={navigate} class={isActive(item.href, path) ? 'active' : undefined}>
+            <Link href={item.href} navigate={navigate} current={isActive(item.href, path)}>
               {t(item.key)}
             </Link>
           ))}
         </nav>
-        <p class="muted small">{t('nav.signedInAs', { name: state.admin.name })}</p>
+        <p class="muted small signed-in">{t('nav.signedInAs', { name: state.admin.name })}</p>
       </header>
-      <main class="content">
+      <main class="content" ref={main}>
         {state.viewAs ? (
           <div class="notice viewas" role="status">
             <span>{t('viewAs.active', { name: state.viewAs.name })}</span>

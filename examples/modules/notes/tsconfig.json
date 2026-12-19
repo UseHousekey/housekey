@@ -1,0 +1,9 @@
+// EXAMPLE: TypeScript settings for the notes example.
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "types": []
+  },
+  "include": ["src"]
+}

@@ -1,9 +1,37 @@
-import { api, type AuditEntry } from '../api';
-import { formatDate, t } from '../i18n';
-import { Notice, useLoad } from '../ui';
+import { api, type AdminState, type AuditEntry, type Role } from '../api';
+import { formatDate, isKey, t } from '../i18n';
+import { deviceName, Notice, useLoad } from '../ui';
 
-export function AuditView() {
-  const audit = useLoad(() => api.get<{ entries: AuditEntry[] }>('/audit'));
+function targetText(entry: AuditEntry): string {
+  if (entry.targetDevice) {
+    const device = deviceName(entry.targetDevice.userAgent, entry.targetDevice.label);
+    return entry.targetDevice.personName ? t('audit.device', { device, name: entry.targetDevice.personName }) : device;
+  }
+  if (entry.targetName) return entry.targetName;
+  return entry.target ? t('audit.unknownTarget') : '';
+}
+
+/** One readable sentence per audit entry; unknown actions (for example from a newer version) show their id. */
+function sentence(entry: AuditEntry, roles: Map<string, string>, apps: Map<string, string>): string {
+  const detail = entry.detail;
+  const text = (key: string) => (typeof detail[key] === 'string' ? (detail[key] as string) : '');
+  const params = {
+    actor: entry.actorName ?? t('audit.someone'),
+    target: targetText(entry),
+    action: entry.action,
+    role: roles.get(text('roleId')) ?? t('audit.unknownTarget'),
+    app: detail.appId ? (apps.get(text('appId')) ?? text('appId')) : t('audit.noApp'),
+    permission: text('permission'),
+    effect: detail.effect === 'allow' ? t('audit.allow') : t('audit.deny'),
+  };
+  const key = `audit.a.${entry.action}`;
+  return isKey(key) ? t(key, params) : t('audit.other', params);
+}
+
+export function AuditView({ state }: { state: AdminState }) {
+  const audit = useLoad(() => Promise.all([api.get<{ entries: AuditEntry[] }>('/audit'), api.get<{ roles: Role[] }>('/roles')]));
+  const apps = new Map(state.apps.map((a) => [a.id, a.name]));
+  const roles = new Map(audit.data?.[1].roles.map((r) => [r.id, r.name]));
   return (
     <>
       <h1>{t('audit.heading')}</h1>
@@ -11,15 +39,13 @@ export function AuditView() {
       <Notice error={audit.error} />
       {audit.data ? (
         <ul class="list audit">
-          {audit.data.entries.map((e) => (
+          {audit.data[0].entries.map((e) => (
             <li>
               <div>
-                <strong>{e.action}</strong>
-                <span class="muted small">
-                  {formatDate(e.at)} · {e.actorName ?? e.actorPersonId ?? '-'}
-                  {e.target ? ` → ${e.targetName ?? e.target}` : ''}
+                <span>{sentence(e, roles, apps)}</span>
+                <span class="muted small audit-meta">
+                  {formatDate(e.at)} · <code>{e.action}</code>
                 </span>
-                {Object.keys(e.detail).length > 0 ? <code class="detail">{JSON.stringify(e.detail)}</code> : null}
               </div>
             </li>
           ))}

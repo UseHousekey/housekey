@@ -1,0 +1,12 @@
+{
+  "id": "notes",
+  "name": "Notes",
+  "shortName": "Notes",
+  "description": "Example app: short personal notes, using the notes example module.",
+  "icon": "icon-512.png",
+  "maskableIcon": "maskable-512.png",
+  "appleTouchIcon": "apple-touch-icon.png",
+  "themeColor": "#c2410c",
+  "backgroundColor": "#fff8e7",
+  "permissions": ["notes.read"]
+}

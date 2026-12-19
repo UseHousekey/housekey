@@ -61,8 +61,10 @@ async function fetchMe(): Promise<{ person?: { name?: string }; viewAs?: unknown
  * While an admin views the app as someone, a banner says so and links to the admin section, where
  * the admin stops viewing (this tab itself can't end view-as). It lives in a
  * closed shadow root, out of reach of app CSS (not of app scripts, which could draw their own), and
- * is filled with `textContent` only. Apps can keep content clear of it with the
- * `--hk-banner-height` CSS variable. When view-as ends elsewhere, the tab reloads as the admin.
+ * is filled with `textContent` only. It pads `<body>` by its height so the page starts below it,
+ * unless the app opts out with `<meta name="hk-banner" content="manual">`; either way the height is
+ * in the `--hk-banner-height` CSS variable, for fixed or sticky elements. When view-as ends
+ * elsewhere, the tab reloads as the admin.
  */
 async function showViewAsBanner(): Promise<void> {
   const me = await fetchMe();
@@ -89,7 +91,13 @@ async function showViewAsBanner(): Promise<void> {
   bar.append(label, back);
   root.append(style, bar);
   document.body.append(host);
-  const setHeight = () => document.documentElement.style.setProperty('--hk-banner-height', `${bar.getBoundingClientRect().height}px`);
+  const manual = document.querySelector('meta[name="hk-banner"]')?.getAttribute('content') === 'manual';
+  const basePadding = parseFloat(getComputedStyle(document.body).paddingTop) || 0;
+  const setHeight = () => {
+    const height = bar.getBoundingClientRect().height;
+    document.documentElement.style.setProperty('--hk-banner-height', `${height}px`);
+    if (!manual) document.body.style.paddingTop = `${basePadding + height}px`;
+  };
   setHeight();
   new ResizeObserver(setHeight).observe(bar);
 

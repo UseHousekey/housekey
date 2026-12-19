@@ -2,10 +2,13 @@ import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError } from './api';
 import { describeDevice } from './device';
-import { t } from './i18n';
+import { isKey, t } from './i18n';
 
+/** Errors with a known `reason` get a translated sentence; others show the server's English message. */
 export function errorText(err: unknown): string {
   if (err instanceof ApiError) {
+    const reason = `reason.${err.reason}`;
+    if (err.reason && isKey(reason)) return t(reason);
     if (err.code === 'network') return t('common.network');
     if (err.code === 'single_admin') return t('common.singleAdmin');
     if (err.code === 'not_found') return t('common.notFound');
@@ -94,11 +97,24 @@ export function useAction() {
   return { busy, error, ok, run };
 }
 
-export function Link({ href, children, navigate, class: className }: { href: string; children: ComponentChildren; navigate: (path: string) => void; class?: string }) {
+export function Link({
+  href,
+  children,
+  navigate,
+  class: className,
+  current,
+}: {
+  href: string;
+  children: ComponentChildren;
+  navigate: (path: string) => void;
+  class?: string;
+  current?: boolean;
+}) {
   return (
     <a
       href={href}
-      class={className}
+      class={current ? [className, 'active'].filter(Boolean).join(' ') : className}
+      aria-current={current ? 'page' : undefined}
       onClick={(event) => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
         event.preventDefault();

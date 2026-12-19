@@ -2,13 +2,13 @@
 
 > Housekey is under construction. This document describes the v1 design.
 >
-> **Built so far:** `packages/core` (database schema and self-running migrations, people, roles and permissions, invites and the join page, sessions with sliding renewal, `/api/me`, sign-out, CSRF and header rules, first-run setup and recovery with passkeys, the admin API with passkey step-up, view-as, app documents and manifests, pairing codes with rate limits, audit records and housekeeping, English and Dutch texts), `packages/cloudflare` (the Worker entry and D1 adapter), `packages/build` (app validation, entry-page processing, asset assembly, the service worker), `packages/client` (the toolkit and boot script) and `packages/admin-ui` (the admin section). **Planned:** modules, the example notes app and the deploy button.
+> **Built so far:** `packages/core` (database schema and self-running migrations, people, roles and permissions, invites and the join page, sessions with sliding renewal, `/api/me`, sign-out, CSRF and header rules, first-run setup and recovery with passkeys, the admin API with passkey step-up, view-as, app documents and manifests, pairing codes with rate limits, audit records and housekeeping, English and Dutch texts), `packages/cloudflare` (the Worker entry and D1 adapter), `packages/build` (app validation, entry-page processing, asset assembly, the service worker), `packages/client` (the toolkit and boot script), `packages/admin-ui` (the admin section), server modules, and the example notes module and app in `examples/`. **Planned:** the deploy button and deployment instructions.
 
 ## Components
 
 | Package | Role |
 |---|---|
-| `packages/core` (`@housekey/core`) | The portable core: HTTP routing (Hono), database schema (Drizzle, SQLite dialect), migrations runner, services (people, roles, invites, sessions, passkeys, audit), server-rendered pages, translations. Uses only web-standard APIs: no Cloudflare or Node imports. |
+| `packages/core` (`@housekey/core`) | The portable core (its public API is `@housekey/core`; `@housekey/core/internal` exposes services for adapters and tests, without stability promises): HTTP routing (Hono), database schema (Drizzle, SQLite dialect), migrations runner, services (people, roles, invites, sessions, passkeys, audit), server-rendered pages, translations. Uses only web-standard APIs: no Cloudflare or Node imports. |
 | `packages/cloudflare` | The Cloudflare adapter: turns the core into a Worker, connects D1 and the static assets binding. |
 | `packages/client` (`@housekey/client`) | The browser toolkit for apps. Also served as `/_hk/client.js`. |
 | `packages/admin-ui` | The admin single-page app (Preact). |
@@ -17,9 +17,13 @@
 
 An instance (your deployment) consists of:
 
-- `housekey.apps.json`: which app folders to include (data only), for example `{ "apps": ["apps/notes"] }`. The build reads it and generates `src/generated/registry.ts` (not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it).
+- `housekey.apps.json`: which app folders to include (data only), for example `{ "apps": ["examples/apps/notes/dist"] }`. The build reads it and generates `src/generated/registry.ts` (not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it).
 - `src/worker.ts`: the Worker entry, which lists the modules to load.
+- `apps/<name>` and `modules/<name>`: the instance's own apps and modules, as npm workspaces.
+- `.dev.vars`: local settings (not committed).
 - `wrangler.jsonc`: Cloudflare configuration (D1 database, static assets).
+
+The framework's tests use their own entry (`test/worker.ts`, `test/wrangler.jsonc`, `test/housekey.apps.json`) and build into `dist/test/assets`, so they don't depend on, or overwrite, the instance's choices.
 
 The core never imports a specific app or module. The instance passes them in.
 
@@ -80,7 +84,7 @@ All framework tables are prefixed `hk_`. Times are milliseconds since the epoch.
 
 Effective permissions = (permissions of all the person's roles + allows) − denies. Deny wins.
 
-Modules own their own tables, prefixed with the module id (for example `notes_note`).
+Modules own their own tables, prefixed with the module id (for example `notes_note`). Their foreign keys to `hk_person` say `ON DELETE CASCADE` or `ON DELETE SET NULL`, so module data stays consistent once people can be deleted. Module migrations are recorded as `<module id>/<migration id>`; the framework's own use the reserved prefix `hk/`.
 
 ## Security model
 
@@ -88,7 +92,7 @@ Modules own their own tables, prefixed with the module id (for example `notes_no
 
 **Invites.** An invite is a 256-bit random token in a URL, valid for 7 days by default (1 to 30), single use, and only one live invite per person. Opening the link never uses it up (link previews and scanners are harmless); only pressing **Join** does. Redemption is atomic, so two simultaneous clicks create one session. Only a hash of the token is stored. The join page uses the colours of the person's app and says so when the device is currently signed in as someone else; joining replaces that device's previous session. Server logs record request URLs, including invite links, so log access should stay with the owner.
 
-**Sessions.** A 256-bit token in a `__Host-hk_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, 400 days, renewed at most once a day while in use). Only its hash is stored. Each device has its own session that the admin can label and revoke. Signing out clears the browser's caches for the site.
+**Sessions.** A 256-bit token in a `__Host-hk_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, 400 days, renewed at most once a day while in use). Only its hash is stored. Each device has its own session that the admin can label and revoke. Signing out, any response that removes a revoked or expired session cookie, and a join or pairing that replaces a session on the device, ask the browser to clear the site's caches and storage (`Clear-Site-Data: "cache", "storage"`); apps also key their own stored data by person id, because not every browser honours that header.
 
 **Single admin.** Exactly one person holds the `admin` permission. Every change that could give it to a second person (a role gaining it, assigning such a role, an allow override) or take it from the last holder (removing the role or the permission, a deny override, disabling the person) is checked first and refused with `single_admin` (409).
 
@@ -102,7 +106,7 @@ Modules own their own tables, prefixed with the module id (for example `notes_no
 
 The banner checks again when the tab becomes visible and reloads the page as the admin once view-as has ended. While view-as is on, the passkey confirmation is refused. Start and end are logged.
 
-**Residual risks.** Browsers without Fetch Metadata (Safari before 16.4) can't be told apart from navigations, so there the admin page, and with it the page value, is served to any same-origin request. Any same-origin script still acts with the cookie of the tab it runs in: in the admin's own app (not while viewing someone else's, which is read-only) it can read and change the admin's app data, call module routes as the admin and sign that device out, but not use the admin API, end view-as or create a pairing code for the admin. A separate admin hostname would remove that and may come later.
+**Residual risks.** Browsers without Fetch Metadata (Safari before 16.4) can't be told apart from navigations, so there the admin page, and with it the page value, is served to any same-origin request. Any same-origin script still acts with the cookie of the tab it runs in: in the admin's own app (not while viewing someone else's, which is read-only) it can read and change the admin's app data, call module routes as the admin and sign that device out, but not use the admin API, end view-as or create a pairing code for the admin. In anyone else's app such a script can create a pairing code and so sign in another device as that person; every pairing code is recorded in the audit log (`pair.create`), which is how misuse shows up. A separate admin hostname would remove that and may come later.
 
 **CSRF.** Every request that changes something must carry an `Origin` header equal to the site's own origin. JSON APIs require `Content-Type: application/json` and limit bodies to 64 KB.
 
@@ -114,7 +118,7 @@ The setup page asks for the code, then the admin's name, then creates a passkey.
 
 **Headers.** Framework pages use a strict Content Security Policy. App pages get a baseline policy that keeps WebAssembly apps working (`object-src 'none'; base-uri 'self'; frame-ancestors 'none'`). API responses are never cached and can't be rendered as active content.
 
-**Audit.** Admin actions, invite and pairing use, step-up attempts, view-as and setup are recorded.
+**Audit.** Admin actions, invite and pairing use, step-up attempts, view-as and setup are recorded. The admin section shows each entry as a sentence, with people, roles and devices by name.
 
 ## Service worker
 

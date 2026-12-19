@@ -430,3 +430,70 @@ details.advanced > summary {
   font-weight: 600;
   cursor: pointer;
 }
+
+.permission-group + .permission-group {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.permission-group h3 {
+  margin: 0 0 0.5rem;
+}
+
+label.permission .description {
+  display: block;
+}
+
+.tag {
+  margin-left: 0.5rem;
+  padding: 0 0.4rem;
+  border-radius: 0.25rem;
+  font-size: 0.8rem;
+}
+
+.tag.warn {
+  background: var(--notice-bg);
+  color: var(--notice-fg);
+}
+
+.audit-meta {
+  display: block;
+}
+
+@media (max-width: 899px) {
+  .sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .brand {
+    margin: 0;
+  }
+
+  .sidebar .signed-in {
+    display: none;
+  }
+
+  .sidebar nav {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    margin: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .sidebar nav a {
+    flex: none;
+  }
+}
+
+h1[tabindex="-1"]:focus {
+  outline: none;
+}

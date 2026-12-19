@@ -428,6 +428,29 @@ function DisableSection({ detail, onSaved }: { detail: Detail; onSaved: () => vo
   );
 }
 
+function EnableSection({ detail, onSaved }: { detail: Detail; onSaved: () => void }) {
+  const action = useAction();
+  const name = detail.person.name;
+  return (
+    <Section title={t('person.enable', { name })} hint={t('person.enableHint', { name })}>
+      <button
+        type="button"
+        class="primary"
+        disabled={action.busy}
+        onClick={() =>
+          void action.run(async () => {
+            await api.post(`/people/${encodeURIComponent(detail.person.id)}/enable`);
+            onSaved();
+          })
+        }
+      >
+        {t('person.enable', { name })}
+      </button>
+      <Notice error={action.error} />
+    </Section>
+  );
+}
+
 export function PersonView({
   id,
   state,
@@ -481,6 +504,7 @@ export function PersonView({
         <RolesSection detail={detail} roles={roles} isAdmin={own} onSaved={reload} />
         {!disabled && !own ? <ViewAsSection detail={detail} state={state} reloadState={reloadState} /> : null}
         {!disabled && !own ? <DisableSection detail={detail} onSaved={reload} /> : null}
+        {disabled ? <EnableSection detail={detail} onSaved={reload} /> : null}
       </div>
       <details class="advanced">
         <summary>{t('person.advanced')}</summary>

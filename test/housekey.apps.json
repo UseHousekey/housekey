@@ -1,0 +1,3 @@
+{
+  "apps": ["../examples/apps/notes/dist", "fixtures/apps/hello", "fixtures/apps/second"]
+}

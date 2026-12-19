@@ -38,18 +38,22 @@ export class HkHttpError extends Error {
     readonly code: string,
     message?: string,
     readonly headers: Record<string, string> = {},
+    /** Stable machine-readable detail, e.g. which field was invalid; clients translate it. */
+    readonly reason?: string,
   ) {
     super(message ?? code);
     this.name = 'HkHttpError';
   }
 
-  static of(code: ErrorCode, message?: string, headers?: Record<string, string>): HkHttpError {
-    return new HkHttpError(ERROR_STATUS[code], code, message, headers);
+  static of(code: ErrorCode, message?: string, headers?: Record<string, string>, reason?: string): HkHttpError {
+    return new HkHttpError(ERROR_STATUS[code], code, message, headers, reason);
   }
 }
 
-export function jsonError(status: number, code: string, message?: string, headers: Record<string, string> = {}): Response {
-  const body: { error: string; message?: string } = { error: code };
+/** The standard error body `{ error, reason?, message? }`: `reason` is a stable code, `message` English text. */
+export function jsonError(status: number, code: string, message?: string, headers: Record<string, string> = {}, reason?: string): Response {
+  const body: { error: string; reason?: string; message?: string } = { error: code };
+  if (reason !== undefined) body.reason = reason;
   if (message !== undefined) body.message = message;
   return new Response(JSON.stringify(body), {
     status,
@@ -57,6 +61,6 @@ export function jsonError(status: number, code: string, message?: string, header
   });
 }
 
-export function errorResponse(code: ErrorCode, message?: string, headers?: Record<string, string>): Response {
-  return jsonError(ERROR_STATUS[code], code, message, headers);
+export function errorResponse(code: ErrorCode, message?: string, headers?: Record<string, string>, reason?: string): Response {
+  return jsonError(ERROR_STATUS[code], code, message, headers, reason);
 }

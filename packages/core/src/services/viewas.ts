@@ -44,7 +44,7 @@ export async function loadViewAsTarget(svc: ServiceContext, personId: string): P
  * target records the end of the previous view-as first.
  */
 export async function startViewAs(svc: ServiceContext, session: ActiveSession, targetId: unknown): Promise<boolean> {
-  if (typeof targetId !== 'string' || targetId === session.personId) throw new ValidationError('Pick another person');
+  if (typeof targetId !== 'string' || targetId === session.personId) throw new ValidationError('Pick another person', 'pick_another_person');
   const enabled = sql`EXISTS (SELECT 1 FROM ${hkPerson} WHERE ${hkPerson.id} = ${targetId} AND ${hkPerson.disabledAt} IS NULL)`;
   const [, rows] = await svc.db.batch([
     svc.db.orm.run(sql`INSERT INTO ${hkAudit} (id, at, actor_person_id, action, target, detail)

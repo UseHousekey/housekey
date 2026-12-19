@@ -14,7 +14,7 @@ import {
   readJsonBody,
   roles,
   translator,
-} from '@housekey/core';
+} from '@housekey/core/internal';
 import { makeCore } from '../../../test/support/helpers';
 
 function streamOf(totalBytes: number, chunkSize = 4096): ReadableStream<Uint8Array> {
