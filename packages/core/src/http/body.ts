@@ -1,0 +1,50 @@
+import { HkHttpError } from './errors';
+
+export const DEFAULT_MAX_BODY_BYTES = 65536;
+
+export function isJsonContentType(value: string | null): boolean {
+  if (!value) return false;
+  return value.split(';')[0]!.trim().toLowerCase() === 'application/json';
+}
+
+/**
+ * Reads a JSON request body. Requires `Content-Type: application/json` (415), counts bytes while
+ * streaming so a missing or lying `Content-Length` can't bypass the cap (413), and parses (400).
+ */
+export async function readJsonBody<T = unknown>(request: Request, maxBytes: number = DEFAULT_MAX_BODY_BYTES): Promise<T> {
+  if (!isJsonContentType(request.headers.get('Content-Type'))) {
+    throw HkHttpError.of('unsupported_media_type', 'Content-Type must be application/json');
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (request.body) {
+    const reader = request.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw HkHttpError.of('payload_too_large', `Body exceeds ${maxBytes} bytes`);
+      }
+      chunks.push(value);
+    }
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw HkHttpError.of('invalid_body', 'Body is not valid UTF-8');
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw HkHttpError.of('invalid_body', 'Body is not valid JSON');
+  }
+}

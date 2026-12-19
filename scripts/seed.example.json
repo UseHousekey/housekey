@@ -1,0 +1,11 @@
+{
+  "roles": [
+    { "name": "family", "permissions": ["notes.read", "notes.write"] },
+    { "name": "readers", "permissions": ["notes.read"] }
+  ],
+  "people": [
+    { "name": "Alice", "app": null, "roles": ["family"], "settings": { "theme": "light" } },
+    { "name": "Bob", "app": null, "roles": ["family"] },
+    { "name": "Grandma", "app": null, "roles": ["readers"], "settings": { "fontSize": "large" } }
+  ]
+}

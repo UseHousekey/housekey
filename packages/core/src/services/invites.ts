@@ -1,0 +1,110 @@
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { newId, newToken, sha256Hex } from '../crypto';
+import { hkInvite, hkPerson } from '../schema';
+import { auditInsert } from './audit';
+import { claimThenInsertSession, type ClaimedSession } from './claim';
+import { DAY_MS, type ServiceContext } from './context';
+import { ValidationError } from './people';
+
+export const DEFAULT_INVITE_DAYS = 7;
+export const MIN_INVITE_DAYS = 1;
+export const MAX_INVITE_DAYS = 30;
+
+export interface CreatedInvite {
+  id: string;
+  personId: string;
+  /** Plaintext token, returned once for the join URL `/join/<token>` and never stored. */
+  token: string;
+  expiresAt: number;
+}
+
+/**
+ * Creates an invite and revokes the person's other unused invites (one live invite per person).
+ */
+export async function createInvite(
+  svc: ServiceContext,
+  personId: string,
+  options: { days?: number; actorPersonId?: string | null } = {},
+): Promise<CreatedInvite> {
+  const days = options.days ?? DEFAULT_INVITE_DAYS;
+  if (!Number.isInteger(days) || days < MIN_INVITE_DAYS || days > MAX_INVITE_DAYS) {
+    throw new ValidationError(`Invite validity must be ${MIN_INVITE_DAYS} to ${MAX_INVITE_DAYS} days`);
+  }
+  const now = svc.clock();
+  const token = newToken(svc.random);
+  const invite = {
+    id: newId(svc.random),
+    personId,
+    tokenHash: await sha256Hex(token),
+    createdAt: now,
+    expiresAt: now + days * DAY_MS,
+  };
+  await svc.db.batch([
+    svc.db.orm
+      .update(hkInvite)
+      .set({ revokedAt: now })
+      .where(and(eq(hkInvite.personId, personId), isNull(hkInvite.usedAt), isNull(hkInvite.revokedAt))),
+    svc.db.orm.insert(hkInvite).values(invite),
+    auditInsert(svc, { actorPersonId: options.actorPersonId ?? null, action: 'invite.create', target: invite.id, detail: { personId, days } }),
+  ]);
+  return { id: invite.id, personId, token, expiresAt: invite.expiresAt };
+}
+
+export async function revokeInvite(svc: ServiceContext, inviteId: string, actorPersonId: string | null = null): Promise<boolean> {
+  const now = svc.clock();
+  const [rows] = await svc.db.batch([
+    svc.db.orm
+      .update(hkInvite)
+      .set({ revokedAt: now })
+      .where(and(eq(hkInvite.id, inviteId), isNull(hkInvite.usedAt), isNull(hkInvite.revokedAt)))
+      .returning({ id: hkInvite.id }),
+    auditInsert(svc, { actorPersonId, action: 'invite.revoke', target: inviteId }),
+  ]);
+  return rows.length > 0;
+}
+
+export interface ValidInvite {
+  inviteId: string;
+  personId: string;
+  personName: string;
+  appId: string | null;
+  expiresAt: number;
+}
+
+/** Read-only lookup for the join page. Never consumes the invite. */
+export async function findValidInvite(svc: ServiceContext, token: string): Promise<ValidInvite | null> {
+  const tokenHash = await sha256Hex(token);
+  const row = await svc.db.orm
+    .select({
+      inviteId: hkInvite.id,
+      personId: hkPerson.id,
+      personName: hkPerson.name,
+      appId: hkPerson.appId,
+      expiresAt: hkInvite.expiresAt,
+    })
+    .from(hkInvite)
+    .innerJoin(hkPerson, eq(hkPerson.id, hkInvite.personId))
+    .where(
+      and(
+        eq(hkInvite.tokenHash, tokenHash),
+        isNull(hkInvite.usedAt),
+        isNull(hkInvite.revokedAt),
+        gt(hkInvite.expiresAt, svc.clock()),
+        isNull(hkPerson.disabledAt),
+      ),
+    )
+    .get();
+  return row ?? null;
+}
+
+/** Redeems an invite into a new session (claim-then-insert). Null for any invalid, used, revoked or expired invite. */
+export async function redeemInvite(svc: ServiceContext, token: string, userAgent: string | null): Promise<ClaimedSession | null> {
+  const tokenHash = await sha256Hex(token);
+  return claimThenInsertSession(svc, {
+    table: hkInvite,
+    where: (now) => sql`${hkInvite.tokenHash} = ${tokenHash} AND ${hkInvite.revokedAt} IS NULL AND ${hkInvite.expiresAt} > ${now}`,
+    createdVia: 'invite',
+    userAgent,
+    auditAction: 'invite.redeem',
+  });
+}

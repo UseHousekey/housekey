@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "housekey",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "dist/assets",
+    "binding": "ASSETS",
+    // Must contain every entry of WORKER_FIRST_PATHS in @housekey/core (checked by a test).
+    "run_worker_first": ["/", "/join/*", "/pair", "/setup", "/api/*", "/admin", "/admin/*", "/manifest/*"],
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  // No database_id: Wrangler and the Deploy button provision the database automatically.
+  "d1_databases": [{ "binding": "DB", "database_name": "housekey" }],
+  "vars": { "LOCALE": "en" },
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}

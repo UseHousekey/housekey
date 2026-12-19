@@ -1,6 +1,6 @@
 # App contract
 
-> Housekey is under construction. This contract describes v1 and is **planned** until the build CLI and toolkit land.
+> Housekey is under construction. This contract describes v1. `GET /api/me`, the error format and `npm run seed:local` exist already (`app` in `/api/me` is always `null` until app serving lands); the rest is **planned** until the build CLI and toolkit land.
 
 An app is a folder of static files with an `app.json` and an `index.html`. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on.
 
@@ -83,6 +83,7 @@ All API errors are JSON: `{ "error": "<code>", "message"?: "…" }`.
 | `revoked` | 401 | This device's access was revoked |
 | `forbidden` | 403 | Missing permission |
 | `bad_origin` | 403 | Cross-site request |
+| `stepup_required` | 403 | Admin API only: step-up missing or expired |
 | `view_as_read_only` | 403 | Write attempted while the admin views as this person |
 | `not_found` | 404 | Unknown route or item |
 | `payload_too_large` | 413 | Body too large |
@@ -144,6 +145,6 @@ The instance has one locale (`en` by default, `nl` also shipped). Your app reads
 ## Development loop
 
 - `npm run dev` builds everything and starts `wrangler dev` on `http://localhost:8787`.
-- `npm run seed:local` creates people and app assignments from a JSON file in the local database and prints invite links to open.
+- `npm run seed:local` creates roles, people and app assignments from a JSON file (default `scripts/seed.example.json`; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity.
 - For a faster loop you can run your app's own dev server (for example Vite) with a proxy for `/api`, `/_hk` and `/manifest` to `http://localhost:8787` that rewrites the `Origin` header to the proxy target. `onAppChange()` does nothing in that setup.
 - Testing on a real phone needs HTTPS: `wrangler dev --local-protocol https` plus a tunnel.

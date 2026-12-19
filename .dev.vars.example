@@ -1,0 +1,3 @@
+# Optional. A setup code of at least 12 characters for first-run setup.
+# Without it, the Worker generates one and writes it to the logs.
+SETUP_CODE=

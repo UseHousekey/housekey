@@ -1,6 +1,8 @@
 # Architecture
 
-> Housekey is under construction. This document describes the v1 design. Everything here is **planned** until the corresponding code lands.
+> Housekey is under construction. This document describes the v1 design.
+>
+> **Built so far:** `packages/core` (database schema and self-running migrations, people, roles and permissions, invites and the join page, sessions with sliding renewal, `/api/me`, sign-out, CSRF and header rules, the first-run setup gate with a placeholder setup page, audit records, English and Dutch texts) and `packages/cloudflare` (the Worker entry and D1 adapter). **Planned:** app serving, manifests, the service worker, pairing codes, the client toolkit, the admin section, passkeys, the setup flow, view-as, modules and the deploy button. Until apps are served, a signed-in person who opens `/` sees a neutral "no app yet" page.
 
 ## Components
 

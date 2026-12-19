@@ -1,0 +1,13 @@
+{
+  "name": "@housekey/cloudflare",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@housekey/core": "0.0.0",
+    "drizzle-orm": "0.45.4"
+  }
+}

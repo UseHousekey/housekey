@@ -34,6 +34,22 @@ https://your-domain/admin/               admin section (admin only)
 
 Deployment instructions, including a "Deploy to Cloudflare" button, will be added together with the deploy stage of the project. Until then there is nothing to install.
 
+## Development
+
+Requires Node 22 or later.
+
+```sh
+npm install
+npm run typecheck
+npm test                 # Vitest: Node checks plus tests inside the Workers runtime with a local D1 database
+npm run seed:local       # creates example people in the local database and prints invite links
+npm run dev              # builds the static assets and starts wrangler dev on http://localhost:8787
+```
+
+Open one of the printed invite links and press **Join**; `/api/me` then shows who is signed in. The setup flow is not built yet (`/setup` shows a placeholder), so `seed:local` marks setup as complete.
+
+Migrations are identified by their file name: never rename or edit a committed migration; change the schema and run `npm run db:generate` to add a new one.
+
 ## Documentation
 
 - [Architecture](docs/architecture.md): components, request flow, data model and security model.
