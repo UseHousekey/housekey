@@ -15,6 +15,16 @@ export async function readJsonBody<T = unknown>(request: Request, maxBytes: numb
   if (!isJsonContentType(request.headers.get('Content-Type'))) {
     throw HkHttpError.of('unsupported_media_type', 'Content-Type must be application/json');
   }
+  const text = await readCappedText(request, maxBytes);
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw HkHttpError.of('invalid_body', 'Body is not valid JSON');
+  }
+}
+
+/** Reads a request body as UTF-8, counting bytes while streaming (413 over `maxBytes`, 400 if not UTF-8). */
+export async function readCappedText(request: Request, maxBytes: number): Promise<string> {
   const chunks: Uint8Array[] = [];
   let total = 0;
   if (request.body) {
@@ -42,9 +52,12 @@ export async function readJsonBody<T = unknown>(request: Request, maxBytes: numb
   } catch {
     throw HkHttpError.of('invalid_body', 'Body is not valid UTF-8');
   }
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw HkHttpError.of('invalid_body', 'Body is not valid JSON');
-  }
+  return text;
+}
+
+/** Reads one field of an `application/x-www-form-urlencoded` body; null for another content type. */
+export async function readFormField(request: Request, name: string, maxBytes = 1024): Promise<string | null> {
+  const type = request.headers.get('Content-Type')?.split(';')[0]!.trim().toLowerCase();
+  if (type !== 'application/x-www-form-urlencoded') return null;
+  return new URLSearchParams(await readCappedText(request, maxBytes)).get(name);
 }

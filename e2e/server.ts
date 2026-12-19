@@ -1,0 +1,73 @@
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+
+export const ROOT = join(import.meta.dirname, '..');
+export const PERSIST_DIR = join(ROOT, '.wrangler/e2e');
+const WRANGLER = join(ROOT, 'node_modules/wrangler/bin/wrangler.js');
+
+function run(args: string[]): string {
+  const result = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' } });
+  if (result.status !== 0) throw new Error(`${args.join(' ')} failed:\n${result.stdout}\n${result.stderr}`);
+  return result.stdout;
+}
+
+export function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, 'localhost', () => {
+      const address = server.address();
+      server.close(() => (typeof address === 'object' && address ? resolve(address.port) : reject(new Error('no port'))));
+    });
+  });
+}
+
+/** Builds, seeds a fresh e2e database and returns the invite links by person name. */
+export function buildAndSeed(baseUrl: string): Record<string, string> {
+  run([join(ROOT, 'packages/build/bin/housekey-build.mjs')]);
+  rmSync(PERSIST_DIR, { recursive: true, force: true });
+  const out = join(PERSIST_DIR, 'links.json');
+  run([join(ROOT, 'scripts/seed-local.mjs'), join(ROOT, 'e2e/seed.json'), '--persist-to', PERSIST_DIR, '--base-url', baseUrl, '--out', out]);
+  const links = JSON.parse(readFileSync(out, 'utf8')) as { name: string; url: string }[];
+  return Object.fromEntries(links.map((l) => [l.name, l.url]));
+}
+
+export function startWrangler(port: number): ChildProcess {
+  const child = spawn(
+    process.execPath,
+    [WRANGLER, 'dev', '--port', String(port), '--persist-to', PERSIST_DIR, '--show-interactive-dev-session=false', '--log-level', 'warn'],
+    { cwd: ROOT, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));
+  child.stderr?.on('data', (d: Buffer) => process.stderr.write(d));
+  return child;
+}
+
+export async function waitForServer(baseUrl: string, timeoutMs = 60_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${baseUrl}/_hk/hk.css`);
+      if (res.ok) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`wrangler dev did not start at ${baseUrl}`);
+}
+
+/** Stops wrangler dev and its workerd children. */
+export function stopProcessTree(child: ChildProcess): void {
+  if (child.pid === undefined || child.exitCode !== null) return;
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+  else child.kill('SIGTERM');
+}
+
+/** Runs SQL against the e2e database while wrangler dev is running. */
+export function executeSql(sql: string): void {
+  run([WRANGLER, 'd1', 'execute', 'DB', '--local', '--persist-to', PERSIST_DIR, '--command', sql]);
+}

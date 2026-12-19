@@ -12,7 +12,10 @@ export function escapeHtml(value: unknown): string {
   return String(value ?? '').replace(/[&<>"'`]/g, (ch) => ENTITIES[ch]!);
 }
 
-/** Escapes text for a quoted HTML attribute value. */
+/**
+ * Escapes text for a quoted, non-URL HTML attribute value. Escaping does not make a URL safe
+ * (`javascript:` survives it): build URLs only from validated parts such as app ids.
+ */
 export function escapeAttr(value: unknown): string {
   return escapeHtml(value);
 }
@@ -40,8 +43,8 @@ function render(value: HtmlValue): string {
 
 /**
  * Template tag for server-rendered pages: every interpolated value goes through `escapeHtml`
- * unless it is already `SafeHtml`. Interpolations are used inside quoted attributes too,
- * which is safe because quotes are escaped.
+ * unless it is already `SafeHtml`. Interpolations inside quoted attributes are safe for text
+ * because quotes are escaped; URL attributes must only receive URLs built from validated parts.
  */
 export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): SafeHtml {
   let out = strings[0]!;

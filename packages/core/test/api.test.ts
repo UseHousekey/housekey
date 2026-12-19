@@ -123,7 +123,7 @@ describe('setup gate', () => {
 describe('asset fallthrough', () => {
   it('hands unmatched paths to the assets port', async () => {
     const core = await makeCore();
-    const res = await core.request('/apps/notes/app.js');
+    const res = await core.request('/_hk/missing.css');
     expect(res.status).toBe(404);
     expect(await res.text()).toBe('asset-fallback');
   });

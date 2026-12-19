@@ -42,11 +42,16 @@ Requires Node 22 or later.
 npm install
 npm run typecheck
 npm test                 # Vitest: Node checks plus tests inside the Workers runtime with a local D1 database
+npx playwright install chromium   # once, for the end-to-end tests
+npm run e2e              # Playwright (Chromium) against wrangler dev on a free port with a fresh, seeded database
+npm run build            # validates the apps in housekey.apps.json and assembles dist/assets and the app registry
 npm run seed:local       # creates example people in the local database and prints invite links
-npm run dev              # builds the static assets and starts wrangler dev on http://localhost:8787
+npm run dev              # builds and starts wrangler dev on http://localhost:8787
 ```
 
-Open one of the printed invite links and press **Join**; `/api/me` then shows who is signed in. The setup flow is not built yet (`/setup` shows a placeholder), so `seed:local` marks setup as complete.
+Open one of the printed invite links and press **Join**; the person's app opens (`/api/me` shows who is signed in). Until the example app arrives, `housekey.apps.json` lists two small test apps from `test/fixtures/apps`. The setup flow is not built yet (`/setup` shows a placeholder), so `seed:local` marks setup as complete.
+
+The app registry (`src/generated/`) is generated, not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it.
 
 Migrations are identified by their file name: never rename or edit a committed migration; change the schema and run `npm run db:generate` to add a new one.
 

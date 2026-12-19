@@ -17,6 +17,7 @@ export interface ActiveSession {
   expiresAt: number;
   createdVia: 'invite' | 'pair' | 'setup';
   label: string | null;
+  userAgent: string | null;
   viewAsPersonId: string | null;
 }
 
@@ -52,6 +53,7 @@ export async function lookupSession(svc: ServiceContext, token: string): Promise
         revokedAt: hkSession.revokedAt,
         createdVia: hkSession.createdVia,
         label: hkSession.label,
+        userAgent: hkSession.userAgent,
         viewAsPersonId: hkSession.viewAsPersonId,
         name: hkPerson.name,
         appId: hkPerson.appId,
@@ -88,6 +90,7 @@ export async function lookupSession(svc: ServiceContext, token: string): Promise
       expiresAt: row.expiresAt,
       createdVia: row.createdVia,
       label: row.label,
+      userAgent: row.userAgent,
       viewAsPersonId: row.viewAsPersonId,
     },
     person: { id: row.personId, name: row.name, appId: row.appId, settings: parseSettings(row.settings) },

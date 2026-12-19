@@ -4,5 +4,5 @@
     "lib": ["ES2023"],
     "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types", "node"]
   },
-  "include": ["src", "test", "packages/*/test", "vitest.config.ts", "packages/core/drizzle.config.ts"]
+  "include": ["src", "test", "packages/core/test", "packages/cloudflare/test", "vitest.config.ts", "packages/core/drizzle.config.ts"]
 }

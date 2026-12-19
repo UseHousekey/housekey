@@ -9,6 +9,7 @@ import {
   people,
   SESSION_COOKIE,
   type HkDb,
+  type HousekeyAppEntry,
   type HousekeyApp,
   type ServiceContext,
 } from '@housekey/core';
@@ -62,11 +63,19 @@ export interface TestCore {
   app: HousekeyApp;
   svc: ServiceContext;
   clock: TestClock;
-  request(path: string, init?: RequestInit): Promise<Response>;
+  request(path: string, init?: RequestInit, platform?: { clientIp?: string | null }): Promise<Response>;
 }
 
 /** A migrated, set-up database plus a core instance with a controllable clock. */
-export async function makeCore(options: { setupComplete?: boolean; locale?: string } = {}): Promise<TestCore> {
+export interface MakeCoreOptions {
+  setupComplete?: boolean;
+  locale?: string;
+  apps?: readonly HousekeyAppEntry[];
+  /** Static files the assets port serves, by path; everything else is a 404. */
+  assets?: Record<string, string>;
+}
+
+export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore> {
   const db = await migratedDb();
   const clock = makeClock();
   const svc = serviceContext(db, clock);
@@ -74,16 +83,22 @@ export async function makeCore(options: { setupComplete?: boolean; locale?: stri
   const app = createHousekey({
     db,
     clock,
-    assets: { fetch: async () => new Response('asset-fallback', { status: 404 }) },
+    assets: {
+      fetch: async (req) => {
+        const body = options.assets?.[new URL(req.url).pathname];
+        return body === undefined ? new Response('asset-fallback', { status: 404 }) : new Response(body, { status: 200 });
+      },
+    },
     config: { locale: options.locale ?? 'en' },
+    apps: options.apps ?? [],
   });
   return {
     app,
     svc,
     clock,
-    request: async (path, init) =>
+    request: async (path, init, platform) =>
       app.fetch(new Request(ORIGIN + path, init), {
-        platform: { clientIp: '203.0.113.7', waitUntil: () => {} },
+        platform: { clientIp: platform?.clientIp === undefined ? '203.0.113.7' : platform.clientIp, waitUntil: () => {} },
       }),
   };
 }

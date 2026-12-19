@@ -20,11 +20,11 @@ const nodeBuiltins = new Set(builtinModules.flatMap((m) => [m, m.split('/')[0]!]
 export function forbiddenImports(source: string): string[] {
   const found: string[] = [];
   for (const match of source.matchAll(SPECIFIER)) {
-    const spec = match[1] ?? match[2] ?? match[3] ?? match[4]!;
-    if (spec.startsWith('cloudflare:') || spec.startsWith('node:') || nodeBuiltins.has(spec) || nodeBuiltins.has(spec.split('/')[0]!)) {
-      found.push(spec);
+    const specifier = match[1] ?? match[2] ?? match[3] ?? match[4]!;
+    if (specifier.startsWith('cloudflare:') || specifier.startsWith('node:') || nodeBuiltins.has(specifier) || nodeBuiltins.has(specifier.split('/')[0]!)) {
+      found.push(specifier);
     }
-    if (spec.startsWith('@cloudflare/') || spec === 'drizzle-orm/d1' || spec === 'wrangler') found.push(spec);
+    if (specifier.startsWith('@cloudflare/') || specifier === 'drizzle-orm/d1' || specifier === 'wrangler') found.push(specifier);
   }
   return found;
 }
@@ -33,7 +33,7 @@ describe('core portability', () => {
   it('has no cloudflare:, Node built-in or Cloudflare-specific imports in packages/core/src', () => {
     const files = sourceFiles(coreSrc);
     expect(files.length).toBeGreaterThan(10);
-    const offenders = files.flatMap((file) => forbiddenImports(readFileSync(file, 'utf8')).map((spec) => `${relative(coreSrc, file)}: ${spec}`));
+    const offenders = files.flatMap((file) => forbiddenImports(readFileSync(file, 'utf8')).map((specifier) => `${relative(coreSrc, file)}: ${specifier}`));
     expect(offenders).toEqual([]);
   });
 

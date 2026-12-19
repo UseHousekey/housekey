@@ -10,17 +10,21 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node scripts/build-assets.mjs",
+    "build": "node packages/build/bin/housekey-build.mjs",
+    "build:registry": "node packages/build/bin/housekey-build.mjs --registry-only",
     "dev": "npm run build && wrangler dev",
-    "typecheck": "tsc -p packages/core && tsc -p packages/cloudflare && tsc -p .",
+    "pretypecheck": "npm run build:registry",
+    "typecheck": "tsc -p packages/core && tsc -p packages/cloudflare && tsc -p packages/client && tsc -p packages/build && tsc -p packages/build/runtime && tsc -p packages/build/runtime/tsconfig.sw.json && tsc -p e2e && tsc -p .",
     "pretest": "npm run build",
     "test": "vitest run",
+    "e2e": "playwright test",
     "db:generate": "drizzle-kit generate --config packages/core/drizzle.config.ts && node scripts/bundle-migrations.mjs",
     "seed:local": "node scripts/seed-local.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.0",
     "@cloudflare/workers-types": "5.20261217.1",
+    "@playwright/test": "1.66.1",
     "@types/node": "24.19.5",
     "drizzle-kit": "0.31.11",
     "typescript": "7.1.2",

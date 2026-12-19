@@ -1,0 +1,53 @@
+{
+  "roles": [
+    {
+      "name": "family",
+      "permissions": [
+        "notes.read",
+        "notes.write"
+      ]
+    }
+  ],
+  "people": [
+    {
+      "name": "Alice",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Bob",
+      "app": "second",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Carol",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Dave",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Eve",
+      "app": null,
+      "roles": []
+    },
+    {
+      "name": "Frank",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
+    }
+  ]
+}

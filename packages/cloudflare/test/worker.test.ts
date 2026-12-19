@@ -2,7 +2,7 @@ import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { d1Db } from '@housekey/cloudflare';
 import { invites, people } from '@housekey/core';
-import { completeSetup, emptyDb, serviceContext } from '../../../test/support/helpers';
+import { completeSetup, emptyDb, migratedDb, serviceContext } from '../../../test/support/helpers';
 
 const ORIGIN = 'https://example.com';
 
@@ -39,5 +39,49 @@ describe('Cloudflare Worker (src/worker.ts)', () => {
     const res = await env.ASSETS.fetch('https://example.com/_hk/hk.css');
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('.hk-card');
+  });
+});
+
+describe('app serving through the Worker (src/worker.ts with the generated registry)', () => {
+  async function joinWithApp(appId: string): Promise<string> {
+    // The Worker's core already migrated this isolate, so the test re-creates the tables itself.
+    const svc = serviceContext(await migratedDb());
+    await completeSetup(svc);
+    const person = await people.createPerson(svc, { name: 'Alice', appId });
+    const invite = await invites.createInvite(svc, person.id);
+    const joined = await fetchWorker(`/join/${invite.token}`, { method: 'POST', headers: { Origin: ORIGIN }, redirect: 'manual' });
+    return joined.headers.get('Set-Cookie')!.split(';')[0]!;
+  }
+
+  it('serves the app document, its files and its manifest', async () => {
+    const cookie = await joinWithApp('hello');
+    const doc = await fetchWorker('/', { headers: { Cookie: cookie, 'Sec-Fetch-Mode': 'navigate' } });
+    expect(doc.status).toBe(200);
+    const html = await doc.text();
+    expect(html).toContain('<base href="/apps/hello/">');
+    expect(html).toContain('<meta name="hk-runtime" data-locale="en" data-view-as="0">');
+
+    const deepLink = await fetchWorker('/apps/hello/some/route', { headers: { Cookie: cookie, 'Sec-Fetch-Mode': 'navigate' } });
+    expect(await deepLink.text()).toContain('data-app="hello"');
+
+    const script = await fetchWorker('/apps/hello/app.js', { headers: { 'Sec-Fetch-Mode': 'cors' } });
+    expect(script.status).toBe(200);
+    expect(await script.text()).toContain("from '/_hk/client.js'");
+
+    const missing = await fetchWorker('/apps/hello/missing.js', { headers: { Cookie: cookie, 'Sec-Fetch-Mode': 'no-cors' } });
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('Cache-Control')).toBe('no-store');
+
+    expect((await fetchWorker('/apps/hello/index.html', { headers: { 'Sec-Fetch-Mode': 'no-cors' } })).status).toBe(404);
+
+    const manifest = await fetchWorker('/manifest/hello.webmanifest');
+    expect(await manifest.json()).toMatchObject({ id: '/', start_url: '/', name: 'Hello (test fixture)' });
+  });
+
+  it('ships the framework files built by the build', async () => {
+    for (const path of ['/_hk/boot.js', '/_hk/client.js', '/_hk/offline.html', '/_hk/theme/hello.css', '/_hk/icon.svg', '/sw.js']) {
+      const res = await env.ASSETS.fetch(`https://example.com${path}`);
+      expect(res.status, path).toBe(200);
+    }
   });
 });

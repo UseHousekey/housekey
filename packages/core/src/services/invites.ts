@@ -97,14 +97,22 @@ export async function findValidInvite(svc: ServiceContext, token: string): Promi
   return row ?? null;
 }
 
-/** Redeems an invite into a new session (claim-then-insert). Null for any invalid, used, revoked or expired invite. */
-export async function redeemInvite(svc: ServiceContext, token: string, userAgent: string | null): Promise<ClaimedSession | null> {
+/**
+ * Redeems an invite into a new session (claim-then-insert). Null for any invalid, used, revoked or
+ * expired invite. `replacesTokenHash` is the hash of the session cookie the request carried.
+ */
+export async function redeemInvite(
+  svc: ServiceContext,
+  token: string,
+  options: { userAgent: string | null; replacesTokenHash?: string | null },
+): Promise<ClaimedSession | null> {
   const tokenHash = await sha256Hex(token);
   return claimThenInsertSession(svc, {
     table: hkInvite,
     where: (now) => sql`${hkInvite.tokenHash} = ${tokenHash} AND ${hkInvite.revokedAt} IS NULL AND ${hkInvite.expiresAt} > ${now}`,
     createdVia: 'invite',
-    userAgent,
+    userAgent: options.userAgent,
+    replacesTokenHash: options.replacesTokenHash ?? null,
     auditAction: 'invite.redeem',
   });
 }

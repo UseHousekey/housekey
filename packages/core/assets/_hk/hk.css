@@ -90,3 +90,52 @@ p {
   outline: 3px solid var(--hk-fg);
   outline-offset: 2px;
 }
+
+label {
+  display: block;
+  margin-top: 1rem;
+  font-weight: 600;
+}
+
+.hk-input {
+  display: block;
+  width: 100%;
+  min-height: 3.5rem;
+  margin-top: 0.5rem;
+  padding: 0 1rem;
+  border: 2px solid var(--hk-muted);
+  border-radius: 0.75rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 1.5rem;
+  letter-spacing: 0.15em;
+}
+
+.hk-input:focus-visible {
+  outline: 3px solid var(--hk-accent);
+  outline-offset: 2px;
+}
+
+.hk-hidden {
+  display: none;
+}
+
+/* The pairing form is for installed apps, which on iOS have their own cookie jar. */
+.hk-pair {
+  display: none;
+}
+
+.hk-pair.hk-pair-shown {
+  display: block;
+}
+
+@media (display-mode: standalone) {
+  .hk-pair {
+    display: block;
+  }
+
+  .hk-browser-only {
+    display: none;
+  }
+}

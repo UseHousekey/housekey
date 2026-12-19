@@ -1,0 +1,25 @@
+{
+  "name": "@housekey/build",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "housekey-build": "./bin/housekey-build.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@housekey/client": "0.0.0",
+    "@housekey/core": "0.0.0",
+    "esbuild": "0.28.2",
+    "parse5": "8.1.1",
+    "tsx": "4.23.16",
+    "workbox-build": "7.4.1",
+    "workbox-core": "7.4.1",
+    "workbox-expiration": "7.4.1",
+    "workbox-precaching": "7.4.1",
+    "workbox-routing": "7.4.1",
+    "workbox-strategies": "7.4.1"
+  }
+}
