@@ -30,3 +30,25 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
       - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --pull -t housekey:ci .
+      - name: Start the image and wait until its health check passes
+        run: |
+          docker run -d --name housekey-ci -e PUBLIC_ORIGIN=https://housekey.example housekey:ci
+          for i in $(seq 1 45); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' housekey-ci)
+            [ "$status" = healthy ] && break
+            sleep 2
+          done
+          docker logs housekey-ci
+          [ "$status" = healthy ]
+          docker exec housekey-ci node -e "process.exit(process.getuid() === 0 ? 1 : 0)"
+          docker stop housekey-ci
+          [ "$(docker inspect -f '{{.State.ExitCode}}' housekey-ci)" = 0 ]

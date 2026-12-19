@@ -1,0 +1,79 @@
+# Housekey behind Caddy, which gets and renews the HTTPS certificate by itself.
+# Copy this file to compose.yaml, create a .env file next to it with at least
+#   HOUSEKEY_DOMAIN=family.example.com
+# (the host name only, without https://) and run `docker compose up -d --build`.
+# See "Run with Docker" in README.md. Needs Docker Compose 2.23 or later.
+name: housekey
+
+services:
+  housekey:
+    build: .
+    restart: unless-stopped
+    environment:
+      # The address people open. Passkeys and sign-ins belong to it, so choose it before setup.
+      PUBLIC_ORIGIN: https://${HOUSEKEY_DOMAIN:?set HOUSEKEY_DOMAIN in .env}
+      # Exactly Caddy's fixed address below: only Caddy may tell Housekey a visitor's address.
+      TRUSTED_PROXIES: ${HOUSEKEY_NETWORK:-10.83.47}.2
+      LOCALE: ${LOCALE:-en}
+      # Optional: a random code of 16 or more letters and digits (Compose changes a `$` in .env
+      # values). Empty: Housekey generates one and prints it in `docker compose logs housekey`.
+      SETUP_CODE: ${SETUP_CODE:-}
+    volumes:
+      - housekey-data:/data
+    # Housekey writes only to /data; SQLite may use /tmp for temporary files.
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      web:
+        # Fixed too, so Housekey can never take Caddy's address when it happens to start first.
+        ipv4_address: ${HOUSEKEY_NETWORK:-10.83.47}.3
+    # No `ports:` on purpose: only Caddy reaches Housekey. It drains open requests for up to 8 seconds.
+    stop_grace_period: 15s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - housekey
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    # Caddy reads the domain from its environment, so changing it in .env recreates Caddy.
+    environment:
+      HOUSEKEY_DOMAIN: ${HOUSEKEY_DOMAIN}
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      web:
+        ipv4_address: ${HOUSEKEY_NETWORK:-10.83.47}.2
+
+configs:
+  caddyfile:
+    content: |
+      {$$HOUSEKEY_DOMAIN} {
+        encode zstd gzip
+        header Strict-Transport-Security "max-age=31536000"
+        reverse_proxy housekey:8787
+      }
+
+networks:
+  # A small network of its own with a fixed address for Caddy, so TRUSTED_PROXIES can name exactly
+  # that address. If Docker reports that the pool overlaps, set HOUSEKEY_NETWORK in .env to three
+  # other numbers, without a trailing dot or /29, for example 10.201.7.
+  web:
+    ipam:
+      config:
+        - subnet: ${HOUSEKEY_NETWORK:-10.83.47}.0/29
+
+volumes:
+  housekey-data:
+  caddy-data:
+  caddy-config:

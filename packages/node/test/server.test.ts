@@ -206,7 +206,7 @@ describe('the setup page on Node', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       const page = await (await server().handle(new Request('http://housekey:8787/setup'), '203.0.113.7')).text();
-      expect(page).toContain('docker logs');
+      expect(page).toContain('docker compose logs housekey');
       expect(page).not.toContain('Cloudflare');
     } finally {
       log.mockRestore();
@@ -302,6 +302,44 @@ describe('the listening server', () => {
     }
   });
 
+  it('answers the health endpoint over the socket before setup, as a container health check does', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { port } = await server().listen();
+      const res = await fetch(`http://127.0.0.1:${port}/api/hk/health`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ status: 'ok' });
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('keeps an idle keep-alive connection open longer than a reverse proxy does', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { port } = await server().listen();
+      const statuses: string[] = [];
+      const socket = connect(port, '127.0.0.1');
+      let data = '';
+      socket.on('data', (d) => {
+        data += d.toString();
+        statuses.push(...(data.match(/HTTP\/1\.1 \d+/g) ?? []).slice(statuses.length));
+      });
+      const request = 'GET /api/hk/health HTTP/1.1\r\nHost: housekey\r\n\r\n';
+      await new Promise<void>((resolve) => socket.once('connect', resolve));
+      socket.write(request);
+      await vi.waitFor(() => expect(statuses).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 6_000));
+      expect(socket.destroyed).toBe(false);
+      socket.write(request);
+      await vi.waitFor(() => expect(statuses).toEqual(['HTTP/1.1 200', 'HTTP/1.1 200']));
+      socket.destroy();
+    } finally {
+      log.mockRestore();
+    }
+  }, 15_000);
+
   it('refuses raw traversal request lines', async () => {
     const s = server();
     await completeSetup(s);
@@ -366,6 +404,11 @@ describe('the listening server', () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(done).toBe(false);
     await expect(fetch(`${base}/_hk/hk.css`)).rejects.toThrow();
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    added[0]!('SIGTERM');
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(log).toHaveBeenCalledWith('housekey: SIGTERM received again, exiting now');
+    exit.mockRestore();
 
     finishRequest();
     const waited = await inFlight;

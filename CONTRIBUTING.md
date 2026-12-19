@@ -51,6 +51,10 @@ Run `npm run typecheck`, `npm test` and `npm run e2e` before opening a pull requ
 
 For example, in Git Bash or another POSIX shell: `HOUSEKEY_INSECURE_LOCAL=1 npm run start:node` (the database goes to `.data/`, which is ignored by git). While setup is not finished, a generated setup code is printed to the console at startup and each time `/setup` opens. The bundle contains the core and every npm dependency and uses Node's built-in SQLite, so running it needs only Node and the `dist/server` and `dist/assets` folders.
 
+### The Docker image
+
+`docker build -t housekey .` runs `npm ci` and `npm run build:node` in a Node 22 build stage and copies only `dist/server/server.mjs` and `dist/assets` into a `node:22-bookworm-slim` runtime (non-root user `node`, database in the `/data` volume, health check on `GET /api/hk/health`). `.dockerignore` keeps `node_modules`, build output, local databases and secrets out of the build context. CI builds the image, waits for its health check and checks that it stops cleanly on SIGTERM. `compose.example.yaml` is what the README's Docker instructions use. To try it on your own computer, set `HOUSEKEY_DOMAIN=housekey.localhost:8443` and `COMPOSE_PROJECT_NAME=housekey-try` in `.env` (so the trial never shares containers or volumes with a real instance on the same machine), and publish `8443:8443` instead of 80 and 443: Caddy then issues a certificate from its own local authority. Browsers refuse passkeys on a certificate they warn about, so trust that authority first (its root certificate is `/data/caddy/pki/authorities/local/root.crt` in the `caddy` container), or use an automated browser that ignores certificate errors.
+
 ### Testing on a phone
 
 Phones need HTTPS for cookies, the service worker and passkeys. Run `npx wrangler dev --local-protocol https` and expose it through a tunnel. The tunnel must forward the original `Host` header; if it rewrites it to `localhost`, every write, starting with **Join**, fails with `bad_origin`. Passkeys and cookies belong to the tunnel's hostname, so use one tunnel address for the whole test.

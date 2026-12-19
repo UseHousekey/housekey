@@ -98,7 +98,7 @@ describe('setup page and code', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const page = await (await core.request('/setup')).text();
     const where = page.slice(page.indexOf('<ol class="hk-muted hk-setup-where">'));
-    expect(where).toContain('docker logs');
+    expect(where).toContain('docker compose logs housekey');
     expect(where).toContain('<pre class="hk-code">sqlite3 housekey.db "SELECT generated_code FROM hk_setup"</pre>');
     expect(page).not.toContain('Cloudflare');
     expect(page).not.toContain('wrangler');

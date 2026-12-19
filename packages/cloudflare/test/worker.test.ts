@@ -35,6 +35,14 @@ describe('Cloudflare Worker', () => {
     expect(await me.json()).toMatchObject({ person: { id: person.id, name: 'Grandma' }, locale: 'en' });
   });
 
+  it('answers the health endpoint before setup', async () => {
+    await emptyDb();
+    const res = await fetchWorker('/api/hk/health');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 'ok' });
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+  });
+
   it('redirects plain HTTP reads to HTTPS and refuses other plain HTTP requests before the core runs', async () => {
     const read = await exports.default.fetch(new Request('http://example.com/join/abc?x=1', { redirect: 'manual' }));
     expect(read.status).toBe(308);

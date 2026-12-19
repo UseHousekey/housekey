@@ -14,12 +14,12 @@ Housekey is an open-source framework for running a small web app for your family
 - **Roles and permissions.** The admin defines roles as bundles of permissions and can allow or deny single permissions per person.
 - **Admin section with passkeys.** One admin manages people, invites, devices, roles and per-person settings. Admin actions require a recent passkey confirmation. The admin can view the app as another person (read-only) to check what they see.
 - **Works offline.** A framework-owned service worker keeps apps available when the connection drops.
-- **Runs on the Cloudflare free plan.** Workers, static assets and D1. The core is portable, so a Node/Docker adapter can be added later.
+- **Runs on the Cloudflare free plan** (Workers, static assets and D1), **or on your own machine with Docker** (Node and a SQLite file). The same core runs on both.
 - **English and Dutch** interface, with room for more translations.
 
 ## How it works
 
-A Cloudflare Worker sits in front of a set of static files. When a signed-in person opens `/`, the Worker looks up their session and returns the app's entry page, with the right manifest, icon and colours. The app's other files are served directly as static assets. The app calls `/api/me` to learn who is signed in, what they may do and their settings, and calls module APIs under `/api/<module>/`. Data lives in a D1 (SQLite) database, and database migrations run automatically.
+A Cloudflare Worker sits in front of a set of static files. When a signed-in person opens `/`, the Worker looks up their session and returns the app's entry page, with the right manifest, icon and colours. The app's other files are served directly as static assets. The app calls `/api/me` to learn who is signed in, what they may do and their settings, and calls module APIs under `/api/<module>/`. Data lives in a D1 (SQLite) database, and database migrations run automatically. [With Docker](#run-with-docker), a Node server does the same job, with the database in a SQLite file.
 
 ```
 https://your-domain/                     the app, for the signed-in person (or a welcome page)
@@ -67,6 +67,8 @@ If you chose a `SETUP_CODE` in the deploy form, enter that. If you didn't, House
 2. **The Worker logs.** In the Cloudflare dashboard, open **Workers & Pages**, then your Worker, then **Observability**. The code is written there each time the setup page opens; reload the setup page if you don't see it yet.
 3. **Wrangler**, for developers (needs the repository on your computer and `npx wrangler login`): `npx wrangler d1 execute DB --remote --command "SELECT generated_code FROM hk_setup"`, or `npx wrangler tail` while you reload the setup page.
 
+With Docker, run `docker compose logs housekey`: the code is printed when the server starts, as `housekey: setup code XXXX-XXXX-XXXX`, and again each time the setup page opens. Without Docker it appears in the server's console output.
+
 The code stops working once setup is done. If too many wrong codes are tried (100 within an hour), the code you chose stops working for good and the setup page asks for the generated code instead.
 
 ### If the deploy can't create the database
@@ -88,6 +90,90 @@ git push
 
 Read what changed before you merge: whatever lands on your main branch runs as your server.
 
+## Run with Docker
+
+Housekey also runs on your own machine: a small home server, a NAS that runs Docker, or a rented server. The included `compose.example.yaml` runs Housekey behind [Caddy](https://caddyserver.com), which gets and renews the HTTPS certificate by itself.
+
+You need:
+
+- a machine that is always on, with [Docker](https://docs.docker.com/get-docker/) and Docker Compose 2.23 or later (check with `docker compose version`), and git;
+- a domain name, for example `family.example.com`, whose DNS points at your public IPv4 address. If that address changes now and then, use a dynamic DNS service for the domain. Some internet providers share one address between customers (CGNAT); port forwarding is then impossible, so use the Cloudflare quick start;
+- ports 80 and 443 reaching the machine (on a home network: forwarded in your router). Caddy needs both to get the certificate. They must also be free on the machine. If something else uses them (often a NAS's own web interface), set `HTTP_PORT=8080` and `HTTPS_PORT=8443` in `.env` and forward your router's ports 80 and 443 to those. `docker compose logs caddy` shows certificate problems.
+
+Housekey only works over HTTPS with a certificate every phone trusts; passkeys and the installed app depend on it. A plain `http://192.168.x.x` address on your home network won't work. If you don't want to open ports, use the Cloudflare quick start above instead.
+
+1. **Get the code** and create your settings:
+   ```sh
+   git clone https://github.com/DevJasperNL/housekey
+   cd housekey
+   cp compose.example.yaml compose.yaml
+   ```
+   Create a file named `.env` next to it with your domain, the host name only, without `https://`. Decide it now: passkeys and sign-ins belong to this name, and moving later means everyone joins again.
+   ```
+   HOUSEKEY_DOMAIN=family.example.com
+   LOCALE=en
+   ```
+2. **Start it:** `docker compose up -d --build`. The first build takes a few minutes.
+3. **Get the setup code:** `docker compose logs housekey`. While setup is not finished, the code is printed at startup, as `housekey: setup code XXXX-XXXX-XXXX`, and again each time the setup page opens. Use the last code shown.
+4. **Do the setup right away** at `https://family.example.com`, then continue with step 4 of the [quick start](#quick-start): create your passkey, a role, and invite people.
+
+Good to know:
+
+- **Your data** is in the Docker volume `housekey_housekey-data` (the file `housekey.db`). Keep it on the machine's own disk: a named volume, as in the example, not a network share (NFS, SMB), where SQLite's locking is unreliable.
+- **One container per database.** Don't run two Housekey containers on the same volume.
+- **Housekey's port stays private.** The example doesn't publish port 8787; only Caddy can reach it. Don't add a `ports:` entry for `housekey`: Housekey doesn't check the `Host` header and trusts Caddy to handle HTTPS.
+- **`TRUSTED_PROXIES`** tells Housekey which address may report a visitor's real address (rate limits count per visitor). The example gives Caddy the fixed address `10.83.47.2` on a small network of its own and trusts exactly that. If `docker compose up` says the address pool overlaps with another network, set `HOUSEKEY_NETWORK` in `.env` to three other numbers, without a trailing dot or `/29`, for example `HOUSEKEY_NETWORK=10.201.7`. Never trust a whole range such as `172.16.0.0/12`: it includes Docker's own gateway, and any process on the machine could then pretend to be any visitor.
+- **Docker Desktop** (Windows, macOS) hides visitors' addresses from Caddy, so there everyone shares one rate-limit counter. On Linux each visitor is counted separately, except visitors who connect over IPv6: they share one counter.
+- **Works outside, not at home?** Many routers can't reach their own public address from inside the home network. Turn on NAT loopback (hairpin NAT) in the router, or add a local DNS entry that points the domain at the machine's LAN address.
+- **Health check:** the image checks `GET /api/hk/health` every 30 seconds, and `docker compose ps` shows `healthy`. It answers 503 when the database can't be prepared, for example after a failed update. Uptime monitors can use the same address; it reveals nothing about your household.
+
+### Backups
+
+```sh
+docker compose exec housekey node --disable-warning=ExperimentalWarning -e "process.umask(0o077); require('node:fs').rmSync('/data/housekey-backup.db', { force: true }); new (require('node:sqlite').DatabaseSync)('/data/housekey.db').prepare('VACUUM INTO ?').run('/data/housekey-backup.db')"
+docker compose cp housekey:/data/housekey-backup.db ./housekey-backup.db
+```
+
+This makes a consistent copy while Housekey runs; copying `housekey.db` itself can miss recent changes that still sit in `housekey.db-wal`. The copy stays in the volume until the next backup replaces it. The image has no `sqlite3` command; Node's built-in SQLite does the job. A backup contains everyone's sessions and data: keep it private and store a copy off the machine. On Windows, run these commands in PowerShell.
+
+To restore `housekey-backup.db`:
+
+```sh
+docker compose stop housekey
+docker compose run --rm --no-deps -u root -v "$PWD/housekey-backup.db:/restore.db:ro" housekey sh -c "install -o node -g node -m 600 /restore.db /data/housekey.db && rm -f /data/housekey.db-wal /data/housekey.db-shm"
+docker compose start housekey
+```
+
+Removing the old `-wal` and `-shm` files matters: SQLite would otherwise apply them to the restored file. On a new machine, use the same `HOUSEKEY_DOMAIN`: passkeys and sign-ins belong to it.
+
+### Updating with Docker
+
+Make a backup first, then:
+
+```sh
+git pull
+docker compose build --pull
+docker compose up -d --pull always
+```
+
+Database changes are applied automatically when the new container starts. The two `--pull` options also bring in security updates of Node and Caddy, so running the last two commands now and then is worthwhile even without a new Housekey version. `compose.yaml` is your copy: after `git pull`, compare it with `compose.example.yaml` and take over changes.
+
+### Without Docker
+
+`npm ci` followed by `npm run build:node` builds the server (`dist/server/server.mjs`) and the static files (`dist/assets`); `npm run start:node` runs it with Node 22.19 or later. It needs no other software, but it must sit behind a reverse proxy that handles HTTPS (Caddy, nginx, Traefik, ...). Settings are environment variables; `start:node` doesn't read `.env`, so set them in your service manager (for example `Environment=` lines in a systemd unit):
+
+| Variable | Meaning |
+|---|---|
+| `PUBLIC_ORIGIN` | Required. The address people open, such as `https://family.example.com`. Housekey builds every URL from it, whatever the proxy sends. |
+| `TRUSTED_PROXIES` | The proxy's address (or a small range), for example `127.0.0.1` when the proxy runs on the same machine. Only requests from there have their `X-Forwarded-For` header read. Without it, every visitor shares one rate-limit counter; with too broad a range, anyone who can reach Housekey directly can pretend to be any visitor. |
+| `HOST` | The address to listen on. Default: every interface. Use `127.0.0.1` when the proxy runs on the same machine, so Housekey isn't reachable from the network directly. |
+| `PORT` | Default `8787`. |
+| `DATABASE_PATH` | Default `/data/housekey.db` (the Docker location); set your own path outside Docker. The folder is created if missing. One running server per file. |
+| `LOCALE` | `en` or `nl`. |
+| `SETUP_CODE` | Optional: your own setup code, 16 or more random characters. |
+
+Never expose Housekey's port to the internet without the proxy in front: it speaks plain HTTP and doesn't check which hostname was asked for. [CONTRIBUTING.md](CONTRIBUTING.md#running-the-node-server-locally) describes a local trial mode without HTTPS.
+
 ## Phones
 
 - **Android (Chrome):** after joining, open the browser menu and choose **Install app** or **Add to Home screen**. The installed app stays signed in.
@@ -102,6 +188,12 @@ If the admin loses their passkeys, or signs out on their last signed-in device, 
 
 1. In the D1 console (or with `npx wrangler d1 execute DB --remote --command "..."`, which needs the repository on your computer and `npx wrangler login`), run:
    `UPDATE hk_setup SET completed_at = NULL, generated_code = NULL WHERE id = 1`
+
+   With Docker, run the same SQL through Node (the image has no `sqlite3`), then restart Housekey; until it restarts it keeps treating setup as finished. The restart prints the new setup code:
+   ```sh
+   docker compose exec housekey node --disable-warning=ExperimentalWarning -e "new (require('node:sqlite').DatabaseSync)('/data/housekey.db').exec('UPDATE hk_setup SET completed_at = NULL, generated_code = NULL WHERE id = 1')"
+   docker compose restart housekey
+   ```
 2. Open your Housekey address. The setup page asks for a **newly generated** code (a chosen `SETUP_CODE` is ignored for recovery); find it as described in [Finding the setup code](#finding-the-setup-code).
 3. Finish setup with a new passkey. You are the same admin person as before. All your other admin devices are signed out, your old passkeys are removed, and your unused invites and pairing codes are cancelled. Everyone else stays signed in.
 
@@ -110,6 +202,7 @@ While setup is open, nobody can use the apps, so finish it soon. Avoid the locko
 ## Security model
 
 - **Who is trusted.** The person who deploys Housekey chooses the modules (server code with full database access) and the apps (static files that anyone can download). Family members are not trusted: apps must show what they write as text, never as HTML. Anyone with access to your Cloudflare account can read the database and the logs, and so can take over the instance; keep that account to yourself and protect it with two-factor authentication.
+- **On your own machine** (Docker), anyone with access to the machine, its Docker or the `housekey-data` volume can read the database and take over the instance. Keep backups as private as the machine.
 - **Your repository is your server.** Whoever can push to its main branch changes the code that runs your instance. Keep write access to yourself, protect the main branch, and when Cloudflare asks for access to GitHub or GitLab, grant it for this repository only. Read upstream changes before merging them. Your copy may be public, so never commit secrets; `.dev.vars` and `.env` files are ignored by git for that reason.
 - **Family members** sign in with a single-use invite link. Their device gets a 400-day cookie; only hashes of tokens are stored. The admin can see and sign out every device.
 - **The admin** signs in like everyone else, plus a passkey confirmation for every admin action. Admin actions only work from the admin page itself, never from an app's page, so a bug in an app can't use the admin's rights. "View as" shows an app as another person, read-only.

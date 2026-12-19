@@ -20,7 +20,7 @@ export interface NodeServer {
   handle(request: Request, peer: string | undefined): Promise<Response>;
   /**
    * Starts listening, and on SIGTERM or SIGINT shuts down gracefully (see `close`). A second signal
-   * during shutdown ends the process at once. Once the server accepts connections, runs pending
+   * during shutdown ends the process at once (exit code 1), also as PID 1 in a container. Once the server accepts connections, runs pending
    * migrations and, while setup is not finished, prints where to open it (and a generated setup
    * code), then resolves with the address. Can be called again after it failed.
    */
@@ -38,6 +38,12 @@ const DEFAULT_ASSETS_DIR = fileURLToPath(new URL('../assets', import.meta.url).h
 
 /** How long requests in flight get to finish on shutdown; Docker's default stop timeout is 10 s. */
 const DRAIN_MS = 8_000;
+
+/**
+ * Longer than reverse proxies keep idle connections to us (Caddy 2 min), so the proxy closes them
+ * first; otherwise a request it sends just as we close one fails with a 502.
+ */
+const KEEP_ALIVE_MS = 125_000;
 
 /** How much longer than the drain shutdown waits for handlers and background work still running. */
 const SETTLE_MS = 1_000;
@@ -76,7 +82,7 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
 
   if (!config.insecureLocal && !config.trustedProxies) {
     console.warn(
-      'housekey: TRUSTED_PROXIES is not set, so rate limits treat every visitor as the address of your reverse proxy; set it to the proxy\'s address or network',
+      'housekey: TRUSTED_PROXIES is not set, so rate limits treat every visitor as the address of your reverse proxy; set it to your reverse proxy\'s address',
     );
   }
   for (const entry of config.trustedProxies?.catchAll ?? []) {
@@ -136,7 +142,6 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
 
   async function shutdown(drainMs: number): Promise<void> {
     const deadline = Date.now() + drainMs + SETTLE_MS;
-    removeSignalHandlers();
     if (server) {
       const s = server;
       const closed = new Promise<void>((resolve) => s.close(() => resolve()));
@@ -154,6 +159,8 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
     clearTimeout(timer);
     if (pending.size > 0) console.warn(`housekey: ${pending.size} tasks still running at shutdown were abandoned`);
     database.close();
+    // Only now: as PID 1 a signal without a handler is ignored, so a second one must still find ours.
+    removeSignalHandlers();
   }
 
   async function announce(): Promise<void> {
@@ -175,6 +182,7 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
         overrideGlobalObjects: false,
       }) as Server;
       server = s;
+      s.keepAliveTimeout = KEEP_ALIVE_MS;
       // A keep-alive connection that finishes a request after shutdown began would otherwise stay open until the drain timeout.
       s.on('request', (_req, res) => res.once('finish', () => setImmediate(() => closing && s.closeIdleConnections())));
       return new Promise((resolve, reject) => {
@@ -196,14 +204,18 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
           console.log(`housekey: listening on ${host}:${address.port} for ${origin}`);
           console.log(`housekey: database ${config.databasePath}`);
           const onSignal = (signal: NodeJS.Signals) => {
+            if (closing) {
+              console.log(`housekey: ${signal} received again, exiting now`);
+              process.exit(1);
+            }
             console.log(`housekey: ${signal} received, shutting down`);
             void nodeServer.close().catch((error: unknown) => {
               console.error('housekey: shutdown failed', error);
               process.exitCode = 1;
             });
           };
-          process.once('SIGTERM', onSignal);
-          process.once('SIGINT', onSignal);
+          process.on('SIGTERM', onSignal);
+          process.on('SIGINT', onSignal);
           removeSignalHandlers = () => {
             process.off('SIGTERM', onSignal);
             process.off('SIGINT', onSignal);

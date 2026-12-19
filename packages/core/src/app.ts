@@ -117,6 +117,8 @@ export interface CoreDeps {
   auth(c: Context<HkEnv>): Promise<AuthResult>;
 }
 
+const HEALTH_PATH = '/api/hk/health';
+
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 function isApiPath(path: string): boolean {
@@ -192,7 +194,18 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   const key = instanceKey(svc);
   const modules = validateModules(options.modules ?? []);
   const migrations = [...coreMigrations, ...moduleMigrations(modules)];
-  const runMigrations = createMigrationGate(() => migrate(options.db, migrations, svc.clock));
+  let migrationsFailed = false;
+  const runMigrations = createMigrationGate(() =>
+    migrate(options.db, migrations, svc.clock).then(
+      () => {
+        migrationsFailed = false;
+      },
+      (error: unknown) => {
+        migrationsFailed = true;
+        throw error;
+      },
+    ),
+  );
   const app = new Hono<HkEnv>();
 
   function auth(c: Context<HkEnv>): Promise<AuthResult> {
@@ -273,6 +286,21 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     // A dead session (revoked, expired, disabled person, unknown token): also drop what apps stored for it.
     if (renew === clearSessionCookie()) res.headers.set('Clear-Site-Data', CLEAR_SITE_DATA);
     replaceResponse(c, res);
+  });
+
+  // Ahead of migrations, the Origin check and the setup gate: it must answer before setup and must
+  // not turn a container health check or an uptime monitor into database load. It answers 503 only
+  // while the database migrations fail, retrying them so a passing failure at startup heals without
+  // waiting for a visitor; otherwise it never touches the database.
+  app.get(HEALTH_PATH, async () => {
+    if (migrationsFailed) {
+      try {
+        await runMigrations();
+      } catch {
+        return Response.json({ status: 'error' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+      }
+    }
+    return Response.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } });
   });
 
   app.use('*', async (_c, next) => {

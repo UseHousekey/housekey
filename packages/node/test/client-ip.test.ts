@@ -57,8 +57,9 @@ describe('TrustedProxies', () => {
     expect(TrustedProxies.parse('::ffff:10.0.0.1').has('10.0.0.1')).toBe(true);
   });
 
-  it('suggests a subnet or fixed address for a host name', () => {
-    expect(() => TrustedProxies.parse('caddy')).toThrow(/subnet/);
+  it('suggests listing the proxy\'s fixed address for a host name', () => {
+    expect(() => TrustedProxies.parse('caddy')).toThrow(/fixed address .* list exactly that/);
+    expect(() => TrustedProxies.parse('caddy')).not.toThrow(/subnet/);
   });
 
   it('rejects entries that are not addresses or ranges', () => {

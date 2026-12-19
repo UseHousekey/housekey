@@ -8,6 +8,7 @@ This document describes how Housekey v1 works: its components, how a request is 
 |---|---|
 | `packages/core` (`@housekey/core`) | The portable core (its public API is `@housekey/core`; `@housekey/core/internal` exposes services for adapters and tests, without stability promises): HTTP routing (Hono), database schema (Drizzle, SQLite dialect), migrations runner, services (people, roles, invites, sessions, passkeys, audit), server-rendered pages, translations. Uses only web-standard APIs: no Cloudflare or Node imports. |
 | `packages/cloudflare` | The Cloudflare adapter: turns the core into a Worker, connects D1 and the static assets binding. |
+| `packages/node` | The Node adapter: an HTTP server with a SQLite file (`node:sqlite`) and a static file server, bundled into one file for `npm run start:node` and the Docker image. |
 | `packages/client` (`@housekey/client`) | The browser toolkit for apps. Also served as `/_hk/client.js`. |
 | `packages/admin-ui` | The admin single-page app (Preact). |
 | `packages/build` | The build CLI (Node): validates apps, processes their entry pages, writes the generated app registry, assembles static assets, builds the service worker. |
@@ -16,10 +17,10 @@ This document describes how Housekey v1 works: its components, how a request is 
 An instance (your deployment) consists of:
 
 - `housekey.apps.json`: which app folders to include (data only), for example `{ "apps": ["examples/apps/notes/dist"] }`, usually one; with several, an optional `"defaultApp"` names the app for people without an assigned app. The build reads it and generates `src/generated/registry.ts` (not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it).
-- `src/worker.ts`: the Worker entry, which lists the modules to load.
+- `src/worker.ts`: the Worker entry, which lists the modules to load; `src/server.ts` is the Node entry with the same list (a test keeps them in step).
 - `apps/<name>` and `modules/<name>`: the instance's own apps and modules, as npm workspaces.
 - `.dev.vars`: local settings (not committed).
-- `wrangler.jsonc`: Cloudflare configuration (D1 database, static assets).
+- `wrangler.jsonc`: Cloudflare configuration (D1 database, static assets); `Dockerfile` and `compose.example.yaml` for Docker.
 
 The framework's tests use their own entry (`test/worker.ts`, `test/wrangler.jsonc`, `test/housekey.apps.json`; `test/worker-one-app.ts` serves only the notes app for the single-app end-to-end test) and build into `dist/test/assets`, so they don't depend on, or overwrite, the instance's choices.
 
@@ -27,13 +28,14 @@ The core never imports a specific app or module. The instance passes them in.
 
 ## Request flow
 
-1. Static files (app files under `/apps/<id>/`, framework files under `/_hk/`, the service worker `/sw.js`) are served by Cloudflare's asset layer without running the Worker.
+1. Static files (app files under `/apps/<id>/`, framework files under `/_hk/`, the service worker `/sw.js`) are served by Cloudflare's asset layer without running the Worker. (On Node every request goes through the core; see [Adapters](#adapters).)
 2. Everything else reaches the Worker: `/`, `/join/*`, `/pair`, `/setup`, `/manifest/*`, `/api/*`, `/admin*`, and any path under `/apps/*` that has no matching file.
 3. On the first request in a fresh Worker instance, pending database migrations are applied.
 4. The Worker resolves the session cookie with a single batched database query (session, person, roles, permission overrides).
 5. Depending on the path:
    - `GET /` returns the person's app entry page, the welcome page (no session), or redirects to `/setup` (fresh install).
    - `/api/me` returns who is signed in.
+   - `GET /api/hk/health` answers `{"status":"ok"}` (`no-store`) for container health checks and uptime monitors. It is handled before migrations, the Origin check and the setup gate, so it answers before setup, and it reveals nothing about the instance. It touches the database only while the migrations fail: it retries them and answers 503 (`{"status":"error"}`) until they succeed, for example after a failed update.
    - `/api/<module>/...` checks the route's permission and calls the module.
    - `/api/admin/...` requires the admin permission and a step-up token.
    - `/admin` and `/admin/*` are only served to the admin (everyone else gets a 404): paths with a file extension come from the static assets, every other path gets the admin page (`/admin/index.html`), so deep links survive a reload. `/admin/manifest.webmanifest` is served to anyone, because browsers fetch manifests without cookies. Admin responses are `private, no-store` and carry `Cross-Origin-Opener-Policy: same-origin`.
@@ -114,7 +116,7 @@ The banner checks again when the tab becomes visible and reloads the page as the
 
 The setup page asks for the code, then the admin's name, then creates a passkey. Each setup call carries the code again. A `SETUP_CODE` shorter than 12 characters counts as unset, and the setup page says so. The generated code (12 Crockford base32 characters) is created inside the database, so racing first requests agree on it, and logged on every visit to `/setup`. Codes are compared as keyed hashes in constant time and never stored in logs, rate counters or the audit log. Wrong codes are limited per IP (10 an hour), counted the same way as pairing attempts, so parallel requests can't get past the limits. The first time wrong guesses at a chosen code reach 100 in an hour across all addresses, the chosen `SETUP_CODE` is retired for good and the generated code applies from then on; there is no global lock, so a burst of guesses can't keep the real deployer out, and a human-chosen code gets about 100 guesses in total, not 100 every hour. Completion uses one claim so two racing completions create one admin.
 
-**Headers.** Framework pages use a strict Content Security Policy. App pages get a baseline policy that keeps WebAssembly apps working (`object-src 'none'; base-uri 'self'; frame-ancestors 'none'`). API responses are never cached and can't be rendered as active content. Static files (app files and framework files, served without the Worker) get `nosniff`, `X-Frame-Options: DENY` and the same baseline policy through a `_headers` file the build writes to the asset root. The Cloudflare adapter redirects plain HTTP reads on any non-loopback host to HTTPS and refuses other plain HTTP requests, so an invite is never redeemed over an unencrypted connection; a Node adapter must leave this to its TLS proxy, because behind one every request arrives as `http:`.
+**Headers.** Framework pages use a strict Content Security Policy. App pages get a baseline policy that keeps WebAssembly apps working (`object-src 'none'; base-uri 'self'; frame-ancestors 'none'`). API responses are never cached and can't be rendered as active content. Static files (app files and framework files, served without the Worker) get `nosniff`, `X-Frame-Options: DENY` and the same baseline policy through a `_headers` file the build writes to the asset root. The Cloudflare adapter redirects plain HTTP reads on any non-loopback host to HTTPS and refuses other plain HTTP requests, so an invite is never redeemed over an unencrypted connection; the Node adapter leaves this to its TLS proxy, because behind one every request arrives as `http:`.
 
 **Audit.** Admin actions, invite and pairing use, step-up attempts, view-as and setup are recorded. The admin section shows each entry as a sentence, with people, roles and devices by name.
 
@@ -130,7 +132,7 @@ Housekey owns the only service worker, at `/sw.js` with scope `/`. Apps must not
 
 ## Migrations
 
-Migrations run automatically on the first request in each Worker instance. There is no separate migration step, so a one-click deploy and local development behave the same.
+Migrations run automatically on the first request in each Worker instance, and on Node when the server starts. There is no separate migration step, so a one-click deploy and local development behave the same.
 
 - Framework migrations are generated from the schema and shipped inside the Worker. Module migrations follow.
 - Each migration is applied atomically together with its record in `hk_migrations`. If two instances race, one wins and the other moves on.
@@ -141,4 +143,10 @@ Migrations run automatically on the first request in each Worker instance. There
 The core takes a small set of ports: a database (Drizzle plus a batch function), a static-asset fetcher, and per-request platform details (client IP, a way to run work after the response).
 
 - **Cloudflare** (v1): Workers, static assets and D1, within the free plan. One batched database read per signed-in request.
-- **Node / Docker** (planned, after v1): the same core on Node with SQLite (libsql) and a static file server. Such an adapter must take the client address from the socket, or from a proxy header only when that proxy is trusted: rate limits count per address, and behind an untrusted or unconfigured proxy every client shares one counter. Its static file server must also send the static-file headers listed in the core.
+- **Node / Docker**: `packages/node` runs the same core in one Node process (22.19 or later), bundled with esbuild into `dist/server/server.mjs`, which needs no `node_modules` at runtime. The `Dockerfile` builds an image with only that bundle and `dist/assets`, running as a non-root user.
+  - **Database:** one SQLite file through `node:sqlite` (`DATABASE_PATH`, `/data/housekey.db` in the image), in WAL mode with foreign keys on, a 10-second busy timeout, and batches in `BEGIN IMMEDIATE` transactions, so they are atomic as on D1. New files and folders are readable by the server's user only. Two processes starting on one file both migrate safely, but serving from two at once is not supported: one container per database file.
+  - **Static files:** a small server that mirrors Cloudflare's asset rules (exact files only, `_headers` applied, strong ETags, `must-revalidate`, no directory or 404 pages). It is the core's assets port, so every request, static files included, passes through the core: before setup, static files outside `/_hk/` answer 503 like every other path.
+  - **Public address:** `PUBLIC_ORIGIN` (an `https://` origin) is required. The server rebuilds every request URL from it and never from `Host` or `X-Forwarded-*` headers, so the Origin check, cookies and passkeys work behind a TLS proxy that speaks plain HTTP to Housekey. `HOUSEKEY_INSECURE_LOCAL=1` is a development mode on `http://localhost` only.
+  - **Client address:** the socket address, unless that address is listed in `TRUSTED_PROXIES` (addresses or CIDR ranges); then `X-Forwarded-For` is read from the right, skipping trusted hops, and the first untrusted hop is the client. Without it, every visitor behind the proxy shares one rate-limit counter. The compose example gives Caddy a fixed address on a small network of its own and trusts exactly that address, rather than a broad private range that would also include Docker's gateway.
+  - **Shutdown:** on SIGTERM or SIGINT the server stops accepting connections, lets requests in flight finish for up to 8 seconds, waits briefly for background work, and closes the database. A second signal during shutdown ends the process at once. Idle keep-alive connections stay open for 125 seconds, longer than reverse proxies keep them (Caddy: 2 minutes), so the proxy never sends a request on a connection Housekey is just closing.
+  - **Differences from Cloudflare:** the `Host` header is not checked against `PUBLIC_ORIGIN`, so keep Housekey's port private and let only the proxy reach it; there are no partial (`Range`) responses for static files; responses are not compressed (the proxy does that, for example Caddy's `encode`); plain HTTP is neither redirected nor refused, which is the proxy's job; and the core remembers that setup is complete for the life of the process, so after recovery SQL the process must be restarted.
