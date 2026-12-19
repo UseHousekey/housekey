@@ -1,7 +1,7 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import { sha256Hex } from '../crypto';
 import { hkPerson, hkPersonPermission, hkPersonRole, hkRole, hkSession } from '../schema';
-import { auditInsert } from './audit';
+import { auditInsertWhere } from './audit';
 import { SESSION_LIFETIME_MS } from './claim';
 import { DAY_MS, type ServiceContext } from './context';
 import { parseSettings } from './people';
@@ -19,6 +19,10 @@ export interface ActiveSession {
   label: string | null;
   userAgent: string | null;
   viewAsPersonId: string | null;
+  stepupTokenHash: string | null;
+  /** Time of the passkey assertion that started the current step-up. */
+  stepupStartedAt: number | null;
+  stepupUntil: number | null;
 }
 
 export type SessionLookup =
@@ -55,6 +59,9 @@ export async function lookupSession(svc: ServiceContext, token: string): Promise
         label: hkSession.label,
         userAgent: hkSession.userAgent,
         viewAsPersonId: hkSession.viewAsPersonId,
+        stepupTokenHash: hkSession.stepupTokenHash,
+        stepupStartedAt: hkSession.stepupStartedAt,
+        stepupUntil: hkSession.stepupUntil,
         name: hkPerson.name,
         appId: hkPerson.appId,
         settings: hkPerson.settings,
@@ -92,6 +99,9 @@ export async function lookupSession(svc: ServiceContext, token: string): Promise
       label: row.label,
       userAgent: row.userAgent,
       viewAsPersonId: row.viewAsPersonId,
+      stepupTokenHash: row.stepupTokenHash,
+      stepupStartedAt: row.stepupStartedAt,
+      stepupUntil: row.stepupUntil,
     },
     person: { id: row.personId, name: row.name, appId: row.appId, settings: parseSettings(row.settings) },
     permissions: effectivePermissions(
@@ -121,53 +131,80 @@ export async function revokeSession(
   sessionId: string,
   options: { actorPersonId?: string | null; audit?: boolean } = {},
 ): Promise<boolean> {
-  const update = svc.db.orm
-    .update(hkSession)
-    .set({ revokedAt: svc.clock() })
-    .where(and(eq(hkSession.id, sessionId), isNull(hkSession.revokedAt)))
-    .returning({ id: hkSession.id });
+  const live = and(eq(hkSession.id, sessionId), isNull(hkSession.revokedAt));
+  const update = svc.db.orm.update(hkSession).set({ revokedAt: svc.clock() }).where(live).returning({ id: hkSession.id });
   if (!options.audit) return (await update).length > 0;
-  const [rows] = await svc.db.batch([
+  const [, rows] = await svc.db.batch([
+    auditInsertWhere(
+      svc,
+      { actorPersonId: options.actorPersonId ?? null, action: 'session.revoke', target: sessionId },
+      sql`EXISTS (SELECT 1 FROM ${hkSession} WHERE ${live})`,
+    ),
     update,
-    auditInsert(svc, { actorPersonId: options.actorPersonId ?? null, action: 'session.revoke', target: sessionId }),
   ]);
   return rows.length > 0;
 }
 
-export async function revokeAllSessions(svc: ServiceContext, personId: string, actorPersonId: string | null = null): Promise<number> {
-  const [rows] = await svc.db.batch([
-    svc.db.orm
-      .update(hkSession)
-      .set({ revokedAt: svc.clock() })
-      .where(and(eq(hkSession.personId, personId), isNull(hkSession.revokedAt)))
-      .returning({ id: hkSession.id }),
-    auditInsert(svc, { actorPersonId, action: 'session.revoke', target: personId, detail: { all: true } }),
+/** Revokes every live session of a person, audited once as `session.revoke_all` with the person as target. */
+/** Revokes every live session of a person, optionally keeping one (the caller's own device). */
+export async function revokeAllSessions(
+  svc: ServiceContext,
+  personId: string,
+  actorPersonId: string | null = null,
+  exceptSessionId: string | null = null,
+): Promise<number> {
+  const live = and(
+    eq(hkSession.personId, personId),
+    isNull(hkSession.revokedAt),
+    exceptSessionId === null ? undefined : ne(hkSession.id, exceptSessionId),
+  );
+  const [, rows] = await svc.db.batch([
+    auditInsertWhere(svc, { actorPersonId, action: 'session.revoke_all', target: personId }, sql`EXISTS (SELECT 1 FROM ${hkSession} WHERE ${live})`),
+    svc.db.orm.update(hkSession).set({ revokedAt: svc.clock() }).where(live).returning({ id: hkSession.id }),
   ]);
   return rows.length;
 }
 
-export async function setSessionLabel(svc: ServiceContext, sessionId: string, label: string | null): Promise<boolean> {
+export async function setSessionLabel(
+  svc: ServiceContext,
+  sessionId: string,
+  label: string | null,
+  actorPersonId: string | null = null,
+): Promise<boolean> {
   const value = label === null ? null : label.trim().slice(0, 100) || null;
-  const rows = await svc.db.orm
-    .update(hkSession)
-    .set({ label: value })
-    .where(eq(hkSession.id, sessionId))
-    .returning({ id: hkSession.id });
+  const [, rows] = await svc.db.batch([
+    auditInsertWhere(
+      svc,
+      { actorPersonId, action: 'session.label', target: sessionId, detail: { label: value } },
+      sql`EXISTS (SELECT 1 FROM ${hkSession} WHERE ${hkSession.id} = ${sessionId})`,
+    ),
+    svc.db.orm.update(hkSession).set({ label: value }).where(eq(hkSession.id, sessionId)).returning({ id: hkSession.id }),
+  ]);
   return rows.length > 0;
 }
 
+const sessionListColumns = {
+  id: hkSession.id,
+  personId: hkSession.personId,
+  createdAt: hkSession.createdAt,
+  lastSeenAt: hkSession.lastSeenAt,
+  expiresAt: hkSession.expiresAt,
+  revokedAt: hkSession.revokedAt,
+  createdVia: hkSession.createdVia,
+  userAgent: hkSession.userAgent,
+  label: hkSession.label,
+};
+
 export async function listSessions(svc: ServiceContext, personId: string) {
+  return svc.db.orm.select(sessionListColumns).from(hkSession).where(eq(hkSession.personId, personId)).orderBy(desc(hkSession.lastSeenAt));
+}
+
+/** Every live (not revoked, not expired) session, newest activity first, with the person's name. */
+export async function listActiveSessions(svc: ServiceContext) {
   return svc.db.orm
-    .select({
-      id: hkSession.id,
-      createdAt: hkSession.createdAt,
-      lastSeenAt: hkSession.lastSeenAt,
-      expiresAt: hkSession.expiresAt,
-      revokedAt: hkSession.revokedAt,
-      createdVia: hkSession.createdVia,
-      userAgent: hkSession.userAgent,
-      label: hkSession.label,
-    })
+    .select({ ...sessionListColumns, personName: hkPerson.name })
     .from(hkSession)
-    .where(eq(hkSession.personId, personId));
+    .innerJoin(hkPerson, eq(hkPerson.id, hkSession.personId))
+    .where(and(isNull(hkSession.revokedAt), gt(hkSession.expiresAt, svc.clock()), isNull(hkPerson.disabledAt)))
+    .orderBy(desc(hkSession.lastSeenAt));
 }

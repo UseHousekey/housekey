@@ -257,6 +257,21 @@ describe('POST /pair', () => {
     expect((await redeem(code, { ip: '198.51.100.8' })).status).toBe(303);
   });
 
+  it('never lets a parallel burst past the per-IP limit', async () => {
+    const results = await Promise.all(Array.from({ length: 20 }, () => redeem('00000000', { ip: '198.51.100.20' })));
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 400)).toHaveLength(10);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(10);
+    expect((await rateRows()).find((r) => r.key.startsWith('pair:ip:'))?.count).toBe(10);
+    expect((await rateRows()).find((r) => r.key === 'pair:global')?.count).toBe(10);
+  });
+
+  it('gives the slot back after a successful redeem', async () => {
+    const alice = await joinAs(core, 'Alice');
+    expect((await redeem(await newCode(alice.token), { ip: '198.51.100.21' })).status).toBe(303);
+    expect((await rateRows()).every((r) => r.count === 0)).toBe(true);
+  });
+
   it('starts a new window after an hour', async () => {
     for (let i = 0; i < 10; i++) await redeem('00000000', { ip: '198.51.100.9' });
     expect((await redeem('00000000', { ip: '198.51.100.9' })).status).toBe(429);

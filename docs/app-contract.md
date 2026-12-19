@@ -1,6 +1,6 @@
 # App contract
 
-> Housekey is under construction. Everything in this contract exists except the admin section (assigning apps; until then `npm run seed:local` assigns them), view-as, modules and the example app.
+> Housekey is under construction. Everything in this contract exists except modules and the example app.
 
 An app is a folder of static files with an `app.json` and an `index.html`. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on.
 
@@ -81,6 +81,10 @@ Strict JSON. Unknown keys are a build error.
 - `settings` is a JSON object the admin edits per person. Apps can read it but not change it in v1.
 - `viewAs` is `{ "adminName": "…" }` while the admin views the app as this person. Writes are refused during that time.
 
+### View-as
+
+When the admin views the app as someone, your app runs exactly as for that person: `/api/me` describes them and module APIs act as them, but every request other than `GET`/`HEAD` is refused with `view_as_read_only` (403), including pairing codes. This lasts until the admin stops viewing, not on a timer. When `me().viewAs` is set, hide or disable your write UI, and show a friendly message for `view_as_read_only` instead of a generic failure. The page's runtime tag has `data-view-as="1"` and the response carries `X-Hk-View-As: 1`. `/_hk/boot.js` shows a fixed banner at the top of the page with a link back to the admin section, where the admin stops viewing; it sets the CSS variable `--hk-banner-height` on `<html>` (unset otherwise), so a layout with fixed headers can use `padding-top: var(--hk-banner-height, 0px)`. When view-as ends, the page reloads the next time it becomes visible. Signing out is refused during view-as too: `signOut()` throws a `HousekeyError` with code `view_as_read_only` and changes nothing, so show the same read-only message.
+
 ## Errors
 
 All API errors are JSON: `{ "error": "<code>", "message"?: "…" }`.
@@ -92,11 +96,12 @@ All API errors are JSON: `{ "error": "<code>", "message"?: "…" }`.
 | `forbidden` | 403 | Missing permission |
 | `bad_origin` | 403 | Cross-site request |
 | `stepup_required` | 403 | Admin API only: step-up missing or expired |
+| `single_admin` | 409 | Admin API only: the change would make a second admin or leave none |
 | `view_as_read_only` | 403 | Write attempted while the admin views as this person |
 | `not_found` | 404 | Unknown route or item |
 | `payload_too_large` | 413 | Body too large |
 | `unsupported_media_type` | 415 | Body is not JSON |
-| `invalid_body` | 400 | Malformed JSON |
+| `invalid_body` | 400 | Malformed JSON or an invalid value (see `message`) |
 | `rate_limited` | 429 | Too many attempts; see `Retry-After` |
 | `setup_required` | 503 | The instance isn't set up yet |
 | `internal` | 500 | Server error |
@@ -124,8 +129,8 @@ onAppChange();
 | `me(opts?)` | Fetches `/api/me`, cached per page. |
 | `can(permission)` | Checks the cached permissions. |
 | `api(module, path, init?)` | Fetches `/api/<module><path>` (`path` is `""` or starts with `/`). Sends `json` as a JSON body. Returns parsed JSON, or `undefined` for 204. Throws `HousekeyError { status, code, message? }`; a network failure is `{ status: 0, code: "network" }`. On `revoked` it clears caches and shows a no-access screen; on `unauthenticated` it goes to `/`. |
-| `signOut()` | Signs this device out, clears app caches and goes to `/`. |
-| `pairing.createCode()` | Creates an 8-digit pairing code for signing in the installed app on iPhone. Returns `{ code, expiresAt }`. At most 3 per device per hour (`rate_limited` after that); a new code cancels the previous one. |
+| `signOut()` | Signs this device out, clears app caches and goes to `/`. During view-as it throws `view_as_read_only` instead. |
+| `pairing.createCode()` | Creates an 8-digit pairing code for signing in the installed app on iPhone. Returns `{ code, expiresAt }`. At most 3 per device per hour (`rate_limited` after that); a new code cancels the previous one. For the admin it answers `stepup_required`: the admin pairs devices from the admin section. |
 | `pairing.format(code)` | Formats a code for display: `1234 5678`. |
 | `clearAppCaches()` | Deletes the service worker's page and app caches. |
 | `install.platform()` | `'ios-safari'`, `'ios-standalone'`, `'android'`, `'desktop'`, `'in-app-browser'` or `'other'`, for showing install instructions. |

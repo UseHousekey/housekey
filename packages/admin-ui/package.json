@@ -1,0 +1,17 @@
+{
+  "name": "@housekey/admin-ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@housekey/core": "0.0.0",
+    "@simplewebauthn/browser": "14.2.0",
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "vite": "8.4.4"
+  }
+}

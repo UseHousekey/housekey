@@ -73,13 +73,16 @@ export interface MakeCoreOptions {
   apps?: readonly HousekeyAppEntry[];
   /** Static files the assets port serves, by path; everything else is a 404. */
   assets?: Record<string, string>;
+  setupCode?: string;
+  /** Reuse a database (and clock) instead of a fresh one, e.g. to model a second isolate. */
+  shared?: Pick<TestCore, 'svc' | 'clock'>;
 }
 
 export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore> {
-  const db = await migratedDb();
-  const clock = makeClock();
-  const svc = serviceContext(db, clock);
-  if (options.setupComplete !== false) await completeSetup(svc);
+  const clock = options.shared?.clock ?? makeClock();
+  const svc = options.shared?.svc ?? serviceContext(await migratedDb(), clock);
+  const db = svc.db;
+  if (!options.shared && options.setupComplete !== false) await completeSetup(svc);
   const app = createHousekey({
     db,
     clock,
@@ -89,7 +92,7 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
         return body === undefined ? new Response('asset-fallback', { status: 404 }) : new Response(body, { status: 200 });
       },
     },
-    config: { locale: options.locale ?? 'en' },
+    config: { locale: options.locale ?? 'en', setupCode: options.setupCode },
     apps: options.apps ?? [],
   });
   return {

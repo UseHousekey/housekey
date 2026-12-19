@@ -1,8 +1,9 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { hkPerson, hkPersonPermission, hkPersonRole, hkRole } from '../schema';
-import { auditInsert } from './audit';
+import { assertSingleAdmin } from './admins';
+import { auditInsert, auditInsertWhere } from './audit';
 import type { ServiceContext } from './context';
-import { ValidationError } from './people';
+import { ValidationError } from './errors';
 
 export const PERMISSION_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 
@@ -65,6 +66,8 @@ export async function setPermissionOverride(
   actorPersonId: string | null = null,
 ): Promise<void> {
   assertPermissionString(permission);
+  if (effect !== 'allow' && effect !== 'deny') throw new ValidationError('Effect must be "allow" or "deny"');
+  await assertSingleAdmin(svc, { kind: 'override', personId, permission, effect });
   await svc.db.batch([
     svc.db.orm
       .insert(hkPersonPermission)
@@ -79,11 +82,24 @@ export async function removePermissionOverride(
   personId: string,
   permission: string,
   actorPersonId: string | null = null,
-): Promise<void> {
-  await svc.db.batch([
-    svc.db.orm
-      .delete(hkPersonPermission)
-      .where(and(eq(hkPersonPermission.personId, personId), eq(hkPersonPermission.permission, permission))),
-    auditInsert(svc, { actorPersonId, action: 'permission.override_remove', target: personId, detail: { permission } }),
+): Promise<boolean> {
+  await assertSingleAdmin(svc, { kind: 'override', personId, permission, effect: null });
+  const match = and(eq(hkPersonPermission.personId, personId), eq(hkPersonPermission.permission, permission));
+  const [, rows] = await svc.db.batch([
+    auditInsertWhere(
+      svc,
+      { actorPersonId, action: 'permission.override_remove', target: personId, detail: { permission } },
+      sql`EXISTS (SELECT 1 FROM ${hkPersonPermission} WHERE ${match})`,
+    ),
+    svc.db.orm.delete(hkPersonPermission).where(match).returning({ permission: hkPersonPermission.permission }),
   ]);
+  return rows.length > 0;
+}
+
+export async function listOverrides(svc: ServiceContext, personId: string): Promise<PermissionOverride[]> {
+  return svc.db.orm
+    .select({ permission: hkPersonPermission.permission, effect: hkPersonPermission.effect })
+    .from(hkPersonPermission)
+    .where(eq(hkPersonPermission.personId, personId))
+    .orderBy(hkPersonPermission.permission);
 }

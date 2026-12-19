@@ -169,6 +169,14 @@ describe('signOut()', () => {
     expect(location.assign).toHaveBeenCalledWith('/');
   });
 
+  it('throws view_as_read_only and keeps local state while the admin views as someone', async () => {
+    const client = await loadClient();
+    fetchMock.mockResolvedValueOnce(json(403, { error: 'view_as_read_only', message: 'Read-only' }));
+    await expect(client.signOut()).rejects.toMatchObject({ status: 403, code: 'view_as_read_only' });
+    expect(deletedCaches).toEqual([]);
+    expect(location.assign).not.toHaveBeenCalled();
+  });
+
   it('still clears local state when offline', async () => {
     const client = await loadClient();
     fetchMock.mockRejectedValueOnce(new TypeError('offline'));

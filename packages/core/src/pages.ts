@@ -12,9 +12,11 @@ interface LayoutOptions {
   body: SafeHtml;
   /** Extra same-origin stylesheets after the framework CSS (app theme colours). */
   stylesheets?: string[];
+  /** Same-origin scripts, loaded deferred. */
+  scripts?: string[];
 }
 
-function layout({ locale, title, body, stylesheets = [] }: LayoutOptions): string {
+function layout({ locale, title, body, stylesheets = [], scripts = [] }: LayoutOptions): string {
   return html`<!doctype html>
 <html lang="${locale}">
 <head>
@@ -25,6 +27,7 @@ function layout({ locale, title, body, stylesheets = [] }: LayoutOptions): strin
 <link rel="icon" href="${FRAMEWORK_ICON}" type="image/svg+xml">
 <link rel="stylesheet" href="${FRAMEWORK_CSS}">
 ${stylesheets.map((href) => html`<link rel="stylesheet" href="${href}">
+`)}${scripts.map((src) => html`<script src="${src}" defer></script>
 `)}</head>
 <body>
 <main class="hk-card">
@@ -39,7 +42,7 @@ export function htmlPage(status: number, options: LayoutOptions, headers: PageHe
   return new Response(layout(options), { status, headers: pageHeaders(headers) });
 }
 
-function simple(t: Translate, prefix: 'gone' | 'setup' | 'notFound' | 'error', extra?: SafeHtml) {
+function simple(t: Translate, prefix: 'gone' | 'notFound' | 'error', extra?: SafeHtml) {
   return html`<h1>${t(`${prefix}.heading`)}</h1>
 <p>${t(`${prefix}.body`)}</p>
 ${extra}`;
@@ -82,14 +85,6 @@ export function gonePage(locale: string, t: Translate): Response {
   });
 }
 
-export function setupPlaceholderPage(locale: string, t: Translate): Response {
-  return htmlPage(200, {
-    locale,
-    title: t('setup.title'),
-    body: simple(t, 'setup', html`<p class="hk-muted">${t('setup.devHint')}</p>`),
-  });
-}
-
 export function notFoundPage(locale: string, t: Translate): Response {
   return htmlPage(404, { locale, title: t('notFound.title'), body: simple(t, 'notFound') });
 }
@@ -98,11 +93,13 @@ export function errorPage(locale: string, t: Translate): Response {
   return htmlPage(500, { locale, title: t('error.title'), body: simple(t, 'error') });
 }
 
-export function noAppPage(locale: string, t: Translate, personName: string): Response {
+/** Page for a person without an app. While the admin views as them it says so and links back. */
+export function noAppPage(locale: string, t: Translate, personName: string, viewAs = false): Response {
   return htmlPage(200, {
     locale,
     title: t('noApp.title'),
-    body: html`<h1>${t('noApp.heading', { name: personName })}</h1>
+    body: html`${viewAs ? html`<p class="hk-notice" role="status">${t('viewAs.banner', { name: personName })} <a href="/admin/">${t('viewAs.backToAdmin')}</a></p>
+` : ''}<h1>${t('noApp.heading', { name: personName })}</h1>
 <p>${t('noApp.body')}</p>`,
   });
 }
@@ -148,4 +145,56 @@ const IN_APP_BROWSER_MARKERS = [
 export function isInAppBrowser(userAgent: string | null): boolean {
   if (!userAgent) return false;
   return IN_APP_BROWSER_MARKERS.some((re) => re.test(userAgent));
+}
+
+export const SETUP_SCRIPT = '/_hk/setup.js';
+
+/**
+ * First-run setup and recovery. The flow runs in `/_hk/setup.js` (passkeys need script); texts the
+ * script shows are passed as data attributes so the page stays translated and CSP-clean.
+ */
+export function setupPage(
+  locale: string,
+  t: Translate,
+  mode: { recovery: boolean; source: 'configured' | 'generated'; configuredPaused: boolean },
+  setupCodeTooShort = false,
+): Response {
+  const codeHint = mode.source === 'configured' ? t('setup.codeConfigured') : t('setup.codeGenerated');
+  const notices = [
+    ...(setupCodeTooShort && !mode.recovery ? [t('setup.codeTooShort')] : []),
+    ...(mode.configuredPaused ? [t('setup.codePaused')] : []),
+  ];
+  const body = html`<div id="hk-setup"
+ data-msg-invalid="${t('setup.invalidCode')}"
+ data-msg-rate-limited="${t('setup.rateLimited')}"
+ data-msg-failed="${t('setup.passkeyFailed')}"
+ data-msg-unsupported="${t('setup.unsupported')}"
+ data-msg-error="${t('setup.error')}"
+ data-msg-recovering="${t('setup.recoveringFor')}"
+ data-msg-name="${t('setup.nameRequired')}"
+ data-msg-working="${t('setup.working')}">
+<h1>${mode.recovery ? t('setup.recoveryHeading') : t('setup.heading')}</h1>
+<p>${mode.recovery ? t('setup.recoveryBody') : t('setup.body')}</p>
+<noscript><p class="hk-notice">${t('setup.noscript')}</p></noscript>
+${notices.map((n) => html`<p class="hk-notice">${n}</p>
+`)}
+<form id="hk-setup-code">
+<label for="hk-setup-code-input">${t('setup.codeLabel')}</label>
+<input id="hk-setup-code-input" name="code" class="hk-input" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+<p class="hk-muted">${codeHint}</p>
+${mode.source === 'generated' ? html`<pre class="hk-code">npx wrangler d1 execute DB --remote --command "SELECT generated_code FROM hk_setup"</pre>` : ''}
+<button type="submit" class="hk-button">${t('setup.continue')}</button>
+</form>
+<form id="hk-setup-name" hidden>
+<p id="hk-setup-recovering" hidden></p>
+<div id="hk-setup-name-field">
+<label for="hk-setup-name-input">${t('setup.nameLabel')}</label>
+<input id="hk-setup-name-input" name="name" class="hk-input" autocomplete="name" maxlength="100">
+</div>
+<p class="hk-muted">${t('setup.passkeyHint')}</p>
+<button type="submit" class="hk-button">${t('setup.createPasskey')}</button>
+</form>
+<p id="hk-setup-status" class="hk-notice" role="alert" hidden></p>
+</div>`;
+  return htmlPage(200, { locale, title: t('setup.title'), body, scripts: [SETUP_SCRIPT] }, { extra: { 'X-Robots-Tag': 'noindex' } });
 }

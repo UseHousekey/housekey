@@ -3,7 +3,7 @@ import { clientsClaim, type WorkboxPlugin } from 'workbox-core';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { matchPrecache, precacheAndRoute } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { NetworkFirst, NetworkOnly } from 'workbox-strategies';
+import { NetworkFirst } from 'workbox-strategies';
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<string | { url: string; revision: string | null }> };
 
@@ -13,7 +13,6 @@ const PAGES_CACHE = 'hk-pages';
 self.skipWaiting();
 clientsClaim();
 
-const networkOnly = new NetworkOnly();
 const neverCached = (path: string) =>
   path.startsWith('/api/') ||
   path === '/admin' ||
@@ -22,9 +21,13 @@ const neverCached = (path: string) =>
   path === '/pair' ||
   path === '/setup' ||
   path.startsWith('/manifest/');
-for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const) {
-  registerRoute(({ url, sameOrigin }) => sameOrigin && neverCached(url.pathname), networkOnly, method);
-}
+// Registered before Workbox's listeners: these requests skip the service worker entirely, so they are
+// never cached and navigations keep their real Fetch Metadata (the admin page is only served to
+// top-level navigations, which a re-issued fetch from here would not look like).
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (url.origin === self.location.origin && neverCached(url.pathname)) event.stopImmediatePropagation();
+});
 
 precacheAndRoute(self.__WB_MANIFEST);
 

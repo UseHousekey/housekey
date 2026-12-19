@@ -1,6 +1,8 @@
 export {
   createHousekey,
+  type ActiveAuth,
   type AssetFetcher,
+  type AuthResult,
   type HkEnv,
   type HousekeyApp,
   type HousekeyConfig,
@@ -50,10 +52,20 @@ export * as pairing from './services/pairing';
 export * as people from './services/people';
 export { ipBucket, RATE_WINDOW_MS } from './services/rate';
 export { instanceKey, type InstanceKey } from './services/secret';
-export { ValidationError, type Person } from './services/people';
+export { type Person } from './services/people';
+export { SingleAdminError, ValidationError } from './services/errors';
+export { ADMIN_PERMISSION, adminHolders, assertSingleAdmin, type AdminChange } from './services/admins';
+export * as housekeeping from './services/housekeeping';
+export * as passkeys from './services/passkeys';
+export * as setup from './services/setup';
+export * as stepup from './services/stepup';
+export { ADMIN_PAGE_HEADER, FRESH_ASSERTION_MS, STEPUP_CAP_MS, STEPUP_EXTEND_EVERY_MS, STEPUP_HEADER, STEPUP_WINDOW_MS } from './services/stepup';
+export * as viewAs from './services/viewas';
+export * as webauthn from './services/webauthn';
+export type { AdminPersonSummary } from './admin-routes';
 export * as permissions from './services/permissions';
 export { effectivePermissions, PERMISSION_PATTERN } from './services/permissions';
 export * as roles from './services/roles';
 export * as sessions from './services/sessions';
-export { readSetupCompleted } from './services/setup';
+export { readSetupCompleted, SETUP_CODE_MIN_LENGTH } from './services/setup';
 export { WORKER_FIRST_PATHS } from './worker-first';

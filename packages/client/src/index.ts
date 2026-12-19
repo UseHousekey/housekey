@@ -147,12 +147,23 @@ export function api<T = unknown>(module: string, path = '', init: ApiInit = {}):
   return request<T>(`/api/${module}${path}`, init);
 }
 
-/** Signs this device out, clears the app caches and goes to `/`. */
+/**
+ * Signs this device out, clears the app caches and goes to `/`. While the admin views the app as
+ * someone it throws a `HousekeyError` with code `view_as_read_only` and changes nothing: the
+ * device is the admin's, and only the admin section ends view-as.
+ */
 export async function signOut(): Promise<void> {
+  let res: Response | null = null;
   try {
-    await fetch('/api/me/signout', { method: 'POST', credentials: 'same-origin' });
+    res = await fetch('/api/me/signout', { method: 'POST', credentials: 'same-origin' });
   } catch {
     // Offline: still clear local state.
+  }
+  if (res?.status === 403) {
+    const data = (await res.json().catch(() => null)) as { error?: unknown; message?: unknown } | null;
+    if (data?.error === 'view_as_read_only') {
+      throw new HousekeyError(403, 'view_as_read_only', typeof data.message === 'string' ? data.message : undefined);
+    }
   }
   meValue = null;
   mePromise = null;

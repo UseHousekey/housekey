@@ -5,9 +5,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./i18n": "./src/i18n/index.ts"
+    "./i18n": "./src/i18n/index.ts",
+    "./shared": "./src/shared.ts"
   },
   "dependencies": {
+    "@simplewebauthn/server": "14.2.1",
     "drizzle-orm": "0.45.4",
     "hono": "5.0.3"
   }

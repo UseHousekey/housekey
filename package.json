@@ -10,16 +10,17 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node packages/build/bin/housekey-build.mjs",
+    "build": "npm run build:admin && node packages/build/bin/housekey-build.mjs",
     "build:registry": "node packages/build/bin/housekey-build.mjs --registry-only",
     "dev": "npm run build && wrangler dev",
     "pretypecheck": "npm run build:registry",
-    "typecheck": "tsc -p packages/core && tsc -p packages/cloudflare && tsc -p packages/client && tsc -p packages/build && tsc -p packages/build/runtime && tsc -p packages/build/runtime/tsconfig.sw.json && tsc -p e2e && tsc -p .",
+    "typecheck": "tsc -p packages/core && tsc -p packages/cloudflare && tsc -p packages/client && tsc -p packages/admin-ui && tsc -p packages/build && tsc -p packages/build/runtime && tsc -p packages/build/runtime/tsconfig.sw.json && tsc -p e2e && tsc -p .",
     "pretest": "npm run build",
     "test": "vitest run",
     "e2e": "playwright test",
     "db:generate": "drizzle-kit generate --config packages/core/drizzle.config.ts && node scripts/bundle-migrations.mjs",
-    "seed:local": "node scripts/seed-local.mjs"
+    "seed:local": "node scripts/seed-local.mjs",
+    "build:admin": "npm run build -w @housekey/admin-ui"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.0",

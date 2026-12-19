@@ -1,10 +1,10 @@
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { newId, newToken, sha256Hex } from '../crypto';
-import { hkInvite, hkPerson } from '../schema';
-import { auditInsert } from './audit';
+import { hkInvite, hkPerson, hkSession } from '../schema';
+import { auditInsert, auditInsertWhere } from './audit';
 import { claimThenInsertSession, type ClaimedSession } from './claim';
 import { DAY_MS, type ServiceContext } from './context';
-import { ValidationError } from './people';
+import { ValidationError } from './errors';
 
 export const DEFAULT_INVITE_DAYS = 7;
 export const MIN_INVITE_DAYS = 1;
@@ -52,13 +52,10 @@ export async function createInvite(
 
 export async function revokeInvite(svc: ServiceContext, inviteId: string, actorPersonId: string | null = null): Promise<boolean> {
   const now = svc.clock();
-  const [rows] = await svc.db.batch([
-    svc.db.orm
-      .update(hkInvite)
-      .set({ revokedAt: now })
-      .where(and(eq(hkInvite.id, inviteId), isNull(hkInvite.usedAt), isNull(hkInvite.revokedAt)))
-      .returning({ id: hkInvite.id }),
-    auditInsert(svc, { actorPersonId, action: 'invite.revoke', target: inviteId }),
+  const live = and(eq(hkInvite.id, inviteId), isNull(hkInvite.usedAt), isNull(hkInvite.revokedAt));
+  const [, rows] = await svc.db.batch([
+    auditInsertWhere(svc, { actorPersonId, action: 'invite.revoke', target: inviteId }, sql`EXISTS (SELECT 1 FROM ${hkInvite} WHERE ${live})`),
+    svc.db.orm.update(hkInvite).set({ revokedAt: now }).where(live).returning({ id: hkInvite.id }),
   ]);
   return rows.length > 0;
 }
@@ -114,5 +111,31 @@ export async function redeemInvite(
     userAgent: options.userAgent,
     replacesTokenHash: options.replacesTokenHash ?? null,
     auditAction: 'invite.redeem',
+  });
+}
+
+export type InviteStatus = 'live' | 'used' | 'revoked' | 'expired';
+
+/** A person's invites, newest first, with their status and the device (session) that used each one. */
+export async function listInvites(svc: ServiceContext, personId: string) {
+  const now = svc.clock();
+  const rows = await svc.db.orm
+    .select({
+      id: hkInvite.id,
+      createdAt: hkInvite.createdAt,
+      expiresAt: hkInvite.expiresAt,
+      usedAt: hkInvite.usedAt,
+      revokedAt: hkInvite.revokedAt,
+      sessionId: hkInvite.usedBySessionId,
+      sessionLabel: hkSession.label,
+      sessionUserAgent: hkSession.userAgent,
+    })
+    .from(hkInvite)
+    .leftJoin(hkSession, eq(hkSession.id, hkInvite.usedBySessionId))
+    .where(eq(hkInvite.personId, personId))
+    .orderBy(desc(hkInvite.createdAt), sql`${hkInvite}.rowid DESC`);
+  return rows.map((r) => {
+    const status: InviteStatus = r.usedAt !== null ? 'used' : r.revokedAt !== null ? 'revoked' : r.expiresAt <= now ? 'expired' : 'live';
+    return { ...r, status };
   });
 }

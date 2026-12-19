@@ -2,7 +2,7 @@
 
 Housekey is an open-source framework for running small web apps for your family or household from one domain. Each person gets **their own app** at the same address. They join with a single-use invite link, stay signed in on that device, and can install the app to their home screen with its own name, icon and colours.
 
-> **Status: pre-release, under construction.** Nothing here is ready for use yet. The design is settled; the code is being built in stages. Features described below are planned unless stated otherwise.
+> **Status: pre-release, under construction.** Nothing here is ready for use yet. Most features below are built; server modules, the example notes app and the deploy button are still planned.
 
 ## Features
 
@@ -43,13 +43,15 @@ npm install
 npm run typecheck
 npm test                 # Vitest: Node checks plus tests inside the Workers runtime with a local D1 database
 npx playwright install chromium   # once, for the end-to-end tests
-npm run e2e              # Playwright (Chromium) against wrangler dev on a free port with a fresh, seeded database
-npm run build            # validates the apps in housekey.apps.json and assembles dist/assets and the app registry
+npm run e2e              # Playwright (Chromium) against wrangler dev: a seeded database, plus a fresh one for the setup and admin flow
+npm run build            # builds the admin section, validates the apps in housekey.apps.json and assembles dist/assets and the app registry
 npm run seed:local       # creates example people in the local database and prints invite links
 npm run dev              # builds and starts wrangler dev on http://localhost:8787
 ```
 
-Open one of the printed invite links and press **Join**; the person's app opens (`/api/me` shows who is signed in). Until the example app arrives, `housekey.apps.json` lists two small test apps from `test/fixtures/apps`. The setup flow is not built yet (`/setup` shows a placeholder), so `seed:local` marks setup as complete.
+Open one of the printed invite links and press **Join**; the person's app opens (`/api/me` shows who is signed in). Until the example app arrives, `housekey.apps.json` lists two small test apps from `test/fixtures/apps`. `seed:local` marks setup as complete, so a seeded database has no admin.
+
+To try the setup flow and the admin section, start from an empty local database: `npm run dev` without seeding, open http://localhost:8787, and enter the setup code printed in the wrangler output (or set `SETUP_CODE` of at least 12 characters in `.dev.vars`). Setup creates the admin with a passkey (a phone, a fingerprint reader, Windows Hello or a security key; Chrome DevTools can also emulate one under **WebAuthn**) and opens `/admin/`. To reset, delete `.wrangler/state`. `npm run build:admin` rebuilds only the admin section (Vite, in `packages/admin-ui`).
 
 The app registry (`src/generated/`) is generated, not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it.
 

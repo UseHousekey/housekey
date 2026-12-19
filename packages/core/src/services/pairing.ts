@@ -1,10 +1,10 @@
 import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { newId } from '../crypto';
-import { hkPairCode, hkRate, hkSession } from '../schema';
+import { hkPairCode, hkSession } from '../schema';
 import { auditInsert } from './audit';
 import { claimThenInsertSession, type ClaimedSession } from './claim';
 import type { ServiceContext } from './context';
-import { incrementRate, ipBucket, RATE_WINDOW_MS, readRates, retryAfterSeconds } from './rate';
+import { claimRate, ipBucket, RATE_WINDOW_MS, releaseRate, retryAfterSeconds } from './rate';
 import type { InstanceKey } from './secret';
 import type { ActiveSession } from './sessions';
 
@@ -112,19 +112,20 @@ export interface RedeemPairCodeInput {
 }
 
 /**
- * Redeems a pairing code into a new session (claim-then-insert). Brute force: the limiter reads
- * first and writes only while under a limit, so an attacker over the limit costs no writes. Per IP
- * bucket 10 failures an hour → 429. Globally, from the 50th failure in an hour every live code is
- * voided (the guess space becomes empty) instead of pausing pairing for everyone.
+ * Redeems a pairing code into a new session (claim-then-insert). Brute force: every attempt first
+ * takes a slot (given back when the code is right), in one statement with the limit check, so
+ * parallel requests can't exceed a limit and an attacker over it costs no writes. Per IP bucket 10
+ * failures an hour → 429. Globally, from the 50th failure in an hour every live code is voided after
+ * each failure (the guess space becomes empty) instead of pausing pairing for everyone.
  *
  * A code only works while the session that created it is live (not revoked or expired), so
  * signing out or revoking a lost device also cancels any code it issued.
  */
 export async function redeemPairCode(svc: ServiceContext, key: InstanceKey, input: RedeemPairCodeInput): Promise<RedeemPairCodeResult> {
   const ipKey = `pair:ip:${(await key.hmacHex(`ip:${ipBucket(input.clientIp)}`)).slice(0, 32)}`;
-  const rates = await readRates(svc, [ipKey, PAIR_GLOBAL_KEY]);
-  const ip = rates.get(ipKey);
-  if (ip && ip.count >= PAIR_IP_FAILURE_LIMIT) return { status: 'rate_limited', retryAfter: retryAfterSeconds(svc, ip.windowStart) };
+  const ipClaim = await claimRate(svc, ipKey, PAIR_IP_FAILURE_LIMIT);
+  if (!ipClaim.ok) return { status: 'rate_limited', retryAfter: ipClaim.retryAfter };
+  const globalClaim = await claimRate(svc, PAIR_GLOBAL_KEY, PAIR_GLOBAL_FAILURE_LIMIT);
 
   const code = normalizePairCode(input.code);
   if (code) {
@@ -138,18 +139,15 @@ export async function redeemPairCode(svc: ServiceContext, key: InstanceKey, inpu
       replacesTokenHash: input.replacesTokenHash ?? null,
       auditAction: 'pair.redeem',
     });
-    if (claimed) return { status: 'ok', claimed };
+    if (claimed) {
+      await svc.db.batch([releaseRate(svc, ipKey, ipClaim), ...(globalClaim.ok ? [releaseRate(svc, PAIR_GLOBAL_KEY, globalClaim)] : [])]);
+      return { status: 'ok', claimed };
+    }
   }
 
-  const now = svc.clock();
-  const globalCount = rates.get(PAIR_GLOBAL_KEY)?.count ?? 0;
-  const overGlobal = sql`(SELECT count FROM ${hkRate} WHERE key = ${PAIR_GLOBAL_KEY} AND window_start > ${now - RATE_WINDOW_MS}) >= ${PAIR_GLOBAL_FAILURE_LIMIT}`;
-  await svc.db.batch([
-    incrementRate(svc, ipKey),
-    ...(globalCount < PAIR_GLOBAL_FAILURE_LIMIT ? [incrementRate(svc, PAIR_GLOBAL_KEY)] : []),
-    // Matches no rows (and writes nothing) unless the global threshold is reached and codes are live.
-    svc.db.orm.run(sql`UPDATE ${hkPairCode} SET expires_at = ${now}
-      WHERE used_at IS NULL AND expires_at > ${now} AND ${overGlobal}`),
-  ]);
+  if (!globalClaim.ok || globalClaim.count >= PAIR_GLOBAL_FAILURE_LIMIT) {
+    const now = svc.clock();
+    await svc.db.orm.update(hkPairCode).set({ expiresAt: now }).where(and(isNull(hkPairCode.usedAt), gt(hkPairCode.expiresAt, now)));
+  }
   return { status: 'invalid' };
 }

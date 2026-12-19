@@ -1,0 +1,115 @@
+import type { ComponentChildren } from 'preact';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { ApiError } from './api';
+import { describeDevice } from './device';
+import { t } from './i18n';
+
+export function errorText(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.code === 'network') return t('common.network');
+    if (err.code === 'single_admin') return t('common.singleAdmin');
+    if (err.code === 'not_found') return t('common.notFound');
+    if (err.code === 'rate_limited') return t('common.rateLimited');
+    if (err.code === 'view_as_read_only') return t('common.viewAsReadOnly');
+    if (err.code === 'stepup_required') return t('common.stepupRequired');
+    return t('common.error', { message: err.message });
+  }
+  return t('common.error', { message: err instanceof Error ? err.message : String(err) });
+}
+
+export function Notice({ error, ok }: { error?: unknown; ok?: string | null }) {
+  if (error) return <p class="notice error" role="alert">{errorText(error)}</p>;
+  if (ok) return <p class="notice ok" role="status">{ok}</p>;
+  return null;
+}
+
+export function Section({ title, children, hint }: { title: string; children: ComponentChildren; hint?: string }) {
+  return (
+    <section class="panel">
+      <h2>{title}</h2>
+      {hint ? <p class="muted">{hint}</p> : null}
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Loads data on mount, when `deps` change (clearing the old data first) and on `reload()`. Only the
+ * newest request may update the state, so a slow answer for an earlier page never shows up.
+ */
+export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const latest = useRef(0);
+  const reload = useCallback(async () => {
+    const request = ++latest.current;
+    try {
+      const value = await load();
+      if (request !== latest.current) return;
+      setData(value);
+      setError(null);
+    } catch (err) {
+      if (request === latest.current) setError(err);
+    }
+  }, deps);
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    void reload();
+  }, [reload]);
+  return { data, error, reload };
+}
+
+/** Calls `callback` whenever the tab becomes visible again. */
+export function useOnVisible(callback: () => void) {
+  useEffect(() => {
+    const onChange = () => {
+      if (document.visibilityState === 'visible') callback();
+    };
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, [callback]);
+}
+
+/** Wraps an action: tracks busy state and the last error or success message. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const run = useCallback(async (action: () => Promise<unknown>, success: string | null = null) => {
+    setBusy(true);
+    setError(null);
+    setOk(null);
+    try {
+      await action();
+      setOk(success);
+      return true;
+    } catch (err) {
+      setError(err);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  return { busy, error, ok, run };
+}
+
+export function Link({ href, children, navigate, class: className }: { href: string; children: ComponentChildren; navigate: (path: string) => void; class?: string }) {
+  return (
+    <a
+      href={href}
+      class={className}
+      onClick={(event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        navigate(href);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+export function deviceName(userAgent: string | null, label: string | null = null): string {
+  return label || describeDevice(userAgent) || t('session.unknownDevice');
+}

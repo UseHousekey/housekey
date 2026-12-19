@@ -1,4 +1,6 @@
 import { Hono, type Context } from 'hono';
+import { DrizzleQueryError } from 'drizzle-orm';
+import { registerAdminRoutes } from './admin-routes';
 import { AppRegistry, isAppId, type HousekeyAppEntry } from './apps';
 import { defaultRandom, sha256Hex, type RandomBytes } from './crypto';
 import type { HkDb } from './db';
@@ -10,14 +12,19 @@ import { isNavigation } from './http/navigation';
 import { isOriginAllowed } from './http/origin';
 import { createMigrationGate, migrate, MigrationError } from './migrator';
 import { coreMigrations } from './migrations.generated';
-import { resolveLocale, translator } from './i18n';
-import { errorPage, gonePage, isInAppBrowser, joinPage, noAppPage, notFoundPage, setupPlaceholderPage, welcomePage } from './pages';
+import { resolveLocale, translator, type Translate } from './i18n';
+import { errorPage, gonePage, isInAppBrowser, joinPage, noAppPage, welcomePage } from './pages';
+import { registerSetupRoutes } from './setup-routes';
 import type { ServiceContext } from './services/context';
+import { SingleAdminError, ValidationError } from './services/errors';
 import { findValidInvite, redeemInvite } from './services/invites';
 import { createPairCode, redeemPairCode } from './services/pairing';
-import { instanceKey } from './services/secret';
-import { lookupSession, renewSessionIfDue, revokeSession, type SessionLookup } from './services/sessions';
-import { readSetupCompleted, SetupState } from './services/setup';
+import { instanceKey, type InstanceKey } from './services/secret';
+import { lookupSession, renewSessionIfDue, revokeSession, type SessionLookup, type SessionPerson } from './services/sessions';
+import { configuredSetupCode, SetupState } from './services/setup';
+import { ADMIN_PERMISSION } from './services/admins';
+import { ADMIN_PAGE_HEADER, checkStepUp, fromAdminPage, STEPUP_HEADER } from './services/stepup';
+import { exitViewAs, loadViewAsTarget, type ViewAsTarget } from './services/viewas';
 
 /** Per-request details supplied by the adapter. */
 export interface Platform {
@@ -33,7 +40,10 @@ export interface AssetFetcher {
 export interface HousekeyConfig {
   /** Instance locale, `en` by default. */
   locale?: string;
-  /** Optional deployer-chosen setup code (used by first-run setup). */
+  /**
+   * Deployer-chosen setup code for the first setup. Ignored unless it has at least 12 characters,
+   * and never used to recover an instance that was set up before.
+   */
   setupCode?: string;
 }
 
@@ -47,11 +57,24 @@ export interface HousekeyOptions {
   random?: RandomBytes;
 }
 
+type ActiveLookup = Extract<SessionLookup, { status: 'active' }>;
+
+/**
+ * The resolved session of a request. While an admin views as someone the session is `readOnly` and
+ * `viewAs` holds that person (null if they were disabled meanwhile); `person` and `permissions`
+ * always describe the real session owner.
+ */
+export type AuthResult =
+  | Exclude<SessionLookup, { status: 'active' }>
+  | (ActiveLookup & { readOnly: boolean; viewAs: ViewAsTarget | null });
+export type ActiveAuth = Extract<AuthResult, { status: 'active' }>;
+
 export interface HkEnv {
   Bindings: { platform: Platform };
   Variables: {
-    auth: Promise<SessionLookup>;
+    auth: Promise<AuthResult>;
     renewCookie: string;
+    admin: ActiveAuth;
   };
 }
 
@@ -68,6 +91,21 @@ export interface MeResponse {
   viewAs: { adminName: string } | null;
 }
 
+/** What the route modules share. */
+export interface CoreDeps {
+  svc: ServiceContext;
+  key: InstanceKey;
+  registry: AppRegistry;
+  locale: string;
+  t: Translate;
+  setup: SetupState;
+  configuredSetupCode: string | null;
+  /** A `SETUP_CODE` was given but is too short to be used. */
+  setupCodeTooShort: boolean;
+  assets: AssetFetcher;
+  auth(c: Context<HkEnv>): Promise<AuthResult>;
+}
+
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 function isApiPath(path: string): boolean {
@@ -76,6 +114,15 @@ function isApiPath(path: string): boolean {
 
 function isSetupExempt(path: string): boolean {
   return path === '/setup' || path.startsWith('/api/setup/') || path.startsWith('/_hk/');
+}
+
+/**
+ * Writes that stay allowed while viewing as someone. Both need the admin page nonce, so only the
+ * admin page can make them; the viewed tab can't even sign out.
+ */
+function isViewAsExempt(method: string, path: string): boolean {
+  if (path.startsWith('/api/admin/')) return true;
+  return method === 'POST' && path === '/api/me/view-as/exit';
 }
 
 const APP_PATH = /^\/apps\/([^/]+)(\/.*)?$/;
@@ -99,6 +146,16 @@ function replaceResponse(c: Context<HkEnv>, res: Response): void {
   c.res = res;
 }
 
+/** Drizzle's query errors carry the bound parameters in their message; log only the driver's cause. */
+function loggable(err: unknown): unknown {
+  return err instanceof DrizzleQueryError ? (err.cause ?? 'database query failed') : err;
+}
+
+/** The person whose view a request gets: the view-as target while one is active, else the session owner. */
+export function viewedPerson(result: ActiveAuth): { person: SessionPerson; permissions: string[] } {
+  return result.viewAs ?? { person: result.person, permissions: result.permissions };
+}
+
 /**
  * Creates the Housekey core: a Hono app. Adapters call `app.fetch(request, { platform })`.
  * Pending migrations run once per instance before the first request is handled; a failed run
@@ -118,38 +175,56 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   const runMigrations = createMigrationGate(() => migrate(options.db, coreMigrations, svc.clock));
   const app = new Hono<HkEnv>();
 
-  function auth(c: Context<HkEnv>): Promise<SessionLookup> {
+  function auth(c: Context<HkEnv>): Promise<AuthResult> {
     let pending = c.get('auth');
     if (!pending) {
-      pending = (async () => {
+      pending = (async (): Promise<AuthResult> => {
         const token = readSessionToken(c.req.raw);
         if (!token) return { status: 'none' } as const;
         const result = await lookupSession(svc, token);
         if (result.status !== 'active') {
           // The cookie is HttpOnly, so only the server can remove a dead one.
           c.set('renewCookie', clearSessionCookie());
-        } else if (await renewSessionIfDue(svc, result.session)) {
-          c.set('renewCookie', sessionCookie(token));
+          return result;
         }
-        return result;
+        if (await renewSessionIfDue(svc, result.session)) c.set('renewCookie', sessionCookie(token));
+        // Read-only lasts until the admin stops viewing, whatever the step-up state.
+        const viewAsId = result.session.viewAsPersonId;
+        const viewAs = viewAsId ? await loadViewAsTarget(svc, viewAsId) : null;
+        return { ...result, readOnly: viewAsId !== null, viewAs };
       })();
       c.set('auth', pending);
     }
     return pending;
   }
 
-  function assignedApp(result: SessionLookup): HousekeyAppEntry | null {
-    return result.status === 'active' ? registry.get(result.person.appId) : null;
+  const deps: CoreDeps = {
+    svc,
+    key,
+    registry,
+    locale,
+    t,
+    setup,
+    configuredSetupCode: configuredSetupCode(options.config?.setupCode),
+    setupCodeTooShort: (options.config?.setupCode?.trim() ?? '') !== '' && configuredSetupCode(options.config?.setupCode) === null,
+    assets: options.assets,
+    auth,
+  };
+
+  function assignedApp(result: AuthResult): HousekeyAppEntry | null {
+    return result.status === 'active' ? registry.get(viewedPerson(result).person.appId) : null;
   }
 
-  function appDocument(entry: HousekeyAppEntry): Response {
-    const viewAs = false;
+  function appDocument(entry: HousekeyAppEntry, result: AuthResult): Response {
+    const viewAs = result.status === 'active' && result.viewAs !== null;
     return new Response(registry.render(entry.id, { locale, viewAs }), {
       headers: appDocumentHeaders({ appId: entry.id, viewAs }),
     });
   }
 
-  function sessionCreated(token: string): Response {
+  function sessionCreated(c: Context<HkEnv>, token: string): Response {
+    // The new cookie replaces whatever the request carried; never append a clearing cookie after it.
+    c.set('renewCookie', '');
     return redirect(303, '/', { 'Set-Cookie': sessionCookie(token), 'Referrer-Policy': 'no-referrer' });
   }
 
@@ -157,8 +232,10 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     if (err instanceof HkHttpError) {
       return jsonError(err.status, err.code, err.message === err.code ? undefined : err.message, err.headers);
     }
-    if (err instanceof MigrationError) console.error(`housekey: migration ${err.migrationId} failed`, err);
-    else console.error('housekey: unhandled error', err);
+    if (err instanceof ValidationError) return errorResponse('invalid_body', err.message);
+    if (err instanceof SingleAdminError) return errorResponse('single_admin', err.message);
+    if (err instanceof MigrationError) console.error(`housekey: migration ${err.migrationId} failed`, loggable(err.cause));
+    else console.error('housekey: unhandled error', loggable(err));
     return isApiPath(c.req.path) ? errorResponse('internal') : errorPage(locale, t);
   });
 
@@ -189,16 +266,23 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     return errorResponse('setup_required', undefined, { 'Cache-Control': 'no-store' });
   });
 
-  app.get('/setup', async () => {
-    if (await readSetupCompleted(svc)) return notFoundPage(locale, t);
-    return setupPlaceholderPage(locale, t);
+  // View-as is read-only for the whole framework, module routes included.
+  app.use('*', async (c, next) => {
+    const method = c.req.method.toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || isViewAsExempt(method, c.req.path)) return next();
+    const result = await auth(c);
+    if (result.status === 'active' && result.readOnly) return errorResponse('view_as_read_only');
+    return next();
   });
+
+  registerSetupRoutes(app, deps);
+  registerAdminRoutes(app, deps);
 
   app.get('/', async (c) => {
     const result = await auth(c);
     if (result.status !== 'active') return welcomePage(locale, t);
     const entry = assignedApp(result);
-    return entry ? appDocument(entry) : noAppPage(locale, t, result.person.name);
+    return entry ? appDocument(entry, result) : noAppPage(locale, t, viewedPerson(result).person.name, result.readOnly);
   });
 
   app.all('/apps/*', async (c) => {
@@ -216,9 +300,10 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
       if (asset.status !== 404) return asset;
     }
     if (!isNavigation(request)) return noStoreNotFound();
-    const entry = assignedApp(await auth(c));
+    const result = await auth(c);
+    const entry = assignedApp(result);
     if (!entry || entry.id !== id) return redirect(302, '/');
-    return appDocument(entry);
+    return appDocument(entry, result);
   });
 
   app.get('/manifest/:file', (c) => {
@@ -257,7 +342,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
         })
       : null;
     if (!claimed) return gonePage(locale, t);
-    return sessionCreated(claimed.token);
+    return sessionCreated(c, claimed.token);
   });
 
   app.post('/pair', async (c) => {
@@ -267,7 +352,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
       userAgent: c.req.header('User-Agent') ?? null,
       replacesTokenHash: await presentedTokenHash(c.req.raw),
     });
-    if (result.status === 'ok') return sessionCreated(result.claimed.token);
+    if (result.status === 'ok') return sessionCreated(c, result.claimed.token);
     if (result.status === 'rate_limited') {
       return welcomePage(locale, t, { pairError: 'rate_limited', status: 429, headers: { 'Retry-After': String(result.retryAfter) } });
     }
@@ -278,14 +363,15 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     const result = await auth(c);
     if (result.status === 'none') return errorResponse('unauthenticated');
     if (result.status === 'revoked') return errorResponse('revoked');
+    const viewed = viewedPerson(result);
     const entry = assignedApp(result);
     const body: MeResponse = {
-      person: { id: result.person.id, name: result.person.name },
-      permissions: result.permissions,
-      settings: result.person.settings,
+      person: { id: viewed.person.id, name: viewed.person.name },
+      permissions: viewed.permissions,
+      settings: viewed.person.settings,
       app: entry ? { id: entry.id, version: entry.version } : null,
       locale,
-      viewAs: null,
+      viewAs: result.viewAs ? { adminName: result.person.name } : null,
     };
     return c.json(body);
   });
@@ -295,9 +381,29 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     if (result.status === 'none') return errorResponse('unauthenticated');
     if (result.status === 'revoked') return errorResponse('revoked');
     if (result.session.viewAsPersonId) return errorResponse('view_as_read_only');
+    // A code for the admin person would sign in a device as the admin without a passkey, so only
+    // the admin page (nonce checked before the step-up, which writes) can ask for one.
+    if (
+      result.permissions.includes(ADMIN_PERMISSION) &&
+      !((await fromAdminPage(c.req.header(ADMIN_PAGE_HEADER), key, result.session.id)) &&
+        (await checkStepUp(svc, result.session, c.req.header(STEPUP_HEADER))))
+    ) {
+      return errorResponse('stepup_required');
+    }
     const created = await createPairCode(svc, key, result.session);
     if (!created.ok) return errorResponse('rate_limited', undefined, { 'Retry-After': String(created.retryAfter) });
     return c.json({ code: created.code, expiresAt: created.expiresAt });
+  });
+
+  app.post('/api/me/view-as/exit', async (c) => {
+    const result = await auth(c);
+    if (result.status === 'none') return errorResponse('unauthenticated');
+    if (result.status === 'revoked') return errorResponse('revoked');
+    if (!(await fromAdminPage(c.req.header(ADMIN_PAGE_HEADER), key, result.session.id))) {
+      return errorResponse('forbidden', 'Stop viewing from the admin section');
+    }
+    await exitViewAs(svc, result.session);
+    return new Response(null, { status: 204 });
   });
 
   app.post('/api/me/signout', async (c) => {

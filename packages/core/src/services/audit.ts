@@ -1,4 +1,4 @@
-import { desc } from 'drizzle-orm';
+import { desc, sql, type SQL } from 'drizzle-orm';
 import { newId } from '../crypto';
 import { hkAudit } from '../schema';
 import type { ServiceContext } from './context';
@@ -23,10 +23,20 @@ export function auditInsert(svc: ServiceContext, entry: AuditEntry) {
   });
 }
 
+/**
+ * An audit insert that only writes when `condition` holds. Put it in a batch right before the change,
+ * with the change's own WHERE clause as the condition, so a change that matches nothing is not audited.
+ */
+export function auditInsertWhere(svc: ServiceContext, entry: AuditEntry, condition: SQL) {
+  return svc.db.orm.run(sql`INSERT INTO ${hkAudit} (id, at, actor_person_id, action, target, detail)
+    SELECT ${newId(svc.random)}, ${svc.clock()}, ${entry.actorPersonId}, ${entry.action}, ${entry.target ?? null}, ${JSON.stringify(entry.detail ?? {})}
+    WHERE ${condition}`);
+}
+
 export async function writeAudit(svc: ServiceContext, entry: AuditEntry): Promise<void> {
   await auditInsert(svc, entry);
 }
 
 export async function listAudit(svc: ServiceContext, limit = 200) {
-  return svc.db.orm.select().from(hkAudit).orderBy(desc(hkAudit.at), desc(hkAudit.id)).limit(limit);
+  return svc.db.orm.select().from(hkAudit).orderBy(desc(hkAudit.at), sql`${hkAudit}.rowid DESC`).limit(limit);
 }

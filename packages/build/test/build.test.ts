@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -328,7 +328,7 @@ describe('buildInstance', () => {
     return { root: dir, outDir: join(dir, 'out'), registryFile: join(dir, 'gen/registry.ts'), warn };
   }
 
-  it('builds the registry, app assets, theme CSS, framework files and the service worker', async () => {
+  it('builds the registry, app assets, theme CSS, framework files, the admin section and the service worker', async () => {
     writeApp('alpha', {}, { 'main.js': 'console.log(1)' });
     writeApp('beta', { themeColor: '#445566' });
     mkdirSync(join(dir, 'out/admin'), { recursive: true });
@@ -342,19 +342,35 @@ describe('buildInstance', () => {
     expect(registry).toContain(RUNTIME_PLACEHOLDER);
 
     const out = join(dir, 'out');
+    const sw = readFileSync(join(out, 'sw.js'), 'utf8');
     expect(existsSync(join(out, 'apps/alpha/main.js'))).toBe(true);
     expect(existsSync(join(out, 'apps/alpha/index.html'))).toBe(false);
     expect(readFileSync(join(out, '_hk/theme/beta.css'), 'utf8')).toContain('--hk-accent: #445566');
-    for (const file of ['_hk/hk.css', '_hk/icon.svg', '_hk/boot.js', '_hk/client.js', '_hk/offline.html', '_hk/offline.js', 'sw.js']) {
+    for (const file of ['_hk/hk.css', '_hk/icon.svg', '_hk/boot.js', '_hk/client.js', '_hk/offline.html', '_hk/offline.js', '_hk/setup.js', 'sw.js']) {
       expect(existsSync(join(out, file)), file).toBe(true);
     }
     expect(existsSync(join(out, 'admin/stale.js'))).toBe(false);
+    for (const file of ['admin/index.html', 'admin/manifest.webmanifest', 'admin/icon-512.png']) {
+      expect(existsSync(join(out, file)), file).toBe(true);
+    }
+    const adminScripts = readdirSync(join(out, 'admin/assets')).filter((f) => f.endsWith('.js'));
+    expect(adminScripts.length).toBeGreaterThan(0);
 
     expect(result.precache.sort()).toEqual(
-      ['_hk/boot.js', '_hk/client.js', '_hk/hk.css', '_hk/icon.svg', '_hk/offline.html', '_hk/offline.js', '_hk/theme/alpha.css', '_hk/theme/beta.css'].sort(),
+      [
+        '_hk/boot.js',
+        '_hk/client.js',
+        '_hk/hk.css',
+        '_hk/icon.svg',
+        '_hk/offline.html',
+        '_hk/offline.js',
+        '_hk/setup.js',
+        '_hk/theme/alpha.css',
+        '_hk/theme/beta.css',
+      ].sort(),
     );
     expect(result.precache.some((u) => u.startsWith('admin/'))).toBe(false);
-    const sw = readFileSync(join(out, 'sw.js'), 'utf8');
+    for (const script of adminScripts) expect(sw).not.toContain(script);
     expect(sw).toContain('"_hk/offline.html"');
     expect(sw).not.toContain('__WB_MANIFEST');
     const offline = readFileSync(join(out, '_hk/offline.html'), 'utf8');
@@ -376,5 +392,10 @@ describe('buildInstance', () => {
     await expect(buildInstance(instance(['alpha', 'copy']))).rejects.toThrow(/app id "alpha" is used by both/);
     await expect(buildInstance(instance(['alpha'], { modules: [] }))).rejects.toThrow(/unknown key "modules"/);
     await expect(buildInstance(instance(['nope']))).rejects.toThrow(/not found/);
+  });
+
+  it('fails with a hint when the admin section was not built', async () => {
+    writeApp('alpha');
+    await expect(buildInstance({ ...instance(['alpha']), adminDir: join(dir, 'no-admin') })).rejects.toThrow("npm run build -w @housekey/admin-ui");
   });
 });

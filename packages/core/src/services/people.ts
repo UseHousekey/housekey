@@ -1,18 +1,15 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { newId } from '../crypto';
 import { hkInvite, hkPerson, hkSession } from '../schema';
-import { auditInsert } from './audit';
+import { assertSingleAdmin } from './admins';
+import { auditInsert, auditInsertWhere } from './audit';
 import type { ServiceContext } from './context';
+import { ValidationError } from './errors';
+
+export { ValidationError };
 
 export const MAX_SETTINGS_BYTES = 8192;
 export const MAX_NAME_LENGTH = 100;
-
-export class ValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ValidationError';
-  }
-}
 
 export interface Person {
   id: string;
@@ -38,7 +35,8 @@ function toPerson(row: PersonRow): Person {
   return { ...row, settings: parseSettings(row.settings) };
 }
 
-export function normalizeName(name: string): string {
+export function normalizeName(name: unknown): string {
+  if (typeof name !== 'string') throw new ValidationError('Name is required');
   const trimmed = name.trim();
   if (!trimmed) throw new ValidationError('Name is required');
   if (trimmed.length > MAX_NAME_LENGTH) throw new ValidationError(`Name is longer than ${MAX_NAME_LENGTH} characters`);
@@ -74,7 +72,7 @@ export async function createPerson(svc: ServiceContext, input: CreatePersonInput
   };
   await svc.db.batch([
     svc.db.orm.insert(hkPerson).values(row),
-    auditInsert(svc, { actorPersonId, action: 'person.create', target: row.id }),
+    auditInsert(svc, { actorPersonId, action: 'person.create', target: row.id, detail: { name: row.name } }),
   ]);
   return toPerson(row);
 }
@@ -97,15 +95,17 @@ async function updatePerson(
   actorPersonId: string | null,
   detail?: Record<string, unknown>,
 ): Promise<boolean> {
-  const [rows] = await svc.db.batch([
+  const exists = sql`EXISTS (SELECT 1 FROM ${hkPerson} WHERE ${hkPerson.id} = ${id})`;
+  const [, rows] = await svc.db.batch([
+    auditInsertWhere(svc, { actorPersonId, action, target: id, detail }, exists),
     svc.db.orm.update(hkPerson).set(values).where(eq(hkPerson.id, id)).returning({ id: hkPerson.id }),
-    auditInsert(svc, { actorPersonId, action, target: id, detail }),
   ]);
   return rows.length > 0;
 }
 
 export async function renamePerson(svc: ServiceContext, id: string, name: string, actorPersonId: string | null = null) {
-  return updatePerson(svc, id, { name: normalizeName(name) }, 'person.rename', actorPersonId);
+  const normalized = normalizeName(name);
+  return updatePerson(svc, id, { name: normalized }, 'person.rename', actorPersonId, { name: normalized });
 }
 
 export async function setPersonApp(svc: ServiceContext, id: string, appId: string | null, actorPersonId: string | null = null) {
@@ -116,10 +116,47 @@ export async function setPersonSettings(svc: ServiceContext, id: string, setting
   return updatePerson(svc, id, { settings: serializeSettings(settings) }, 'settings.update', actorPersonId);
 }
 
-/** Disables a person and ends all their sessions and live invites, atomically. */
+export interface PersonChanges {
+  name?: string;
+  appId?: string | null;
+  settings?: unknown;
+}
+
+/**
+ * Applies several changes to a person in one batch, each with its own audit row. Everything is
+ * validated before anything is written, so a bad field leaves the person unchanged.
+ */
+export async function updatePersonFields(svc: ServiceContext, id: string, changes: PersonChanges, actorPersonId: string | null = null): Promise<boolean> {
+  const values: Partial<PersonRow> = {};
+  const audits: { action: string; detail?: Record<string, unknown> }[] = [];
+  if (changes.name !== undefined) {
+    values.name = normalizeName(changes.name);
+    audits.push({ action: 'person.rename', detail: { name: values.name } });
+  }
+  if (changes.appId !== undefined) {
+    values.appId = changes.appId;
+    audits.push({ action: 'person.app', detail: { appId: changes.appId } });
+  }
+  if (changes.settings !== undefined) {
+    values.settings = serializeSettings(changes.settings);
+    audits.push({ action: 'settings.update' });
+  }
+  if (audits.length === 0) return (await getPerson(svc, id)) !== null;
+  const exists = sql`EXISTS (SELECT 1 FROM ${hkPerson} WHERE ${hkPerson.id} = ${id})`;
+  const results = await svc.db.batch([
+    svc.db.orm.update(hkPerson).set(values).where(eq(hkPerson.id, id)).returning({ id: hkPerson.id }),
+    ...audits.map((a) => auditInsertWhere(svc, { actorPersonId, action: a.action, target: id, detail: a.detail }, exists)),
+  ] as never);
+  return (results[0] as unknown[]).length > 0;
+}
+
+/** Disables a person and ends all their sessions and live invites, atomically. Never the last admin. */
 export async function disablePerson(svc: ServiceContext, id: string, actorPersonId: string | null = null): Promise<boolean> {
+  await assertSingleAdmin(svc, { kind: 'disable', personId: id });
   const now = svc.clock();
-  const [rows] = await svc.db.batch([
+  const enabled = sql`EXISTS (SELECT 1 FROM ${hkPerson} WHERE ${hkPerson.id} = ${id} AND ${hkPerson.disabledAt} IS NULL)`;
+  const [, rows] = await svc.db.batch([
+    auditInsertWhere(svc, { actorPersonId, action: 'person.disable', target: id }, enabled),
     svc.db.orm
       .update(hkPerson)
       .set({ disabledAt: now })
@@ -133,7 +170,7 @@ export async function disablePerson(svc: ServiceContext, id: string, actorPerson
       .update(hkInvite)
       .set({ revokedAt: now })
       .where(and(eq(hkInvite.personId, id), isNull(hkInvite.usedAt), isNull(hkInvite.revokedAt))),
-    auditInsert(svc, { actorPersonId, action: 'person.disable', target: id }),
+    svc.db.orm.update(hkSession).set({ viewAsPersonId: null }).where(eq(hkSession.viewAsPersonId, id)),
   ]);
   return rows.length > 0;
 }

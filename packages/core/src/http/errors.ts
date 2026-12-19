@@ -10,6 +10,7 @@ export type ErrorCode =
   | 'unsupported_media_type'
   | 'invalid_body'
   | 'rate_limited'
+  | 'single_admin'
   | 'setup_required'
   | 'internal';
 
@@ -25,6 +26,7 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   unsupported_media_type: 415,
   invalid_body: 400,
   rate_limited: 429,
+  single_admin: 409,
   setup_required: 503,
   internal: 500,
 };

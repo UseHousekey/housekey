@@ -24,6 +24,8 @@ export interface BuildOptions {
   registryFile?: string;
   /** Only write the registry (enough for typecheck); skip assets and the service worker. */
   registryOnly?: boolean;
+  /** The built admin section (Vite output of `@housekey/admin-ui`), copied to `/admin/`. */
+  adminDir?: string;
   warn?: Warn;
 }
 
@@ -160,6 +162,7 @@ async function bundleBrowserScripts(outDir: string, swSrc: string): Promise<void
     esbuild({ ...common, entryPoints: [join(PACKAGES, 'client/src/index.ts')], format: 'esm', outfile: join(outDir, '_hk/client.js') }),
     esbuild({ ...common, entryPoints: [join(PACKAGES, 'client/src/boot.ts')], format: 'iife', outfile: join(outDir, '_hk/boot.js') }),
     esbuild({ ...common, entryPoints: [join(PACKAGES, 'build/runtime/offline.ts')], format: 'iife', outfile: join(outDir, '_hk/offline.js') }),
+    esbuild({ ...common, entryPoints: [join(PACKAGES, 'admin-ui/src/setup.ts')], format: 'iife', outfile: join(outDir, '_hk/setup.js') }),
     esbuild({
       ...common,
       entryPoints: [join(PACKAGES, 'build/runtime/sw.ts')],
@@ -202,9 +205,14 @@ export async function buildInstance(options: BuildOptions): Promise<BuildResult>
   writeIfChanged(registryFile, renderRegistry(apps));
   if (options.registryOnly) return { apps, precache: [], assetFileCount: 0 };
 
+  const adminDir = options.adminDir ?? join(PACKAGES, 'admin-ui/dist');
+  if (!existsSync(join(adminDir, 'index.html'))) {
+    throw new BuildError(`the admin section is not built (${adminDir}); run npm run build -w @housekey/admin-ui first`);
+  }
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   cpSync(join(PACKAGES, 'core/assets'), outDir, { recursive: true });
+  cpSync(adminDir, join(outDir, 'admin'), { recursive: true });
   for (const { entry, assets } of sources) {
     for (const file of assets) {
       const target = join(outDir, 'apps', entry.id, ...file.rel.split('/'));

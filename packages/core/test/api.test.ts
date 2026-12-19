@@ -92,12 +92,12 @@ describe('setup gate', () => {
     expect(post.status).toBe(503);
   });
 
-  it('serves the placeholder /setup page and framework assets while open', async () => {
+  it('serves the /setup page and framework assets while open', async () => {
     const core = await makeCore({ setupComplete: false });
     const setup = await core.request('/setup');
     expect(setup.status).toBe(200);
     expect(setup.headers.get('Content-Type')).toMatch(/^text\/html/);
-    expect(await setup.text()).toContain('npm run seed:local');
+    expect(await setup.text()).toContain('<script src="/_hk/setup.js" defer></script>');
     const asset = await core.request('/_hk/hk.css');
     expect(await asset.text()).toBe('asset-fallback');
   });

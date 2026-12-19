@@ -1,4 +1,22 @@
 // Served as /_hk/boot.js and inserted by the build before an app's first script, so it runs first.
+import { catalogs, DEFAULT_LOCALE } from '@housekey/core/i18n';
+import { STEPUP_STORAGE_KEY } from '@housekey/core/shared';
+
+// An admin tab that navigates to an app must not carry the admin's step-up token into it. A page
+// restored from the back/forward cache doesn't run this script again, hence the pageshow listener.
+// (The server also refuses the token from any page but the admin page.)
+function dropStepUpToken(): void {
+  try {
+    sessionStorage.removeItem(STEPUP_STORAGE_KEY);
+  } catch {
+    // Storage unavailable: then there is no token either.
+  }
+}
+dropStepUpToken();
+addEventListener('pageshow', (event) => {
+  if (event.persisted) dropStepUpToken();
+});
+
 const APP_ID = /^[a-z][a-z0-9-]{1,31}$/;
 
 const script = document.currentScript as HTMLScriptElement | null;
@@ -23,3 +41,65 @@ if ('serviceWorker' in navigator) {
 if (appId && APP_ID.test(appId) && location.pathname === '/') {
   history.replaceState(history.state, '', `/apps/${appId}/${location.search}${location.hash}`);
 }
+
+function bannerText(key: 'viewAs.banner' | 'viewAs.backToAdmin', params: Record<string, string> = {}): string {
+  const catalog = catalogs[locale ?? DEFAULT_LOCALE] ?? catalogs[DEFAULT_LOCALE]!;
+  const template = catalog[key] ?? catalogs[DEFAULT_LOCALE]![key]!;
+  return template.replace(/\{(\w+)\}/g, (m, name: string) => params[name] ?? m);
+}
+
+async function fetchMe(): Promise<{ person?: { name?: string }; viewAs?: unknown } | null> {
+  try {
+    const res = await fetch('/api/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    return res.ok ? ((await res.json()) as { person?: { name?: string }; viewAs?: unknown }) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * While an admin views the app as someone, a banner says so and links to the admin section, where
+ * the admin stops viewing (this tab itself can't end view-as). It lives in a
+ * closed shadow root, out of reach of app CSS (not of app scripts, which could draw their own), and
+ * is filled with `textContent` only. Apps can keep content clear of it with the
+ * `--hk-banner-height` CSS variable. When view-as ends elsewhere, the tab reloads as the admin.
+ */
+async function showViewAsBanner(): Promise<void> {
+  const me = await fetchMe();
+  if (!me?.viewAs || typeof me.person?.name !== 'string') return;
+  const name = me.person.name;
+  if (document.readyState === 'loading') await new Promise((resolve) => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+  const host = document.createElement('div');
+  host.setAttribute('data-hk-view-as', '');
+  const root = host.attachShadow({ mode: 'closed' });
+  const style = document.createElement('style');
+  style.textContent = `
+    .bar { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647; display: flex; align-items: center; gap: 0.75rem;
+      padding: 0.5rem 1rem; background: #7c2d12; color: #fff; font: 600 1rem/1.4 system-ui, sans-serif; }
+    span { flex: 1; overflow-wrap: anywhere; }
+    a { border: 2px solid #fff; border-radius: 0.5rem; padding: 0.25rem 0.75rem; color: #fff; text-decoration: none; white-space: nowrap; }`;
+  const bar = document.createElement('div');
+  bar.className = 'bar';
+  bar.setAttribute('role', 'status');
+  const label = document.createElement('span');
+  label.textContent = bannerText('viewAs.banner', { name });
+  const back = document.createElement('a');
+  back.href = '/admin/';
+  back.textContent = bannerText('viewAs.backToAdmin');
+  bar.append(label, back);
+  root.append(style, bar);
+  document.body.append(host);
+  const setHeight = () => document.documentElement.style.setProperty('--hk-banner-height', `${bar.getBoundingClientRect().height}px`);
+  setHeight();
+  new ResizeObserver(setHeight).observe(bar);
+
+  const recheck = async () => {
+    if (document.visibilityState !== 'visible') return;
+    const current = await fetchMe();
+    if (current && !current.viewAs) location.reload();
+  };
+  document.addEventListener('visibilitychange', () => void recheck());
+  addEventListener('focus', () => void recheck());
+}
+
+if (document.querySelector('meta[name="hk-runtime"]')?.getAttribute('data-view-as') === '1') void showViewAsBanner();
