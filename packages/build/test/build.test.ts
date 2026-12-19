@@ -397,6 +397,24 @@ describe('buildInstance', () => {
     expect(existsSync(join(dir, 'out'))).toBe(false);
   });
 
+  it('marks the configured default app in the registry', async () => {
+    writeApp('alpha');
+    writeApp('beta');
+    const result = await buildInstance({ ...instance(['alpha', 'beta'], { defaultApp: 'beta' }), registryOnly: true });
+    expect(result.apps.map((a) => [a.id, a.default])).toEqual([['alpha', undefined], ['beta', true]]);
+    expect(readFileSync(join(dir, 'gen/registry.ts'), 'utf8')).toContain('"default": true');
+    const single = await buildInstance({ ...instance(['alpha']), registryOnly: true });
+    expect(single.apps[0]!.default).toBeUndefined();
+  });
+
+  it('rejects a default app that is not listed or not an app id', async () => {
+    writeApp('alpha');
+    await expect(buildInstance({ ...instance(['alpha'], { defaultApp: 'beta' }), registryOnly: true })).rejects.toThrow(/"defaultApp" "beta" is not one of the listed apps/);
+    for (const bad of [42, '', 'Not An Id']) {
+      await expect(buildInstance({ ...instance(['alpha'], { defaultApp: bad }), registryOnly: true })).rejects.toThrow(/"defaultApp" must be an app id/);
+    }
+  });
+
   it('rejects duplicate app ids, unknown config keys and missing folders', async () => {
     writeApp('alpha');
     writeApp('copy', { id: 'alpha' });

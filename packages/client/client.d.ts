@@ -12,7 +12,7 @@ export interface MeResponse {
   person: { id: string; name: string };
   permissions: string[];
   settings: Record<string, unknown>;
-  /** The assigned app, or null when none is assigned or the id is not in this build. */
+  /** The person's app: the assigned one while it is in this build, else the default app (the only app when there is one). Null only when neither exists. */
   app: { id: string; version: string } | null;
   locale: string;
   /** Set while the admin views the app as this person; writes are refused then. */

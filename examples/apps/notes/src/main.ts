@@ -1,5 +1,7 @@
 // EXAMPLE app: lists, creates, edits and deletes the signed-in person's notes through the notes
-// example module. All person and module data is rendered with textContent, never as HTML.
+// example module. One app serves the whole household and adapts to the person from me() (see "One app
+// for everyone" in docs/app-contract.md). All person and module data is rendered with textContent,
+// never as HTML.
 import { api, can, HousekeyError, install, me, onAppChange, pairing, signOut, type Me } from '@housekey/client';
 import { formatDate, setLocale, t, type Key } from './i18n';
 import './style.css';
@@ -100,7 +102,12 @@ function noteEditor(initial: string, label: string, id: string): HTMLTextAreaEle
   return area;
 }
 
-function renderNotes(list: HTMLUListElement, notes: Note[], canWrite: boolean, reload: () => Promise<void>) {
+interface View {
+  canWrite: boolean;
+  simple: boolean;
+}
+
+function renderNotes(list: HTMLUListElement, notes: Note[], view: View, reload: () => Promise<void>) {
   if (notes.length === 0) {
     list.replaceChildren(el('li', { class: 'muted empty', text: t('empty') }));
     return;
@@ -110,10 +117,9 @@ function renderNotes(list: HTMLUListElement, notes: Note[], canWrite: boolean, r
       const item = el('li', { class: 'note' });
       item.dataset.noteId = note.id;
       const show = () => {
-        const body = el('p', { class: 'body', text: note.body });
-        const meta = el('p', { class: 'muted small', text: t('updated', { date: formatDate(note.updatedAt) }) });
-        item.replaceChildren(body, meta);
-        if (!canWrite) return;
+        item.replaceChildren(el('p', { class: 'body', text: note.body }));
+        if (!view.simple) item.append(el('p', { class: 'muted small', text: t('updated', { date: formatDate(note.updatedAt) }) }));
+        if (!view.canWrite) return;
         const errors = errorSlot();
         const remove = button(t('delete'), () => {
           if (!confirm(t('deleteConfirm'))) return;
@@ -122,7 +128,8 @@ function renderNotes(list: HTMLUListElement, notes: Note[], canWrite: boolean, r
             await reload();
           });
         });
-        item.append(el('div', { class: 'actions' }, button(t('edit'), edit), remove), errors.node);
+        const actions = view.simple ? [button(t('edit'), edit)] : [button(t('edit'), edit), remove];
+        item.append(el('div', { class: 'actions' }, ...actions), errors.node);
       };
       const edit = () => {
         const errors = errorSlot();
@@ -170,6 +177,15 @@ function composer(who: Me, reload: () => Promise<void>): HTMLElement {
   return form;
 }
 
+/** A shortcut only people with the admin permission see. The server still checks it on every admin call. */
+function householdTile(): HTMLElement {
+  const link = el('a', { class: 'tile', text: t('householdTile') });
+  link.href = '/admin/';
+  const nav = el('nav', { class: 'tiles' }, link);
+  nav.setAttribute('aria-label', t('shortcuts'));
+  return nav;
+}
+
 function pairingSection(): HTMLElement {
   const errors = errorSlot();
   const show = button(t('pairButton'), () => void run(show, errors, async () => void (await pairing.show())), 'primary');
@@ -191,9 +207,13 @@ async function start() {
   document.getElementById('who')!.textContent = t('who', { name: who.person.name });
 
   const readOnly = who.viewAs !== null;
-  const canWrite = can('notes.write') && !readOnly;
+  // Settings are free-form JSON the admin edits per person; read them defensively.
+  const simple = who.settings.simpleMode === true;
+  document.body.classList.toggle('simple', simple);
+  const view: View = { canWrite: can('notes.write') && !readOnly, simple };
   const sections: Node[] = [];
   if (readOnly) sections.push(el('p', { class: 'notice', text: t('viewAs', { admin: who.viewAs!.adminName, name: who.person.name }) }));
+  if (can('admin') && !readOnly) sections.push(householdTile());
   if (!can('notes.read')) {
     main.replaceChildren(...sections, el('p', { class: 'notice', text: t('noAccess') }));
   } else {
@@ -201,9 +221,9 @@ async function start() {
     const loadErrors = errorSlot();
     const reload = async () => {
       const { notes } = await api<{ notes: Note[] }>('notes');
-      renderNotes(list, notes, canWrite, reload);
+      renderNotes(list, notes, view, reload);
     };
-    if (canWrite) sections.push(composer(who, reload));
+    if (view.canWrite) sections.push(composer(who, reload));
     else if (!readOnly) sections.push(el('p', { class: 'muted hint', text: t('readOnly') }));
     sections.push(loadErrors.node, list);
     main.replaceChildren(...sections);
@@ -216,8 +236,9 @@ async function start() {
 
   // Pairing codes sign in the installed app on iPhone, which doesn't share Safari's cookies. The
   // admin pairs from the admin section, and nobody can create one while the admin views as them.
-  if (!readOnly && !who.permissions.includes('admin') && install.platform() === 'ios-safari') main.append(pairingSection());
-  if (!readOnly) {
+  if (!readOnly && !can('admin') && install.platform() === 'ios-safari') main.append(pairingSection());
+  // Simple mode leaves out sign-out, so a shared tablet or a less confident person can't lose the session by accident.
+  if (!readOnly && !simple) {
     const errors = errorSlot();
     const out = button(t('signOut'), () => void run(out, errors, signOut), 'link');
     footer.replaceChildren(out, errors.node);

@@ -2,6 +2,8 @@
 
 An app is a folder of static files with an `app.json` and an `index.html`. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on. The repository ships one example app, `examples/apps/notes` (TypeScript, Vite, plain DOM), which talks to the example notes module.
 
+An instance normally has **one app** that everyone in the household uses, and every signed-in person gets it without the admin assigning anything. The app adapts to each person through `/api/me` (see [One app for everyone](#one-app-for-everyone)). Serving [several apps](#several-apps-advanced), with the admin assigning who gets which, is an optional, advanced setup.
+
 ## Folder layout
 
 ```
@@ -32,13 +34,13 @@ Strict JSON. Unknown keys are a build error.
 | `id` | yes | `^[a-z][a-z0-9-]{1,31}$`, unique across the instance |
 | `name` | yes | Name shown when installed |
 | `shortName` | no | Short name for the home screen, 12 characters or fewer recommended |
-| `description` | no | Shown to the admin when assigning apps |
+| `description` | no | Shown to the admin when choosing between [several apps](#several-apps-advanced) |
 | `icon` | yes | Square PNG, at least 512 px, path relative to the folder (inside it) |
 | `maskableIcon` | no | Square PNG, at least 512 px, with safe-zone padding |
 | `appleTouchIcon` | no | 180 × 180 PNG; falls back to `icon` |
 | `themeColor` | yes | `#rrggbb` |
 | `backgroundColor` | yes | `#rrggbb` |
-| `permissions` | no | Permissions the app expects; the admin is warned when assigning the app to someone who lacks them |
+| `permissions` | no | Permissions the app expects; the admin is warned on the page of a person who lacks them |
 
 ```json
 {
@@ -81,8 +83,28 @@ Put `permissions` to the minimum the app needs to be useful; the notes example l
 ```
 
 - `settings` is a JSON object the admin edits per person. Apps can read it but not change it in v1.
-- `app` is `null` when the person has no app assigned, or the assigned id isn't in the current build. An app page normally never sees that, since the person would get the "no app yet" page instead, but a page that stayed open while the admin removed the assignment can.
+- `app` is the app the person gets. With one app that is always that app. With [several apps](#several-apps-advanced) it is the app assigned to them while it is in the build, else the default app. It is `null` only when no app applies: the build has no apps, or there are several apps, no default and no assigned app in the build; an app page normally never sees that, because the person gets the "no app yet" page instead.
 - `viewAs` is `{ "adminName": "…" }` while the admin views the app as this person. Writes are refused during that time.
+
+### One app for everyone
+
+`/api/me` carries everything an app needs to look and behave differently per person, so one app can serve the whole household:
+
+- **Name** (`person.name`): greet the person, label their things.
+- **Permissions** (`permissions`, or `can()` in the toolkit): show a tile, button or section only to people who may use it. The admin grants permissions through roles. Hiding UI is a convenience, not security: module routes check the permission on the server anyway.
+- **Settings** (`settings`): a free-form JSON object the admin edits per person (person page → **Advanced** → **Settings (JSON)**, at most 8 KB). Your app decides which keys it reads. Treat every value as untrusted input: check its type, fall back to a default, and render strings as text.
+
+The notes example shows all three: it greets the person by name, shows the editor only with `notes.write`, shows a **Manage the household** tile only with the `admin` permission, and switches to a simple mode (larger text, no dates, no delete or sign-out buttons) when the person's settings contain `"simpleMode": true`:
+
+```ts
+const who = await me();
+const simple = who.settings.simpleMode === true;
+document.body.classList.toggle('simple', simple);
+if (can('admin')) showHouseholdTile();
+if (can('notes.write')) showEditor();
+```
+
+Document the settings keys your app understands, so the admin knows what to type.
 
 ### View-as
 
@@ -168,7 +190,7 @@ await api('notes', `/${id}`, { method: 'PUT', json: { body } });  // PUT /api/no
 | `clearAppCaches()` | Deletes the service worker's page and app caches. |
 | `install.platform()` | `'ios-safari'`, `'ios-standalone'`, `'android'`, `'desktop'`, `'in-app-browser'` or `'other'`, for showing install instructions. |
 | `install.isStandalone()` | Whether the app runs installed. |
-| `onAppChange()` | **Call once at startup.** Watches for a changed app assignment, a new app version, or a different person behind the session (view-as starting or ending, another person joining on this device), on load and when the app returns to the foreground, at most once a minute. On a change it clears the app caches and reloads. Does nothing when the page wasn't served by Housekey (for example a Vite dev server). |
+| `onAppChange()` | **Call once at startup.** Watches for a different app for this person (only possible with several apps), a new app version, or a different person behind the session (view-as starting or ending, another person joining on this device), on load and when the app returns to the foreground, at most once a minute. On a change it clears the app caches and reloads. Does nothing when the page wasn't served by Housekey (for example a Vite dev server). |
 
 ## Storing data on the device
 
@@ -178,7 +200,7 @@ Several people can use the same device one after another, and the admin can view
 
 On iPhone, an app added to the home screen does not share Safari's cookies, so it starts signed out. Show a pairing button in your app when `install.platform()` is `'ios-safari'` and call `pairing.show()`: it displays the code with the text "Type this into the app on this phone. Never read it out or send it to anyone." in the instance language. (If you build your own dialog with `pairing.createCode()`, show that same warning.) The installed app opens on the framework's welcome page, which in standalone mode shows a code field. A correct code signs the installed app in as the same person. Codes are valid for 10 minutes and work once.
 
-iOS keeps the name and icon an app had when it was added to the home screen. After the admin assigns a different app, the installed icon opens the new app but keeps the old name and icon until the person removes it and adds it again.
+iOS keeps the name and icon an app had when it was added to the home screen. With several apps, after the admin gives someone a different app, the installed icon opens the new app but keeps the old name and icon until the person removes it and adds it again.
 
 ## Untrusted data and the trust model
 
@@ -188,7 +210,24 @@ All apps share one origin with each other and with the framework. Any script run
 
 ## Offline and app switching
 
-The framework service worker caches your app's entry page and files as they are used while it controls the page, and serves them when offline. The first load after joining happens before the service worker is active, so offline use works once the app has been opened again while online (normally from the second launch); after that every path under `/apps/<id>/` works offline. A page that was never cached shows an offline screen (in the instance language, remembered by `/_hk/boot.js`). `me()` throws a `network` error offline, so handle it. Files are fetched network-first, so after a deploy the app usually gets the new set; on a very slow network old and new files can mix until the next reload. If the admin assigns a different app or you deploy a new version, `onAppChange()` reloads the app the next time it is opened or brought to the foreground.
+The framework service worker caches your app's entry page and files as they are used while it controls the page, and serves them when offline. The first load after joining happens before the service worker is active, so offline use works once the app has been opened again while online (normally from the second launch); after that every path under `/apps/<id>/` works offline. A page that was never cached shows an offline screen (in the instance language, remembered by `/_hk/boot.js`). `me()` throws a `network` error offline, so handle it. Files are fetched network-first, so after a deploy the app usually gets the new set; on a very slow network old and new files can mix until the next reload. If the person gets a different app or you deploy a new version, `onAppChange()` reloads the app the next time it is opened or brought to the foreground.
+
+## Several apps (advanced)
+
+One app that adapts per person covers most households. When people need genuinely different apps (each with its own name, icon and colours on the home screen), list several folders in `housekey.apps.json` and name the default:
+
+```json
+{
+  "apps": ["apps/family", "apps/grandma"],
+  "defaultApp": "family"
+}
+```
+
+- With two or more apps the admin section shows an app picker on each person's page (and the app next to each name in the list). Leaving it on **Default app** gives the person the default.
+- A person gets the app assigned to them while it is in the build; otherwise (nothing assigned, or the assigned app was removed from `housekey.apps.json`) they get the default app.
+- `"defaultApp"` is optional and must be one of the listed apps. With a single app it is not needed: that app is the default. With several apps and no `"defaultApp"`, people without an assigned app see a "no app yet" page.
+- Once a default exists there is no "no app" choice: everyone gets an app. To keep someone out, disable them or give them no permissions.
+- All apps share one origin, one service worker and one sign-in, so a person moved to another app keeps their installed icon (see [Pairing](#pairing-an-installed-iphone-app) for the iPhone caveat).
 
 ## Languages
 
@@ -271,7 +310,7 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 ## Development loop
 
 - `npm run build` builds the app workspaces (`apps/*` and `examples/apps/*`), validates and builds every app in `housekey.apps.json` and prints warnings; `npm run dev` builds and starts `wrangler dev` on `http://localhost:8787`. Re-run the build after changing an app (the entry page is built into the Worker).
-- `npm run seed:local` creates roles, people and app assignments from a JSON file (default `scripts/seed.example.json`, which gives Alice and Bob the notes app with read and write access, and Grandma read access only; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. The `app` of each person is an app id from `housekey.apps.json`; an unknown id shows the "no app yet" page.
+- `npm run seed:local` creates roles and people (with their settings) from a JSON file (default `scripts/seed.example.json`, which gives Alice and Bob read and write access to notes, and Grandma read access only with simple mode on; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. With several apps, an optional `app` per person picks an app id from `housekey.apps.json`; without it (or with an unknown id) the person gets the default app.
 - For a faster loop, run your app's own dev server next to `npm run dev`. The notes example does this with `npm run dev -w examples/apps/notes`:
   - Open an invite link on `http://localhost:8787` first. Cookies don't depend on the port, so the session then also works on the dev server's port (Safari may not send the cookie to `http://localhost`; use Chrome or Firefox for this).
   - Proxy `/api`, `/_hk` and `/manifest` to `http://localhost:8787`. The framework checks the `Origin` header on every write (Vite's `changeOrigin` changes `Host`, not `Origin`), so rewrite it for the dev server's own requests only; any other site's Origin passes through and is still refused:

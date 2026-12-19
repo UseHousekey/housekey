@@ -1,28 +1,28 @@
 # Housekey
 
-Housekey is an open-source framework for running small web apps for your family or household from one domain. Each person gets **their own app** at the same address. They join with a single-use invite link, stay signed in on that device, and can install the app to their home screen with its own name, icon and colours.
+Housekey is an open-source framework for running a small web app for your family or household on your own domain. Everyone opens the same address and gets **one app that adapts to them**: their name, what they are allowed to do and their own settings. People join with a single-use invite link, stay signed in on that device, and can install the app to their home screen with its own name, icon and colours.
 
 > **Status: pre-release.** The framework is complete for its first version but has not had a public release yet.
 
 ## Features
 
-- **One app per person, one domain.** Opening `https://your-domain/` shows the app the admin assigned to that person. Grandma gets a large-button photo app, Bob gets a shopping list, both from the same URL.
+- **One app, fitted to each person.** Opening `https://your-domain/` shows the household's app, and the app shapes itself to who is signed in: Grandma gets large text and only the buttons she needs, Bob also sees the shopping list he may edit. Need more than that? An instance can also serve [several apps](#several-apps-advanced), with the admin choosing who gets which.
 - **No passwords for family members.** The admin sends a single-use invite link. Opening it and tapping **Join** signs the device in for 400 days (renewed while in use).
-- **Installable apps.** Each app has its own web app manifest, icon and theme colour, so it installs as a proper home-screen app. On iPhone, a short pairing code moves the sign-in from Safari into the installed app.
+- **Installable.** The app has its own web app manifest, icon and theme colour, so it installs as a proper home-screen app. On iPhone, a short pairing code moves the sign-in from Safari into the installed app.
 - **Apps in any language.** An app is a folder of static files (plain HTML, a Vite build, Blazor WebAssembly, ...). Apps talk to the server through a small JSON API and an optional JavaScript toolkit.
 - **Server logic in modules.** Modules are TypeScript packages that add API routes, database tables and permissions. An example notes module and a matching notes app (Vite, TypeScript) are included.
 - **Roles and permissions.** The admin defines roles as bundles of permissions and can allow or deny single permissions per person.
-- **Admin section with passkeys.** One admin manages people, invites, devices, roles, app assignment and settings. Admin actions require a recent passkey confirmation. The admin can view the app as another person (read-only) to check what they see.
+- **Admin section with passkeys.** One admin manages people, invites, devices, roles and per-person settings. Admin actions require a recent passkey confirmation. The admin can view the app as another person (read-only) to check what they see.
 - **Works offline.** A framework-owned service worker keeps apps available when the connection drops.
 - **Runs on the Cloudflare free plan.** Workers, static assets and D1. The core is portable, so a Node/Docker adapter can be added later.
 - **English and Dutch** interface, with room for more translations.
 
 ## How it works
 
-A Cloudflare Worker sits in front of a set of static files. When a signed-in person opens `/`, the Worker looks up their session, finds the app assigned to them and returns that app's entry page, with the right manifest, icon and colours. The app's other files are served directly as static assets. Apps call `/api/me` to learn who is signed in and what they may do, and call module APIs under `/api/<module>/`. Data lives in a D1 (SQLite) database, and database migrations run automatically.
+A Cloudflare Worker sits in front of a set of static files. When a signed-in person opens `/`, the Worker looks up their session and returns the app's entry page, with the right manifest, icon and colours. The app's other files are served directly as static assets. The app calls `/api/me` to learn who is signed in, what they may do and their settings, and calls module APIs under `/api/<module>/`. Data lives in a D1 (SQLite) database, and database migrations run automatically.
 
 ```
-https://your-domain/                     the signed-in person's app (or a welcome page)
+https://your-domain/                     the app, for the signed-in person (or a welcome page)
 https://your-domain/join/<token>         single-use invite link
 https://your-domain/apps/<app-id>/...    app files
 https://your-domain/api/me               who am I, my permissions, my settings
@@ -43,10 +43,10 @@ You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and a 
 3. **Do the setup right away.** Until setup is done, anyone who has or guesses the setup code can become the admin. Open the address: you see the setup page. Enter the setup code, then your name.
 4. **Create a passkey.** Your browser asks you to save a passkey on this device (a phone, a computer with a fingerprint reader, Windows Hello or a security key). You use it to confirm admin actions. Setup then opens the admin section, and you are the admin.
 5. **Create a role.** Open **Roles** and create one, for example "Family", with both notes permissions ticked (**Read notes** and **Write notes**).
-6. **Invite the first person.** Open **People**, add a person, pick their app (out of the box: the example notes app), tick the "Family" role, and press **Create invite link**. Send the link. They open it on their phone and tap **Join**; their app opens. If a chat app opens the link in its own built-in browser, ask them to open it in Safari or Chrome instead; the join page says so too.
+6. **Invite the first person.** Open **People**, add a person, tick the "Family" role, and press **Create invite link**. Everyone gets the app automatically (out of the box: the example notes app); there is nothing to assign. Send the link. They open it on their phone and tap **Join**; their app opens. If a chat app opens the link in its own built-in browser, ask them to open it in Safari or Chrome instead; the join page says so too.
 7. **Install the app on the phone.** See [Phones](#phones).
 
-The admin is a person too: give yourself an app on your own page if you want one.
+The admin is a person too and gets the same app. Give yourself a role on your own page (for example "Family") to use it; until then it says you have no access. To make the app simpler for someone, open their page, then **Advanced** → **Settings (JSON)**, and enter `{"simpleMode": true}`: the example notes app then shows larger text and fewer buttons. Settings are free-form JSON that your app reads; see [One app for everyone](docs/app-contract.md#one-app-for-everyone).
 
 If the setup page answers *not found* before you finished setup, someone else completed it. Don't use [recovery](#recovery), which would keep their people and devices. Start over with an empty database: delete the D1 database in the dashboard, remove the `database_id` line from `wrangler.jsonc` in your repository if the deploy added one, and commit; the next build creates a new database.
 
@@ -93,7 +93,7 @@ Read what changed before you merge: whatever lands on your main branch runs as y
 - **Android (Chrome):** after joining, open the browser menu and choose **Install app** or **Add to Home screen**. The installed app stays signed in.
 - **iPhone and iPad (Safari):** after joining, tap **Share** (on newer iPhones it sits behind **•••**), then **Add to Home Screen**; keep **Open as Web App** on if it is shown, then tap **Add**. An app on the home screen doesn't share Safari's sign-in, so it opens on a welcome page with a field for a pairing code. Back in Safari, the app shows a pairing code (the notes example has a **Show a pairing code** button); type it into the installed app. Codes last 10 minutes and work once. Never read a pairing code out or send it to anyone.
 - **Another device for the same person:** create a new invite link on their page. Devices that are already signed in stay signed in.
-- **Changing someone's app:** the installed app shows the new app the next time it opens. On iPhone the home-screen icon and name keep the old app's look until the person removes the icon and adds it again. On Android the icon may update after a day or so; if it doesn't, remove and re-install the app.
+- **Changing someone's app** (only with [several apps](#several-apps-advanced)): the installed app shows the new app the next time it opens. On iPhone the home-screen icon and name keep the old app's look until the person removes the icon and adds it again. On Android the icon may update after a day or so; if it doesn't, remove and re-install the app.
 - **The admin's phone:** install the admin section from `/admin/` the same way. To sign an installed app in as the admin, use **Pair a device** on your own page in the admin section.
 
 ## Recovery
@@ -136,7 +136,7 @@ When a daily limit is reached, the instance stops answering until the next day (
 These files and folders belong to your instance; everything else is the framework:
 
 - `src/worker.ts`: the modules to load;
-- `housekey.apps.json`: the app folders to include;
+- `housekey.apps.json`: the app folder to include (usually one);
 - `apps/<name>`: your apps, one npm workspace each (every workspace there with a `build` script is built by `npm run build`);
 - `modules/<name>`: your modules, one npm workspace each, with tests in `modules/<name>/test`;
 - `.dev.vars`: local settings such as `SETUP_CODE` (not committed).
@@ -144,6 +144,19 @@ These files and folders belong to your instance; everything else is the framewor
 Run `npm install` after adding a workspace, and commit the updated `package-lock.json`: the deploy build installs exactly what the lockfile lists. Out of the box the instance runs the example notes app and module. To drop them, remove `notes` from `src/worker.ts` and its entry from `housekey.apps.json` (and `@housekey/example-notes-module` from `dependencies` in `package.json`); keep the `examples/` folder, because the framework's own tests use it. See the [app contract](docs/app-contract.md) and the [module contract](docs/module-contract.md).
 
 Apps whose build needs something other than Node, such as Blazor WebAssembly (.NET), must be published on your computer and the output committed, because the Cloudflare build has only Node. Exclude that folder from line-ending normalisation in `.gitattributes` (`apps/myapp-publish/** -text`), or the deployed files no longer match Blazor's integrity hashes, and don't publish into a folder named `dist`, which `.gitignore` excludes. The [app contract](docs/app-contract.md#blazor-webassembly) has the details.
+
+### Several apps (advanced)
+
+Most households are best served by one app that adapts to each person through permissions and settings. If people really need different apps (each with its own name, icon and colours on their home screen), list more folders in `housekey.apps.json` and name the default app, which everyone without an assigned app gets:
+
+```json
+{
+  "apps": ["apps/family", "apps/grandma"],
+  "defaultApp": "family"
+}
+```
+
+With two or more apps, the admin section shows an app picker on each person's page; people without an assigned app get the default app. Without `"defaultApp"` they see a "no app yet" page until the admin assigns one. Once a default exists there is no "no app" choice: everyone gets an app. To keep someone out, disable them or give them no permissions. With a single app, `"defaultApp"` isn't needed and the picker stays hidden.
 
 ## Development
 
@@ -156,7 +169,7 @@ npm run seed:local       # creates example people in the local database and prin
 npm run dev              # builds and starts wrangler dev on http://localhost:8787
 ```
 
-Open one of the printed invite links and press **Join**; the notes app opens. Alice and Bob can write notes, Grandma can only read hers. `seed:local` marks setup as complete, so a seeded database has no admin.
+Open one of the printed invite links and press **Join**; the notes app opens. Alice and Bob can write notes; Grandma can only read hers and has simple mode on. `seed:local` marks setup as complete, so a seeded database has no admin.
 
 To try the setup flow and the admin section, start from an empty local database: `npm run dev` without seeding, open http://localhost:8787, and enter the setup code printed in the wrangler output (or set `SETUP_CODE` of at least 12 characters in `.dev.vars`, see `.dev.vars.example`). Chrome DevTools can emulate a passkey under **WebAuthn**. To reset, delete `.wrangler/state`.
 

@@ -7,7 +7,7 @@ import { catalogs } from '@housekey/core/i18n';
 import { STATIC_ASSET_HEADERS } from '@housekey/core/shared';
 import { build as esbuild } from 'esbuild';
 import { getManifest, injectManifest } from 'workbox-build';
-import { validateAppJson } from './app-json';
+import { APP_ID_PATTERN, validateAppJson } from './app-json';
 import { BuildError, type Warn } from './errors';
 import { assetFiles, checkFileSizes, folderVersion, listFiles, MAX_ASSET_FILES, publishableFiles, readText } from './files';
 import { processHead } from './head';
@@ -43,8 +43,23 @@ interface AppSource {
   assets: ReturnType<typeof assetFiles>;
 }
 
-/** Reads `housekey.apps.json`: `{ "apps": ["path/to/app-folder", ...] }`, paths relative to the file. */
+export interface AppsConfig {
+  /** App folders, resolved against the config file's folder. */
+  folders: string[];
+  /** Id of the app for people without an assignment; null leaves it to the single-app rule. */
+  defaultApp: string | null;
+}
+
+/** Reads the app folders from `housekey.apps.json`. */
 export function readAppsConfig(configFile: string): string[] {
+  return readAppsConfigFile(configFile).folders;
+}
+
+/**
+ * Reads `housekey.apps.json`: `{ "apps": ["path/to/app-folder", ...], "defaultApp"?: "<app id>" }`,
+ * paths relative to the file.
+ */
+export function readAppsConfigFile(configFile: string): AppsConfig {
   let data: unknown;
   try {
     data = JSON.parse(readText(configFile));
@@ -52,8 +67,12 @@ export function readAppsConfig(configFile: string): string[] {
     throw new BuildError(`cannot read ${configFile}: ${(err as Error).message}`);
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new BuildError(`${configFile} must be a JSON object`);
-  const unknown = Object.keys(data).filter((k) => k !== 'apps');
+  const unknown = Object.keys(data).filter((k) => k !== 'apps' && k !== 'defaultApp');
   if (unknown.length > 0) throw new BuildError(`${configFile}: unknown key "${unknown[0]}"`);
+  const defaultApp = (data as { defaultApp?: unknown }).defaultApp ?? null;
+  if (defaultApp !== null && (typeof defaultApp !== 'string' || !APP_ID_PATTERN.test(defaultApp))) {
+    throw new BuildError(`${configFile}: "defaultApp" must be an app id`);
+  }
   const apps = (data as { apps?: unknown }).apps;
   if (!Array.isArray(apps) || apps.some((a) => typeof a !== 'string' || !a)) {
     throw new BuildError(`${configFile}: "apps" must be an array of folder paths`);
@@ -63,7 +82,7 @@ export function readAppsConfig(configFile: string): string[] {
       throw new BuildError(`${configFile}: "${app}": use a relative path with forward slashes`);
     }
   }
-  return apps.map((a: string) => resolve(dirname(configFile), a));
+  return { folders: apps.map((a: string) => resolve(dirname(configFile), a)), defaultApp: defaultApp as string | null };
 }
 
 export function loadApp(folder: string, warn: Warn): AppSource {
@@ -201,7 +220,8 @@ export async function buildInstance(options: BuildOptions): Promise<BuildResult>
   const outDir = options.outDir ?? join(options.root, 'dist/assets');
   const registryFile = options.registryFile ?? join(options.root, 'src/generated/registry.ts');
 
-  const sources = readAppsConfig(configFile).map((folder) => loadApp(folder, warn));
+  const config = readAppsConfigFile(configFile);
+  const sources = config.folders.map((folder) => loadApp(folder, warn));
   const seen = new Map<string, string>();
   for (const source of sources) {
     const other = seen.get(source.entry.id);
@@ -209,6 +229,11 @@ export async function buildInstance(options: BuildOptions): Promise<BuildResult>
     seen.set(source.entry.id, source.folder);
   }
   const apps = sources.map((s) => s.entry);
+  if (config.defaultApp !== null) {
+    const entry = apps.find((a) => a.id === config.defaultApp);
+    if (!entry) throw new BuildError(`${configFile}: "defaultApp" "${config.defaultApp}" is not one of the listed apps`);
+    entry.default = true;
+  }
   writeIfChanged(registryFile, renderRegistry(apps));
   if (options.registryOnly) return { apps, precache: [], assetFileCount: 0 };
 

@@ -88,7 +88,10 @@ export interface MeResponse {
   person: { id: string; name: string };
   permissions: string[];
   settings: Record<string, unknown>;
-  /** The assigned app, or null when none is assigned or the id is not in this build. */
+  /**
+   * The person's app: the assigned one while it is in this build, else the default app (the only
+   * app when there is one). Null only when neither exists.
+   */
   app: { id: string; version: string } | null;
   locale: string;
   viewAs: { adminName: string } | null;
@@ -226,8 +229,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     auth,
   };
 
-  function assignedApp(result: AuthResult): HousekeyAppEntry | null {
-    return result.status === 'active' ? registry.get(viewedPerson(result).person.appId) : null;
+  function personApp(result: AuthResult): HousekeyAppEntry | null {
+    return result.status === 'active' ? registry.resolve(viewedPerson(result).person.appId) : null;
   }
 
   function appDocument(entry: HousekeyAppEntry, result: AuthResult): Response {
@@ -301,7 +304,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   app.get('/', async (c) => {
     const result = await auth(c);
     if (result.status !== 'active') return welcomePage(locale, t);
-    const entry = assignedApp(result);
+    const entry = personApp(result);
     return entry ? appDocument(entry, result) : noAppPage(locale, t, viewedPerson(result).person.name, result.readOnly);
   });
 
@@ -321,7 +324,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     }
     if (!isNavigation(request)) return noStoreNotFound();
     const result = await auth(c);
-    const entry = assignedApp(result);
+    const entry = personApp(result);
     if (!entry || entry.id !== id) return redirect(302, '/');
     return appDocument(entry, result);
   });
@@ -344,7 +347,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     const invite = TOKEN_PATTERN.test(token) ? await findValidInvite(svc, token) : null;
     if (!invite) return gonePage(locale, t);
     const current = await auth(c);
-    const entry = registry.get(invite.appId);
+    const entry = registry.resolve(invite.appId);
     return joinPage(locale, t, {
       personName: invite.personName,
       inAppBrowser: isInAppBrowser(c.req.header('User-Agent') ?? null),
@@ -384,7 +387,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     if (result.status === 'none') return errorResponse('unauthenticated');
     if (result.status === 'revoked') return errorResponse('revoked');
     const viewed = viewedPerson(result);
-    const entry = assignedApp(result);
+    const entry = personApp(result);
     const body: MeResponse = {
       person: { id: viewed.person.id, name: viewed.person.name },
       permissions: viewed.permissions,

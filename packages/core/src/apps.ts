@@ -29,6 +29,11 @@ export interface HousekeyAppEntry {
   permissions: string[];
   /** The processed `index.html`, containing the runtime placeholder once. */
   document: string;
+  /**
+   * The app of everyone without an assignment to an app in this build. At most one entry may set
+   * it; when the registry holds a single app, that app is the default without it.
+   */
+  default?: boolean;
 }
 
 export interface AppManifest {
@@ -66,6 +71,7 @@ interface LoadedApp {
  */
 export class AppRegistry {
   readonly #apps = new Map<string, LoadedApp>();
+  readonly #defaultId: string | null;
 
   constructor(entries: readonly HousekeyAppEntry[] = []) {
     for (const entry of entries) {
@@ -84,6 +90,22 @@ export class AppRegistry {
         manifest: JSON.stringify(buildManifest(entry)),
       });
     }
+    const marked = entries.filter((e) => e.default === true);
+    if (marked.length > 1) throw new Error(`housekey: more than one default app (${marked.map((e) => e.id).join(', ')})`);
+    this.#defaultId = marked[0]?.id ?? (entries.length === 1 ? entries[0]!.id : null);
+  }
+
+  /** The app of people without a usable assignment: the marked default, else the only app, else none. */
+  defaultId(): string | null {
+    return this.#defaultId;
+  }
+
+  /**
+   * The app a person gets: the assigned one while it is in this build, else the default. An
+   * assignment to an app that was removed from the build falls back too, so nobody is left without one.
+   */
+  resolve(assignedId: string | null | undefined): HousekeyAppEntry | null {
+    return this.get(assignedId) ?? this.get(this.#defaultId);
   }
 
   get(id: string | null | undefined): HousekeyAppEntry | null {

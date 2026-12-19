@@ -69,6 +69,8 @@ export interface AdminPersonSummary {
   id: string;
   name: string;
   appId: string | null;
+  /** The app the person actually gets: `appId` while it is in this build, else the default app. */
+  effectiveAppId: string | null;
   createdAt: number;
   disabledAt: number | null;
   roleIds: string[];
@@ -170,6 +172,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
       stepupUntil: admin.session.stepupUntil,
       viewAs: viewing,
       apps,
+      defaultAppId: registry.defaultId(),
       modules: deps.modules,
       permissions: [...known].sort(),
       locale,
@@ -190,6 +193,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
       id: p.id,
       name: p.name,
       appId: p.appId,
+      effectiveAppId: registry.resolve(p.appId)?.id ?? null,
       createdAt: p.createdAt,
       disabledAt: p.disabledAt,
       roleIds: links.filter((l) => l.personId === p.id).map((l) => l.roleId),
@@ -233,6 +237,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
     const now = svc.clock();
     return c.json({
       person,
+      effectiveAppId: registry.resolve(person.appId)?.id ?? null,
       roleIds,
       overrides,
       permissions: person.disabledAt === null ? [...permissions].sort() : [],

@@ -4,8 +4,8 @@
     { "name": "readers", "permissions": ["notes.read"] }
   ],
   "people": [
-    { "name": "Alice", "app": "notes", "roles": ["family"], "settings": { "theme": "light" } },
-    { "name": "Bob", "app": "notes", "roles": ["family"] },
-    { "name": "Grandma", "app": "notes", "roles": ["readers"], "settings": { "fontSize": "large" } }
+    { "name": "Alice", "roles": ["family"] },
+    { "name": "Bob", "roles": ["family"] },
+    { "name": "Grandma", "roles": ["readers"], "settings": { "simpleMode": true } }
   ]
 }

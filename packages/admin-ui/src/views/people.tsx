@@ -7,7 +7,17 @@ export function PeopleView({ state, navigate }: { state: AdminState; navigate: (
   const people = useLoad(() => Promise.all([api.get<{ people: PersonSummary[] }>('/people'), api.get<{ roles: Role[] }>('/roles')]));
   const [name, setName] = useState('');
   const add = useAction();
-  const appName = (id: string | null) => state.apps.find((a) => a.id === id)?.name ?? (id ? id : t('people.noApp'));
+  const choosesApp = state.apps.length > 1;
+  const appName = (p: PersonSummary) => {
+    const app = state.apps.find((a) => a.id === p.effectiveAppId);
+    if (!app) return t('people.noApp');
+    return p.appId === app.id ? app.name : t('people.byDefault', { name: app.name });
+  };
+  const details = (p: PersonSummary) => [
+    ...(choosesApp ? [appName(p)] : []),
+    ...(p.roleIds.length > 0 ? [p.roleIds.map((id) => roles?.roles.find((r) => r.id === id)?.name ?? '?').join(', ')] : []),
+    tCount('people.devices', p.activeSessions),
+  ].join(' · ');
 
   const create = async (event: Event) => {
     event.preventDefault();
@@ -32,11 +42,7 @@ export function PeopleView({ state, navigate }: { state: AdminState; navigate: (
               <li>
                 <Link href={`/admin/people/${encodeURIComponent(p.id)}`} navigate={navigate} class="card-link">
                   <strong>{p.name}</strong>
-                  <span class="muted">
-                    {appName(p.appId)}
-                    {p.roleIds.length > 0 ? ` · ${p.roleIds.map((id) => roles?.roles.find((r) => r.id === id)?.name ?? '?').join(', ')}` : ''}
-                    {` · ${tCount('people.devices', p.activeSessions)}`}
-                  </span>
+                  <span class="muted">{details(p)}</span>
                   {p.disabledAt !== null ? <span class="badge">{t('people.disabled')}</span> : null}
                 </Link>
               </li>

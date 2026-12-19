@@ -135,7 +135,7 @@ test('fresh install: setup, admin, invite, join, view-as and revoke', async ({ b
 
   const app = section(admin, 'App');
   await app.getByLabel('App').selectOption('hello');
-  await expect(app.getByText('This app expects permissions Grandma does not have: notes.read.')).toBeVisible();
+  await expect(app.getByText('Hello (test fixture) expects permissions Grandma does not have: notes.read.')).toBeVisible();
   await app.getByRole('button', { name: 'Save' }).click();
   await expect(app.getByText('Saved.')).toBeVisible();
   const roles = section(admin, 'Roles');

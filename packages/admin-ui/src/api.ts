@@ -204,6 +204,8 @@ export interface AdminState {
     description: string | null;
     permissions: string[];
   }[];
+  /** The app of people without an assignment: the configured default, else the only app. */
+  defaultAppId: string | null;
   permissions: string[];
   modules: ModuleSummary[];
   locale: string;
@@ -219,6 +221,7 @@ export interface PersonSummary {
   id: string;
   name: string;
   appId: string | null;
+  effectiveAppId: string | null;
   createdAt: number;
   disabledAt: number | null;
   roleIds: string[];
@@ -267,6 +270,8 @@ export interface PersonDetail {
     createdAt: number;
     disabledAt: number | null;
   };
+  /** The app the person gets: the assigned one while it exists, else the default app. */
+  effectiveAppId: string | null;
   roleIds: string[];
   overrides: { permission: string; effect: "allow" | "deny" }[];
   permissions: string[];

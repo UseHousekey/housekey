@@ -12,7 +12,7 @@ function targetText(entry: AuditEntry): string {
 }
 
 /** One readable sentence per audit entry; unknown actions (for example from a newer version) show their id. */
-function sentence(entry: AuditEntry, roles: Map<string, string>, apps: Map<string, string>): string {
+function sentence(entry: AuditEntry, roles: Map<string, string>, apps: Map<string, string>, hasDefaultApp: boolean): string {
   const detail = entry.detail;
   const text = (key: string) => (typeof detail[key] === 'string' ? (detail[key] as string) : '');
   const params = {
@@ -20,7 +20,7 @@ function sentence(entry: AuditEntry, roles: Map<string, string>, apps: Map<strin
     target: targetText(entry),
     action: entry.action,
     role: roles.get(text('roleId')) ?? t('audit.unknownTarget'),
-    app: detail.appId ? (apps.get(text('appId')) ?? text('appId')) : t('audit.noApp'),
+    app: detail.appId ? (apps.get(text('appId')) ?? text('appId')) : t(hasDefaultApp ? 'audit.defaultApp' : 'audit.noApp'),
     permission: text('permission'),
     effect: detail.effect === 'allow' ? t('audit.allow') : t('audit.deny'),
   };
@@ -42,7 +42,7 @@ export function AuditView({ state }: { state: AdminState }) {
           {audit.data[0].entries.map((e) => (
             <li>
               <div>
-                <span>{sentence(e, roles, apps)}</span>
+                <span>{sentence(e, roles, apps, state.defaultAppId !== null)}</span>
                 <span class="muted small audit-meta">
                   {formatDate(e.at)} · <code>{e.action}</code>
                 </span>

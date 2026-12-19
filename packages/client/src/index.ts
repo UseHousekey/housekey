@@ -310,7 +310,7 @@ export const install = {
 let watching = false;
 
 /**
- * Reloads the page when it no longer fits the person: their assigned app or its version changed,
+ * Reloads the page when it no longer fits the person: their app or its version changed,
  * or the page now answers for another person (a different sign-in, or an admin's view-as that
  * started or ended). Checked on load and when the page becomes visible again (at most once a
  * minute), never in the middle of an interaction. Does nothing on pages not served by Housekey

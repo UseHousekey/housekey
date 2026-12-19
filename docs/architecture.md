@@ -15,13 +15,13 @@ This document describes how Housekey v1 works: its components, how a request is 
 
 An instance (your deployment) consists of:
 
-- `housekey.apps.json`: which app folders to include (data only), for example `{ "apps": ["examples/apps/notes/dist"] }`. The build reads it and generates `src/generated/registry.ts` (not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it).
+- `housekey.apps.json`: which app folders to include (data only), for example `{ "apps": ["examples/apps/notes/dist"] }`, usually one; with several, an optional `"defaultApp"` names the app for people without an assigned app. The build reads it and generates `src/generated/registry.ts` (not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it).
 - `src/worker.ts`: the Worker entry, which lists the modules to load.
 - `apps/<name>` and `modules/<name>`: the instance's own apps and modules, as npm workspaces.
 - `.dev.vars`: local settings (not committed).
 - `wrangler.jsonc`: Cloudflare configuration (D1 database, static assets).
 
-The framework's tests use their own entry (`test/worker.ts`, `test/wrangler.jsonc`, `test/housekey.apps.json`) and build into `dist/test/assets`, so they don't depend on, or overwrite, the instance's choices.
+The framework's tests use their own entry (`test/worker.ts`, `test/wrangler.jsonc`, `test/housekey.apps.json`; `test/worker-one-app.ts` serves only the notes app for the single-app end-to-end test) and build into `dist/test/assets`, so they don't depend on, or overwrite, the instance's choices.
 
 The core never imports a specific app or module. The instance passes them in.
 
@@ -53,7 +53,7 @@ It then adds the framework files under `/_hk/` (stylesheet, icon, `boot.js`, `cl
 
 When an app is built, its `index.html` is processed once: the framework sets `<base href="/apps/<id>/">`, adds the manifest link, theme colour, Apple home-screen tags and the framework boot script (`/_hk/boot.js`). At request time the Worker only fills in a small runtime tag (locale, view-as flag).
 
-The entry page is returned only for page navigations, at `/` or at a path under `/apps/<assigned-id>/` that is not a file. Other requests for missing files get a JSON 404, so a missing script never receives HTML by mistake. Navigating to another person's app redirects to `/`.
+The entry page is returned only for page navigations, at `/` or at a path under `/apps/<id>/` of the person's own app that is not a file. A person's app is the one the admin assigned to them while it is in the build, else the default app: the one named in `housekey.apps.json`, or the only app when there is one. So with a single app, everyone gets it without any assignment. Other requests for missing files get a JSON 404, so a missing script never receives HTML by mistake. Navigating to another person's app redirects to `/`.
 
 The boot script registers the service worker and, when the page was opened at `/`, rewrites the visible URL to `/apps/<id>/` so client-side routers (including Blazor's) work under their base path. The installed app still starts at `/`.
 
@@ -67,7 +67,7 @@ All framework tables are prefixed `hk_`. Times are milliseconds since the epoch.
 
 | Table | Holds |
 |---|---|
-| `hk_person` | Display name, assigned app id, settings (JSON), disabled time. People are disabled, not deleted, in v1. |
+| `hk_person` | Display name, assigned app id (only used with several apps), settings (JSON), disabled time. People are disabled, not deleted, in v1. |
 | `hk_role`, `hk_person_role` | Roles (bundles of permission strings) and who has them. |
 | `hk_person_permission` | Per-person allow/deny overrides. |
 | `hk_invite` | Invites: token hash, expiry, used/revoked state, which session used it. |
@@ -126,7 +126,7 @@ Housekey owns the only service worker, at `/sw.js` with scope `/`. Apps must not
 - Page navigations to `/` and `/apps/*` are network-first with a 4-second timeout. The page cache holds one entry per app (`/apps/<id>/`, whatever the path or query) plus `/`, and only app pages: framework pages such as the welcome page are never cached, nor are pages of an admin viewing as someone. Offline, the app's entry is shown; without one, the cached `/` page when it serves the same app; otherwise a translated offline page. Pages loaded before the service worker took control are cached on the next online launch.
 - App files are network-first (so an updated app usually gets the new files; on a very slow network old and new can mix until the next reload), cached for offline use with a size cap.
 - API, admin, join, pairing and setup requests bypass the service worker entirely, so they are never cached and admin navigations keep their real Fetch Metadata.
-- When a person's assigned app or app version changes, the toolkit clears the app caches and reloads, when the app is opened or brought back to the foreground.
+- When a person's app or app version changes, the toolkit clears the app caches and reloads, when the app is opened or brought back to the foreground.
 
 ## Migrations
 

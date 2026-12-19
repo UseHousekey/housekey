@@ -1,0 +1,22 @@
+// Configuration for the end-to-end test of a single-app instance: test/wrangler.jsonc with an entry
+// that serves only the notes app.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "housekey",
+  "main": "worker-one-app.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "../dist/test/assets",
+    "binding": "ASSETS",
+    "run_worker_first": ["/", "/join/*", "/pair", "/setup", "/api/*", "/admin", "/admin/*", "/manifest/*"],
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "d1_databases": [{ "binding": "DB", "database_name": "housekey" }],
+  "vars": { "LOCALE": "en" },
+  "preview_urls": false,
+  // Stored request logs are off because they would record invite links (/join/<token>); the Worker's
+  // own console output, such as the generated setup code, is kept. Live logs (wrangler tail), tracing
+  // and zone analytics still show request paths to the Cloudflare account.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}

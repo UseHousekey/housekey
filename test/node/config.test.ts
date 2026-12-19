@@ -18,6 +18,7 @@ interface WranglerConfig {
 
 const wrangler = parseJsonc(readFileSync(join(root, 'wrangler.jsonc'), 'utf8')) as WranglerConfig;
 const testWrangler = parseJsonc(readFileSync(join(root, 'test/wrangler.jsonc'), 'utf8')) as WranglerConfig;
+const oneAppWrangler = parseJsonc(readFileSync(join(root, 'test/wrangler.one-app.jsonc'), 'utf8')) as WranglerConfig;
 
 // Owners' copies legitimately differ here: the Deploy button writes the database id (and the name
 // chosen in its form) back into wrangler.jsonc, and owners with their own domain turn off workers.dev.
@@ -27,8 +28,8 @@ function withoutOwnerChoices(config: WranglerConfig): Omit<WranglerConfig, 'work
 }
 
 describe('wrangler.jsonc', () => {
-  it('routes every core worker-first path to the Worker, in both configurations', () => {
-    for (const config of [wrangler, testWrangler]) {
+  it('routes every core worker-first path to the Worker, in every configuration', () => {
+    for (const config of [wrangler, testWrangler, oneAppWrangler]) {
       for (const path of WORKER_FIRST_PATHS) expect(config.assets.run_worker_first).toContain(path);
     }
     expect(WORKER_FIRST_PATHS).toContain('/admin');
@@ -42,6 +43,11 @@ describe('wrangler.jsonc', () => {
     expect(assets.directory).toBe('../dist/test/assets');
     expect({ ...assets, directory: deployAssets.directory }).toEqual(deployAssets);
     expect({ ...rest, $schema: undefined }).toEqual({ ...deployRest, $schema: undefined });
+  });
+
+  it('keeps the single-app test configuration equal to the test configuration except its entry', () => {
+    expect(oneAppWrangler.main).toBe('worker-one-app.ts');
+    expect({ ...oneAppWrangler, main: testWrangler.main }).toEqual(testWrangler);
   });
 
   it('uses the expected deploy settings', () => {

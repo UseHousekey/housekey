@@ -6,9 +6,12 @@ import { join } from 'node:path';
 export const ROOT = join(import.meta.dirname, '..');
 export const PERSIST_DIR = join(ROOT, '.wrangler/e2e');
 export const ADMIN_PERSIST_DIR = join(ROOT, '.wrangler/e2e-admin');
+export const ONE_APP_PERSIST_DIR = join(ROOT, '.wrangler/e2e-one-app');
 const WRANGLER = join(ROOT, 'node_modules/wrangler/bin/wrangler.js');
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
 export const TEST_CONFIG = join(ROOT, 'test/wrangler.jsonc');
+/** Same as the test configuration, but the Worker serves only the notes app. */
+export const ONE_APP_CONFIG = join(ROOT, 'test/wrangler.one-app.jsonc');
 const TEST_BUILD_ARGS = ['--config', 'test/housekey.apps.json', '--out', 'dist/test/assets', '--registry', 'test/generated/registry.ts'];
 
 function run(args: string[]): string {
@@ -46,11 +49,11 @@ export function buildAndSeed(baseUrl: string): Record<string, string> {
   return Object.fromEntries(links.map((l) => [l.name, l.url]));
 }
 
-export function startWrangler(port: number, persistTo = PERSIST_DIR, inspectorPort?: number): ChildProcess {
+export function startWrangler(port: number, persistTo = PERSIST_DIR, inspectorPort?: number, config = TEST_CONFIG): ChildProcess {
   const inspector = inspectorPort === undefined ? [] : ['--inspector-port', String(inspectorPort)];
   const child = spawn(
     process.execPath,
-    [WRANGLER, 'dev', '--config', TEST_CONFIG, '--port', String(port), '--persist-to', persistTo, ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
+    [WRANGLER, 'dev', '--config', config, '--port', String(port), '--persist-to', persistTo, ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
     { cwd: ROOT, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));

@@ -34,10 +34,13 @@ function NameSection({ detail, onSaved }: { detail: Detail; onSaved: () => void 
 }
 
 function AppSection({ detail, state, onSaved }: { detail: Detail; state: AdminState; onSaved: () => void }) {
-  const [appId, setAppId] = useState(detail.person.appId ?? '');
+  // An assignment to an app that is no longer in the build shows as the default; saving clears it.
+  const assigned = state.apps.some((a) => a.id === detail.person.appId) ? detail.person.appId! : '';
+  const [appId, setAppId] = useState(assigned);
   const action = useAction();
-  const app = state.apps.find((a) => a.id === appId);
-  const missing = app ? app.permissions.filter((p) => !detail.permissions.includes(p)) : [];
+  const app = state.apps.find((a) => a.id === (appId || state.defaultAppId));
+  const missing = app && detail.person.disabledAt === null ? app.permissions.filter((p) => !detail.permissions.includes(p)) : [];
+  const fallback = state.apps.find((a) => a.id === state.defaultAppId);
   return (
     <Section title={t('person.app')}>
       <form
@@ -46,13 +49,13 @@ function AppSection({ detail, state, onSaved }: { detail: Detail; state: AdminSt
           e.preventDefault();
           const ok = await action.run(() => api.patch(`/people/${encodeURIComponent(detail.person.id)}`, { appId: appId || null }), t('common.saved'));
           if (ok) onSaved();
-          else setAppId(detail.person.appId ?? '');
+          else setAppId(assigned);
         }}
       >
         <label>
           <span class="sr-only">{t('person.app')}</span>
           <select value={appId} onChange={(e) => setAppId(e.currentTarget.value)}>
-            <option value="">{t('people.noApp')}</option>
+            <option value="">{fallback ? t('people.defaultApp', { name: fallback.name }) : t('people.noApp')}</option>
             {state.apps.map((a) => (
               <option value={a.id}>{a.name}</option>
             ))}
@@ -63,20 +66,23 @@ function AppSection({ detail, state, onSaved }: { detail: Detail; state: AdminSt
         </button>
       </form>
       {app?.description ? <p class="muted">{app.description}</p> : null}
-      {missing.length > 0 ? <p class="notice">{t('person.appMissing', { name: detail.person.name, permissions: missing.join(', ') })}</p> : null}
+      {missing.length > 0 ? <p class="notice">{t('person.appMissing', { app: app!.name, name: detail.person.name, permissions: missing.join(', ') })}</p> : null}
       <p class="muted small">{t('person.iphoneHint')}</p>
       <Notice error={action.error} ok={action.ok} />
     </Section>
   );
 }
 
-function RolesSection({ detail, roles, isAdmin, onSaved }: { detail: Detail; roles: Role[]; isAdmin: boolean; onSaved: () => void }) {
+function RolesSection({ detail, roles, isAdmin, expected, onSaved }: { detail: Detail; roles: Role[]; isAdmin: boolean; expected: { name: string; permissions: string[] } | null; onSaved: () => void }) {
   const [selected, setSelected] = useState(detail.roleIds);
   const action = useAction();
+  const missing = expected ? expected.permissions.filter((p) => !detail.permissions.includes(p)) : [];
+  const missingNotice = missing.length > 0 ? <p class="notice">{t('person.appMissing', { app: expected!.name, name: detail.person.name, permissions: missing.join(', ') })}</p> : null;
   if (roles.length === 0) {
     return (
       <Section title={t('person.roles')}>
         <p class="muted">{t('person.noRoles')}</p>
+        {missingNotice}
       </Section>
     );
   }
@@ -110,6 +116,7 @@ function RolesSection({ detail, roles, isAdmin, onSaved }: { detail: Detail; rol
       <p class="muted small">
         {t('person.permissions')}: {detail.permissions.length > 0 ? detail.permissions.join(', ') : t('common.none')}
       </p>
+      {missingNotice}
       <Notice error={action.error} ok={action.ok} />
     </Section>
   );
@@ -362,7 +369,7 @@ function ViewAsSection({ detail, state, reloadState }: { detail: Detail; state: 
   const action = useAction();
   const name = detail.person.name;
   const active = state.viewAs?.personId === detail.person.id;
-  const noApp = detail.person.appId === null;
+  const noApp = detail.effectiveAppId === null;
   return (
     <Section title={t('viewAs.start', { name })} hint={t('viewAs.hint', { name })}>
       {active ? (
@@ -487,6 +494,10 @@ export function PersonView({
   const [detail, { roles }] = loaded.data;
   const disabled = detail.person.disabledAt !== null;
   const own = detail.person.id === state.admin.id;
+  // With one app there is nothing to choose: the picker stays hidden and the roles section warns
+  // about permissions the app expects instead.
+  const choosesApp = state.apps.length > 1;
+  const expected = choosesApp || disabled ? null : (state.apps.find((a) => a.id === detail.effectiveAppId) ?? null);
   return (
     <>
       <Link href="/admin/" navigate={navigate} class="back">
@@ -497,11 +508,11 @@ export function PersonView({
       <Notice error={loaded.error} />
       <div class="grid" key={detail.person.id}>
         <NameSection detail={detail} onSaved={reload} />
-        <AppSection detail={detail} state={state} onSaved={reload} />
+        {choosesApp ? <AppSection detail={detail} state={state} onSaved={reload} /> : null}
         <InviteSection detail={detail} onSaved={reload} />
         <DevicesSection detail={detail} state={state} onSaved={reload} />
         {own ? <PairSection /> : null}
-        <RolesSection detail={detail} roles={roles} isAdmin={own} onSaved={reload} />
+        <RolesSection detail={detail} roles={roles} isAdmin={own} expected={expected} onSaved={reload} />
         {!disabled && !own ? <ViewAsSection detail={detail} state={state} reloadState={reloadState} /> : null}
         {!disabled && !own ? <DisableSection detail={detail} onSaved={reload} /> : null}
         {disabled ? <EnableSection detail={detail} onSaved={reload} /> : null}
