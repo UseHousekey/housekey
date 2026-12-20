@@ -202,7 +202,7 @@ describe('Housekey fields in the "housekey" member', () => {
   });
 
   it('rejects unknown keys in the member but ignores unknown standard members', () => {
-    expect(() => loadApp(writeApp('one', { housekey: { id: 'one', colour: 'red' } }), warn)).toThrow(/unknown key "housekey.colour" \(allowed: id, permissions, description; name, icons and colours are standard members outside "housekey"\)/);
+    expect(() => loadApp(writeApp('one', { housekey: { id: 'one', colour: 'red' } }), warn)).toThrow(/unknown key "housekey.colour" \(allowed: id, permissions, description, join, welcome, previewName; name, icons and colours are standard members outside "housekey"\)/);
     const app = loadApp(writeApp('two', { orientation: 'portrait', screenshots: [], shortcuts: [{ name: 'x', url: '/x' }], lang: 'en', categories: ['x'] }), warn);
     expect(app.entry.id).toBe('two');
     expect(warnings).toEqual([]);

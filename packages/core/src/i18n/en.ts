@@ -9,6 +9,11 @@ export const en = {
   'join.signedInAs': 'This device is signed in as {current}. Joining switches it to {name}.',
   'join.inAppBrowser':
     'This link is open inside another app. Open it in Safari or Chrome instead: tap the menu (⋯ or ⋮) and choose "Open in browser", then tap Join there.',
+  'join.previewTitle': 'Invitation to {app}',
+  'join.previewTitleName': 'Invitation for {name} to {app}',
+  'join.previewTitlePlain': 'Invitation',
+  'join.previewBody': 'Open the link and tap Join to sign in.',
+  'join.previewBodyName': '{name}, open the link and tap Join to sign in.',
   'gone.title': 'Link no longer works',
   'gone.heading': 'This link no longer works',
   'gone.body': 'Ask the person who sent it to you for a new link.',

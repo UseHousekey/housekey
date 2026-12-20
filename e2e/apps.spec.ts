@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 import { executeSql } from './server';
 
 const baseUrl = () => process.env.HK_E2E_BASE_URL!;
@@ -31,6 +31,12 @@ async function me(page: Page): Promise<{ person: { name: string }; app: { id: st
 test('join with the real form posts, loads the app at /apps/<id>/ with its manifest and registers the service worker', async ({ page }) => {
   await page.goto(inviteFor('Alice'));
   await expect(page.locator('link[rel="stylesheet"][href="/_hk/theme/hello.css"]')).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Hi Alice, welcome to Hello!' })).toBeVisible();
+  await expect(page.locator('img.hk-app-icon')).toHaveAttribute('src', '/apps/hello/icon-512.png');
+  expect(await page.locator('img.hk-image').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(240);
+  await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', 'Invitation to Hello (test fixture)');
+  await expect(page.locator('meta[property="og:description"]')).toHaveAttribute('content', 'Hi, welcome to Hello!');
+  await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', `${baseUrl()}/apps/hello/icon-512.png`);
   const post = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/join/'));
   await page.getByRole('button', { name: 'Join' }).click();
   expect((await post).headers()['origin']).toBe(baseUrl());
@@ -43,6 +49,41 @@ test('join with the real form posts, loads the app at /apps/<id>/ with its manif
   expect(manifestBody).toMatchObject({ id: '/', start_url: '/', name: 'Hello (test fixture)' });
   await serviceWorkerControls(page);
   expect(await page.evaluate(() => localStorage.getItem('hk.locale'))).toBe('en');
+});
+
+test('a join.html page on a phone in a chat app: the notice, the app styles under a strict policy, a preview fetch first, then Join lands in the app', async ({ browser, request }) => {
+  const link = inviteFor('Bea');
+  const preview = await request.get(link, { headers: { 'User-Agent': 'WhatsApp/2.24.21.83 i' } });
+  expect(preview.status()).toBe(200);
+  expect(await preview.text()).toContain('<meta property="og:title" content="Invitation to Second (test fixture)">');
+
+  const context = await browser.newContext({ ...devices['iPhone 13'], userAgent: `${devices['iPhone 13'].userAgent} WhatsApp/2.24.21.83` });
+  const page = await context.newPage();
+  const violations: string[] = [];
+  page.on('console', (message) => {
+    if (/Content Security Policy/i.test(message.text())) violations.push(message.text());
+  });
+  const response = await page.goto(link);
+  expect(response!.headers()['content-security-policy']).toMatch(/^default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; style-src /);
+  expect(response!.headers()['referrer-policy']).toBe('same-origin');
+  expect(response!.headers()['x-robots-tag']).toBe('noindex');
+  await expect(page.getByRole('heading', { name: 'Hi Bea' })).toBeVisible();
+  await expect(page.getByText('This link is open inside another app.')).toBeVisible();
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(11, 31, 18)');
+  await expect(page.locator('main.card')).toHaveCSS('text-align', 'center');
+  expect(await page.locator('main.card img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(512);
+  expect(violations).toEqual([]);
+
+  const help = page.waitForRequest((r) => r.url().endsWith('/apps/second/help.html'));
+  await page.getByRole('link', { name: 'Help' }).click();
+  expect((await help).headers()['referer']).toBeUndefined();
+  await expect(page.getByRole('heading', { name: 'Help' })).toBeVisible();
+  await page.goBack();
+
+  await page.getByRole('button', { name: 'Join' }).click();
+  await expect(page).toHaveURL(`${baseUrl()}/apps/second/`);
+  await expect(page.locator('#greeting')).toHaveText('Second app for Bea');
+  await context.close();
 });
 
 test('static files get the headers from the asset root _headers file', async ({ request }) => {

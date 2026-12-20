@@ -11,6 +11,11 @@ export const nl: Partial<Record<MessageKey, string>> = {
   'join.signedInAs': 'Dit apparaat is aangemeld als {current}. Meedoen wisselt naar {name}.',
   'join.inAppBrowser':
     'Deze link is geopend in een andere app. Open hem liever in Safari of Chrome: tik op het menu (⋯ of ⋮), kies "Openen in browser" en tik daar op Meedoen.',
+  'join.previewTitle': 'Uitnodiging voor {app}',
+  'join.previewTitleName': '{app}: uitnodiging voor {name}',
+  'join.previewTitlePlain': 'Uitnodiging',
+  'join.previewBody': 'Open de link en tik op Meedoen om je aan te melden.',
+  'join.previewBodyName': '{name}, open de link en tik op Meedoen om je aan te melden.',
   'gone.title': 'Link werkt niet meer',
   'gone.heading': 'Deze link werkt niet meer',
   'gone.body': 'Vraag degene die hem stuurde om een nieuwe link.',

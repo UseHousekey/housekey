@@ -2,15 +2,16 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statS
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { HousekeyAppEntry } from '@housekey/core';
+import type { HousekeyAppEntry, HousekeyPageOptions } from '@housekey/core';
 import { catalogs } from '@housekey/core/i18n';
 import { STATIC_ASSET_HEADERS } from '@housekey/core/shared';
 import { build as esbuild } from 'esbuild';
 import { getManifest, injectManifest } from 'workbox-build';
-import { APP_ID_PATTERN, pickAppleTouchIcon, resolveAppPath, validateAppManifest } from './app-manifest';
+import { APP_ID_PATTERN, HOUSEKEY_MEMBER, pickAppleTouchIcon, resolveAppPath, validateAppManifest, type PageConfig } from './app-manifest';
 import { BuildError, type Warn } from './errors';
 import { assetFiles, checkFileSizes, folderVersion, listFiles, MAX_ASSET_FILES, publishableFiles, readText } from './files';
 import { processHead, readHeadLinks } from './head';
+import { PAGE_TEMPLATES, processPageTemplate, type TemplatePage } from './page-template';
 import { renderRegistry } from './registry';
 import { themeCss } from './theme';
 
@@ -124,6 +125,27 @@ function findManifest(links: string[], paths: ReadonlySet<string>, warn: Warn): 
   );
 }
 
+/** The join or welcome page options of an app: the manifest's `join` or `welcome` object and the folder's template. */
+function pageOptions(page: TemplatePage, config: PageConfig | undefined, folder: string, files: ReadonlyMap<string, string>, id: string, warn: Warn): HousekeyPageOptions | undefined {
+  const file = PAGE_TEMPLATES[page];
+  const template = files.get(file);
+  if (!config && !template) return undefined;
+  const options: HousekeyPageOptions = {
+    ...(config?.text !== undefined ? { text: config.text } : {}),
+    ...(config?.image ? { image: config.image } : {}),
+  };
+  if (template) {
+    try {
+      options.template = processPageTemplate(readText(template), { page, id, files, warn });
+    } catch (err) {
+      throw err instanceof BuildError ? new BuildError(`${folder}: ${err.message}`) : err;
+    }
+    if (config?.image) warn(`"${HOUSEKEY_MEMBER}.${page}.image" is not shown, because ${file} replaces the page`);
+    if (page === 'welcome' && config?.text !== undefined) warn(`"${HOUSEKEY_MEMBER}.welcome.text" is not shown, because welcome.html replaces the page`);
+  }
+  return options;
+}
+
 /**
  * Reads and validates one app folder. `info` receives one line per app naming the manifest the
  * build read.
@@ -193,6 +215,8 @@ export function loadApp(folder: string, warn: Warn, info: (message: string) => v
       appWarn(`${file.rel} registers a service worker; apps must not, the framework owns /sw.js`);
     }
   }
+  const joinOptions = pageOptions('join', config.join, folder, fileMap, config.id, appWarn);
+  const welcomeOptions = pageOptions('welcome', config.welcome, folder, fileMap, config.id, appWarn);
   const entry: HousekeyAppEntry = {
     id: config.id,
     version,
@@ -206,6 +230,9 @@ export function loadApp(folder: string, warn: Warn, info: (message: string) => v
     ...(config.maskableIcon ? { maskableIcon: config.maskableIcon } : {}),
     permissions: config.permissions,
     document,
+    ...(joinOptions ? { join: joinOptions } : {}),
+    ...(welcomeOptions ? { welcome: welcomeOptions } : {}),
+    ...(config.previewName ? { previewName: true } : {}),
   };
   return { folder, entry, assets };
 }

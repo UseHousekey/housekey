@@ -161,3 +161,67 @@ label {
 .hk-setup-where .hk-code {
   margin: 0.5rem 0 0.75rem;
 }
+
+.hk-app {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 1.25rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.hk-app-icon {
+  flex: none;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 0.75rem;
+}
+
+.hk-image {
+  display: block;
+  max-width: 100%;
+  max-height: 12rem;
+  width: auto;
+  height: auto;
+  margin: 0 auto 1.25rem;
+}
+
+.hk-greeting {
+  font-size: 1.5rem;
+}
+
+/* Framework blocks inside an app's join.html or welcome.html: these rules keep ordinary
+   template CSS from hiding the notices and forms by accident. */
+.hk-frame {
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  position: static !important;
+  transform: none !important;
+  clip-path: none !important;
+  margin: 1.5rem 0;
+  font: 1.125rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--hk-fg);
+}
+
+.hk-frame-pair {
+  margin: 0;
+}
+
+.hk-frame .hk-notice {
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  position: static !important;
+  transform: none !important;
+  clip-path: none !important;
+  font-size: 1rem !important;
+  color: var(--hk-notice-fg) !important;
+  background: var(--hk-notice-bg) !important;
+}
+
+.hk-frame .hk-button {
+  visibility: visible !important;
+  opacity: 1 !important;
+}

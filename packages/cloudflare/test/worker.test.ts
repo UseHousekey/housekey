@@ -115,6 +115,27 @@ describe('app serving through the Worker with a generated registry', () => {
     });
   });
 
+  it('gives a join link a preview with an absolute icon URL that loads without a cookie, and serves join.html with its policy', async () => {
+    const svc = serviceContext(await migratedDb());
+    await completeSetup(svc);
+    const alice = await people.createPerson(svc, { name: 'Alice', appId: 'hello' });
+    const invite = await invites.createInvite(svc, alice.id);
+    const page = await (await fetchWorker(`/join/${invite.token}`, { headers: { 'User-Agent': 'facebookexternalhit/1.1 Facebot Twitterbot/1.0' } })).text();
+    const image = /<meta property="og:image" content="([^"]+)">/.exec(page)?.[1];
+    expect(image).toBe(`${ORIGIN}/apps/hello/icon-512.png`);
+    expect(page).not.toMatch(/<meta property="og:[^>]*Alice/);
+    const icon = await exports.default.fetch(new Request(image!));
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get('Content-Type')).toBe('image/png');
+    expect(icon.headers.get('Set-Cookie')).toBeNull();
+    expect((await fetchWorker('/apps/second/join.html')).status).toBe(404);
+
+    const bob = await people.createPerson(svc, { name: 'Bob', appId: 'second' });
+    const templated = await fetchWorker(`/join/${(await invites.createInvite(svc, bob.id)).token}`);
+    expect(templated.headers.get('Content-Security-Policy')).toMatch(/^default-src 'none'; script-src 'none'; .*style-src https:\/\/example\.com\/_hk\/hk\.css /);
+    expect(await templated.text()).toContain('<h1>Hi Bob</h1>');
+  });
+
   it('ships the framework files built by the build', async () => {
     for (const path of ['/_hk/boot.js', '/_hk/client.js', '/_hk/offline.html', '/_hk/theme/hello.css', '/_hk/icon.svg', '/sw.js']) {
       const res = await env.ASSETS.fetch(`https://example.com${path}`);

@@ -365,9 +365,14 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   registerSetupRoutes(app, deps);
   registerAdminRoutes(app, deps);
 
+  // A visitor has no person and no app, so the welcome page takes its look from the default app, and only
+  // when that app asks for it: the page is public.
+  const welcomeApp = registry.get(registry.defaultId());
+  const welcomeLook = (request: Request) => ({ app: welcomeApp?.welcome ? welcomeApp : null, origin: new URL(request.url).origin });
+
   app.get('/', async (c) => {
     const result = await auth(c);
-    if (result.status !== 'active') return welcomePage(locale, t);
+    if (result.status !== 'active') return welcomePage(locale, t, welcomeLook(c.req.raw));
     const entry = personApp(result);
     return entry ? appDocument(entry, result) : noAppPage(locale, t, viewedPerson(result).person.name, result.readOnly);
   });
@@ -415,7 +420,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     return joinPage(locale, t, {
       personName: invite.personName,
       inAppBrowser: isInAppBrowser(c.req.header('User-Agent') ?? null),
-      themeCss: entry ? `/_hk/theme/${entry.id}.css` : null,
+      app: entry,
+      origin: new URL(c.req.url).origin,
       signedInAs: current.status === 'active' && current.person.id !== invite.personId ? current.person.name : null,
     });
   });
@@ -441,9 +447,9 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     });
     if (result.status === 'ok') return sessionCreated(c, result.claimed.token);
     if (result.status === 'rate_limited') {
-      return welcomePage(locale, t, { pairError: 'rate_limited', status: 429, headers: { 'Retry-After': String(result.retryAfter) } });
+      return welcomePage(locale, t, { ...welcomeLook(c.req.raw), pairError: 'rate_limited', status: 429, headers: { 'Retry-After': String(result.retryAfter) } });
     }
-    return welcomePage(locale, t, { pairError: 'invalid', status: 400 });
+    return welcomePage(locale, t, { ...welcomeLook(c.req.raw), pairError: 'invalid', status: 400 });
   });
 
   app.get('/api/me', async (c) => {

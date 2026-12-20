@@ -10,6 +10,12 @@
   "background_color": "#fff8e7",
   "housekey": {
     "id": "notes",
-    "permissions": ["notes.read"]
+    "permissions": ["notes.read"],
+    "welcome": {
+      "text": {
+        "en": "Notes for the household. To get access, open the invite link you received.",
+        "nl": "Notities voor het huishouden. Open de uitnodigingslink die je hebt gekregen om toegang te krijgen."
+      }
+    }
   }
 }

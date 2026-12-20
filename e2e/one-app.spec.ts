@@ -4,6 +4,8 @@ import { expect, test, type BrowserContext, type Locator, type Page } from '@pla
 import { freePort, ONE_APP_PERSIST_DIR, querySql, startServer, stopProcessTree, waitForServer } from './server';
 
 // An instance with only the notes app, from an empty database: nobody is ever assigned an app.
+test.describe.configure({ mode: 'serial' });
+
 let server: ChildProcess | null = null;
 let baseUrl = '';
 
@@ -133,4 +135,21 @@ test('one app: setup, admin without app picker, invite, join, manifest and per-p
 
   await phone.close();
   await adminContext.close();
+});
+
+test("a visitor's welcome page shows the only app's name, icon, colours and welcome text", async ({ browser }) => {
+  // Runs after the test above, which finished setup on this instance.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const response = await page.goto(baseUrl);
+  expect(response!.headers()['vary']).toBe('Cookie');
+  await expect(page).toHaveURL(`${baseUrl}/`);
+  await expect(page.locator('.hk-app')).toHaveText('Notes');
+  expect(await page.locator('img.hk-app-icon').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(512);
+  await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible();
+  await expect(page.getByText('Notes for the household. To get access, open the invite link you received.')).toBeVisible();
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 248, 231)');
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
+  await expect(page.getByLabel('Pairing code')).toBeHidden();
+  await context.close();
 });

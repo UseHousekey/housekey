@@ -12,6 +12,7 @@ import { openDatabase, sqliteDb } from '../src/db';
 import { probe, unconfigured } from '../../../test/probe-modules';
 import { helloHandler } from '../../../examples/services/hello/src/app';
 import { jwksKeys } from '../../../examples/services/hello/src/verify';
+import { apps } from '../../../test/generated/registry';
 
 const ORIGIN = 'https://home.example.com';
 
@@ -143,6 +144,27 @@ describe('createNodeServer', () => {
       expect(res.status, path).toBe(404);
       expect(await res.text(), path).not.toContain('SECRET');
     }
+  });
+
+  it('puts an absolute PUBLIC_ORIGIN icon URL in the link preview of a join link, and serves it without a cookie', async () => {
+    const hello = apps.find((a) => a.id === 'hello')!;
+    mkdirSync(join(assetsDir, 'apps/hello'), { recursive: true });
+    writeFileSync(join(assetsDir, 'apps/hello/icon-512.png'), 'PNG');
+    const s = createNodeServer({ apps: [hello], env: { PUBLIC_ORIGIN: ORIGIN, DATABASE_PATH: join(dir, 'data/housekey.db'), ASSETS_DIR: assetsDir, PORT: '0' } });
+    servers.push(s);
+    await completeSetup(s);
+    const database = openDatabase(s.config.databasePath);
+    const svc = { db: sqliteDb(database), clock: Date.now, random: defaultRandom };
+    const person = await people.createPerson(svc, { name: 'Alice' });
+    const invite = await invites.createInvite(svc, person.id);
+    database.close();
+    const page = await (await s.handle(new Request(`http://housekey:8787/join/${invite.token}`, { headers: { 'User-Agent': 'WhatsApp/2.24.21.83 i' } }), '203.0.113.7')).text();
+    const image = /<meta property="og:image" content="([^"]+)">/.exec(page)?.[1];
+    expect(image).toBe(`${ORIGIN}/apps/hello/icon-512.png`);
+    const icon = await s.handle(new Request(`http://housekey:8787${new URL(image!).pathname}`), '203.0.113.7');
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get('Content-Type')).toBe('image/png');
+    expect(icon.headers.get('Set-Cookie')).toBeNull();
   });
 
   it('logs a generated setup code, never a configured one', async () => {

@@ -1,23 +1,30 @@
-import { html, type SafeHtml } from './escape';
+import { appFileUrl, templateParts, type HousekeyAppEntry, type HousekeyPageTemplate } from './apps';
+import { escapeHtml, html, rawHtml, type SafeHtml } from './escape';
 import { pageHeaders, type PageHeaderOptions } from './http/headers';
 import type { Translate } from './i18n';
 import { setupOutputTexts } from './i18n/setup-output';
+import type { LocalText } from './modules';
 
 export const FRAMEWORK_CSS = '/_hk/hk.css';
 // An explicit icon keeps browsers from requesting /favicon.ico with a join URL as Referer.
 export const FRAMEWORK_ICON = '/_hk/icon.svg';
 
-interface LayoutOptions {
+interface HeadOptions {
   locale: string;
   title: string;
-  body: SafeHtml;
   /** Extra same-origin stylesheets after the framework CSS (app theme colours). */
   stylesheets?: string[];
   /** Same-origin scripts, loaded deferred. */
   scripts?: string[];
+  /** More head elements, such as link preview tags, after the stylesheets. */
+  head?: SafeHtml;
 }
 
-function layout({ locale, title, body, stylesheets = [], scripts = [] }: LayoutOptions): string {
+interface LayoutOptions extends HeadOptions {
+  body: SafeHtml;
+}
+
+function documentHead({ locale, title, stylesheets = [], scripts = [], head }: HeadOptions): SafeHtml {
   return html`<!doctype html>
 <html lang="${locale}">
 <head>
@@ -29,10 +36,14 @@ function layout({ locale, title, body, stylesheets = [], scripts = [] }: LayoutO
 <link rel="stylesheet" href="${FRAMEWORK_CSS}">
 ${stylesheets.map((href) => html`<link rel="stylesheet" href="${href}">
 `)}${scripts.map((src) => html`<script src="${src}" defer></script>
-`)}</head>
-<body>
+`)}${head}</head>
+`;
+}
+
+function layout(options: LayoutOptions): string {
+  return html`${documentHead(options)}<body>
 <main class="hk-card">
-${body}
+${options.body}
 </main>
 </body>
 </html>
@@ -49,24 +60,117 @@ function simple(t: Translate, prefix: 'gone' | 'notFound' | 'error', extra?: Saf
 ${extra}`;
 }
 
+/** The text for the page's language, else the English one. */
+function localText(text: LocalText, locale: string): string {
+  return typeof text === 'string' ? text : Object.hasOwn(text, locale) ? text[locale]! : text.en;
+}
+
+/** Fills `{name}` in one pass, so a name that itself contains `{name}` stays as typed. */
+function fillName(text: string, name: string): string {
+  return text.split('{name}').join(name);
+}
+
+/**
+ * A greeting without its `{name}` placeholder, for link previews: "Welcome, {name}!" becomes
+ * "Welcome!". It is built from the app's text, never from the filled-in one, so no part of the
+ * name can end up in it.
+ */
+export function withoutName(text: string): string {
+  const out = text
+    .split('{name}')
+    .join(' ')
+    .replace(/\s+([,.!?;:])/g, '$1')
+    .replace(/[,;:]+(?=[.!?]|$)/g, '')
+    .replace(/[,;:]+(?=[,;:])/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const trimmed = out.replace(/^[,.!?;:\s]+/, '');
+  return trimmed === out ? out : trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function themeStylesheets(app: HousekeyAppEntry | null): string[] {
+  return app ? [`/_hk/theme/${app.id}.css`] : [];
+}
+
+/** The app's icon and name at the top of a framework page, and its image if it has one. */
+function appHeader(app: HousekeyAppEntry | null, page: 'join' | 'welcome'): SafeHtml | '' {
+  if (!app) return '';
+  const [width, height] = app.icon.sizes.split('x');
+  const image = app[page]?.image;
+  return html`<p class="hk-app"><img class="hk-app-icon" src="${appFileUrl(app.id, app.icon.src)}" alt="" width="${width}" height="${height}"> <span>${app.name}</span></p>
+${image ? html`<img class="hk-image" src="${appFileUrl(app.id, image.src)}" alt="" width="${String(image.width)}" height="${String(image.height)}">
+` : ''}`;
+}
+
+/**
+ * Policy of a page rendered from an app's template: no scripts, no plugins, no base, forms only to
+ * this site, and styles, images and fonts only from the framework's CSS and the app's own folder.
+ * Path-restricted sources need the origin; a path in a source is not checked after a redirect,
+ * which keeps this a guard rail next to the build's checks rather than the only one.
+ */
+export function templateCsp(origin: string, appId: string, styleHashes: readonly string[]): string {
+  const appFiles = `${origin}/apps/${appId}/`;
+  return [
+    "default-src 'none'",
+    "script-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    ['style-src', `${origin}${FRAMEWORK_CSS}`, `${origin}/_hk/theme/${appId}.css`, appFiles, ...styleHashes].join(' '),
+    `img-src ${origin}${FRAMEWORK_ICON} ${appFiles}`,
+    `font-src ${appFiles}`,
+  ].join('; ');
+}
+
+interface TemplatePageOptions {
+  locale: string;
+  title: string;
+  app: HousekeyAppEntry;
+  template: HousekeyPageTemplate;
+  origin: string;
+  head?: SafeHtml;
+  /** What `{{name}}`, `{{join}}` and `{{pair}}` become. A block without its placeholder goes at the end of the body. */
+  slots: { name?: string; join?: SafeHtml; pair?: SafeHtml };
+}
+
+function templatePage(status: number, options: TemplatePageOptions, headers: PageHeaderOptions): Response {
+  const { template, slots } = options;
+  const parts = templateParts(template.body);
+  const used = new Set(parts.filter((_, i) => i % 2 === 1));
+  let body = '';
+  for (const [i, part] of parts.entries()) {
+    if (i % 2 === 0) body += part;
+    else if (part === 'name') body += escapeHtml(slots.name ?? '');
+    else body += (part === 'join' ? slots.join : slots.pair)?.value ?? '';
+  }
+  const missing = (['join', 'pair'] as const).filter((slot) => slots[slot] && !used.has(slot)).map((slot) => slots[slot]!.value);
+  if (missing.length > 0) body = `${body.slice(0, -'</body>'.length)}${missing.join('')}\n</body>`;
+  const page = html`${documentHead({
+    locale: options.locale,
+    title: options.title,
+    stylesheets: themeStylesheets(options.app),
+    head: html`${options.head}${rawHtml(template.head)}`,
+  })}${rawHtml(body)}
+</html>
+`.value;
+  const csp = templateCsp(options.origin, options.app.id, template.styleHashes);
+  return new Response(page, { status, headers: pageHeaders({ ...headers, extra: { ...headers.extra, 'Content-Security-Policy': csp } }) });
+}
+
 export interface WelcomePageOptions {
   /** Shown after a failed `POST /pair`; also makes the code form visible outside standalone mode. */
   pairError?: 'invalid' | 'rate_limited';
   status?: number;
   headers?: Record<string, string>;
+  /** The default app, when it sets welcome page options; null keeps the built-in page. */
+  app?: HousekeyAppEntry | null;
+  /** Origin of the request, for the policy of a templated page. */
+  origin?: string;
 }
 
-/**
- * Welcome page for devices without a session. In an installed app (standalone display mode, where
- * iOS gives the app its own cookie jar) CSS swaps the text for the pairing-code form.
- */
-export function welcomePage(locale: string, t: Translate, options: WelcomePageOptions = {}): Response {
-  const error = options.pairError === 'invalid' ? t('pair.invalid') : options.pairError === 'rate_limited' ? t('pair.rateLimited') : null;
-  const body = html`<section class="hk-browser-only${error ? ' hk-hidden' : ''}">
-<h1>${t('welcome.heading')}</h1>
-<p>${t('welcome.body')}</p>
-</section>
-<section class="hk-pair${error ? ' hk-pair-shown' : ''}">
+function pairSection(t: Translate, error: string | null): SafeHtml {
+  return html`<section class="hk-pair${error ? ' hk-pair-shown' : ''}">
 <h1>${t('pair.heading')}</h1>
 <p>${t('pair.body')}</p>
 ${error ? html`<p class="hk-notice" role="alert">${error}</p>` : ''}
@@ -76,7 +180,103 @@ ${error ? html`<p class="hk-notice" role="alert">${error}</p>` : ''}
 <button type="submit" class="hk-button">${t('pair.button')}</button>
 </form>
 </section>`;
-  return htmlPage(options.status ?? 200, { locale, title: t('welcome.title'), body }, { extra: options.headers ?? {} });
+}
+
+/**
+ * Welcome page for devices without a session. In an installed app (standalone display mode, where
+ * iOS gives the app its own cookie jar) CSS swaps the text for the pairing-code form. With an app
+ * that sets welcome options, the page carries its icon, name, colours and text, or is rendered from
+ * its `welcome.html`, where the pairing form goes at `{{pair}}`.
+ */
+export function welcomePage(locale: string, t: Translate, options: WelcomePageOptions = {}): Response {
+  const error = options.pairError === 'invalid' ? t('pair.invalid') : options.pairError === 'rate_limited' ? t('pair.rateLimited') : null;
+  const app = options.app?.welcome ? options.app : null;
+  const status = options.status ?? 200;
+  const headers = { extra: options.headers ?? {} };
+  const template = app?.welcome?.template;
+  if (app && template) {
+    const pair = html`<div class="hk-frame hk-frame-pair">
+${pairSection(t, error)}
+</div>`;
+    return templatePage(status, { locale, title: t('welcome.title'), app, template, origin: options.origin ?? '', slots: { pair } }, headers);
+  }
+  const text = app?.welcome?.text;
+  const body = html`${appHeader(app, 'welcome')}<section class="hk-browser-only${error ? ' hk-hidden' : ''}">
+<h1>${t('welcome.heading')}</h1>
+<p>${text ? localText(text, locale) : t('welcome.body')}</p>
+</section>
+${pairSection(t, error)}`;
+  return htmlPage(status, { locale, title: t('welcome.title'), body, stylesheets: themeStylesheets(app) }, headers);
+}
+
+export interface JoinPageOptions {
+  personName: string;
+  inAppBrowser: boolean;
+  /** The app the person is invited to (or the default app); its look, texts and template. */
+  app?: HousekeyAppEntry | null;
+  /** Name of the other person this device is currently signed in as. */
+  signedInAs?: string | null;
+  /** Origin of the request, for absolute URLs in link previews and the policy of a templated page. */
+  origin?: string;
+}
+
+/**
+ * Open Graph tags for link previews of a join link. The person's name stays out unless the app sets
+ * `previewName`, because a preview in a group chat is seen by everyone in it.
+ */
+function previewTags(locale: string, t: Translate, options: JoinPageOptions): SafeHtml {
+  const app = options.app ?? null;
+  const withName = app?.previewName === true;
+  const name = options.personName;
+  const title = !app ? t('join.previewTitlePlain') : withName ? t('join.previewTitleName', { app: app.name, name }) : t('join.previewTitle', { app: app.name });
+  const text = app?.join?.text ? localText(app.join.text, locale) : null;
+  const fromText = text ? (withName ? fillName(text, name) : withoutName(text)) : '';
+  const description = fromText || (withName ? t('join.previewBodyName', { name }) : t('join.previewBody'));
+  const [width, height] = app ? app.icon.sizes.split('x') : [];
+  return html`<meta property="og:type" content="website">
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${description}">
+${app ? html`<meta property="og:image" content="${`${options.origin ?? ''}${appFileUrl(app.id, app.icon.src)}`}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="${width}">
+<meta property="og:image:height" content="${height}">
+` : ''}`;
+}
+
+/**
+ * The join page. It holds the invite token, so no app code runs on it: an app can set a greeting,
+ * an image or a `join.html` template, and the framework always renders the notices and the Join
+ * form itself (in a template at `{{join}}`).
+ */
+export function joinPage(locale: string, t: Translate, options: JoinPageOptions): Response {
+  const app = options.app ?? null;
+  const notices = html`${options.inAppBrowser ? html`<p class="hk-notice" role="alert">${t('join.inAppBrowser')}</p>` : ''}
+${options.signedInAs ? html`<p class="hk-notice">${t('join.signedInAs', { current: options.signedInAs, name: options.personName })}</p>` : ''}`;
+  const form = html`<form method="post">
+<button type="submit" class="hk-button">${t('join.button')}</button>
+</form>`;
+  const headers: PageHeaderOptions = {
+    // Not no-referrer: browsers then send `Origin: null` on the form POST, which the CSRF check rejects.
+    // same-origin still keeps the token URL from leaking to other sites.
+    referrerPolicy: 'same-origin',
+    extra: { 'X-Robots-Tag': 'noindex' },
+  };
+  const head = previewTags(locale, t, options);
+  const template = app?.join?.template;
+  if (app && template) {
+    const join = html`<div class="hk-frame">
+${notices}
+${form}
+</div>`;
+    return templatePage(200, { locale, title: t('join.title'), app, template, origin: options.origin ?? '', head, slots: { name: options.personName, join } }, headers);
+  }
+  const text = app?.join?.text;
+  const greeting = text ? fillName(localText(text, locale), options.personName) : t('join.heading', { name: options.personName });
+  const body = html`${appHeader(app, 'join')}<h1${text ? html` class="hk-greeting"` : ''}>${greeting}</h1>
+${notices}
+<p>${t('join.body')}</p>
+${form}`;
+  return htmlPage(200, { locale, title: t('join.title'), body, stylesheets: themeStylesheets(app), head }, headers);
 }
 
 export function gonePage(locale: string, t: Translate): Response {
@@ -102,32 +302,6 @@ export function noAppPage(locale: string, t: Translate, personName: string, view
     body: html`${viewAs ? html`<p class="hk-notice" role="status">${t('viewAs.banner', { name: personName })} <a href="/admin/">${t('viewAs.backToAdmin')}</a></p>
 ` : ''}<h1>${t('noApp.heading', { name: personName })}</h1>
 <p>${t('noApp.body')}</p>`,
-  });
-}
-
-export interface JoinPageOptions {
-  personName: string;
-  inAppBrowser: boolean;
-  /** Theme stylesheet of the person's app (`/_hk/theme/<id>.css`), built from a validated id. */
-  themeCss?: string | null;
-  /** Name of the other person this device is currently signed in as. */
-  signedInAs?: string | null;
-}
-
-export function joinPage(locale: string, t: Translate, options: JoinPageOptions): Response {
-  const body = html`<h1>${t('join.heading', { name: options.personName })}</h1>
-${options.inAppBrowser ? html`<p class="hk-notice" role="alert">${t('join.inAppBrowser')}</p>` : ''}
-${options.signedInAs ? html`<p class="hk-notice">${t('join.signedInAs', { current: options.signedInAs, name: options.personName })}</p>` : ''}
-<p>${t('join.body')}</p>
-<form method="post">
-<button type="submit" class="hk-button">${t('join.button')}</button>
-</form>`;
-  const stylesheets = options.themeCss ? [options.themeCss] : [];
-  return htmlPage(200, { locale, title: t('join.title'), body, stylesheets }, {
-    // Not no-referrer: browsers then send `Origin: null` on the form POST, which the CSRF check rejects.
-    // same-origin still keeps the token URL from leaking to other sites.
-    referrerPolicy: 'same-origin',
-    extra: { 'X-Robots-Tag': 'noindex' },
   });
 }
 

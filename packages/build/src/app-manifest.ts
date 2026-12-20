@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { catalogs } from '@housekey/core/i18n';
 import { BuildError, type Warn } from './errors';
 import { pngSize } from './png';
 
@@ -11,7 +12,10 @@ const MIN_APPLE_TOUCH_ICON_SIZE = 180;
 
 /** The member of the app's Web App Manifest that holds Housekey's own fields. */
 export const HOUSEKEY_MEMBER = 'housekey';
-const HOUSEKEY_KEYS = new Set(['id', 'permissions', 'description']);
+const HOUSEKEY_KEYS = ['id', 'permissions', 'description', 'join', 'welcome', 'previewName'];
+const PAGE_KEYS = ['text', 'image'];
+const MIN_IMAGE_SIZE = 64;
+const MAX_IMAGE_SIZE = 4096;
 
 export interface IconInfo {
   src: string;
@@ -32,6 +36,24 @@ export interface AppConfig {
   themeColor: string;
   backgroundColor: string;
   permissions: string[];
+  join?: PageConfig;
+  welcome?: PageConfig;
+  previewName?: boolean;
+}
+
+/** Text as the manifest gives it: one string, or one per language code with `en` required. */
+export type ManifestText = string | ({ en: string } & Record<string, string>);
+
+export interface PageImage {
+  src: string;
+  width: number;
+  height: number;
+}
+
+/** The `join` or `welcome` object of the `"housekey"` member. */
+export interface PageConfig {
+  text?: ManifestText;
+  image?: PageImage;
 }
 
 export type ResolvedPath = { path: string } | { error: string };
@@ -150,8 +172,8 @@ export function validateAppManifest(value: unknown, manifestPath: string, files:
   } else {
     hk = member as Record<string, unknown>;
     for (const key of Object.keys(hk)) {
-      if (!HOUSEKEY_KEYS.has(key)) {
-        errors.push(`unknown key "${HOUSEKEY_MEMBER}.${key}" (allowed: id, permissions, description; name, icons and colours are standard members outside "${HOUSEKEY_MEMBER}")`);
+      if (!HOUSEKEY_KEYS.includes(key)) {
+        errors.push(`unknown key "${HOUSEKEY_MEMBER}.${key}" (allowed: ${HOUSEKEY_KEYS.join(', ')}; name, icons and colours are standard members outside "${HOUSEKEY_MEMBER}")`);
       }
     }
     if (hk.id === undefined) errors.push(`"${HOUSEKEY_MEMBER}.id" is required`);
@@ -190,6 +212,9 @@ export function validateAppManifest(value: unknown, manifestPath: string, files:
   const backgroundColor = color('background_color');
 
   const icons = pickIcons(raw.icons, manifestPath, files, errors, warn);
+  const join = pageConfig(hk, 'join', manifestPath, files, errors);
+  const welcome = pageConfig(hk, 'welcome', manifestPath, files, errors);
+  if (hk.previewName !== undefined && typeof hk.previewName !== 'boolean') errors.push(`"${HOUSEKEY_MEMBER}.previewName" must be true or false`);
 
   if (errors.length > 0 || !id || !name || !icons.icon) throw new BuildError(`${manifestPath}: ${errors.join('; ')}`);
   return {
@@ -203,7 +228,85 @@ export function validateAppManifest(value: unknown, manifestPath: string, files:
     themeColor,
     backgroundColor,
     permissions,
+    ...(join ? { join } : {}),
+    ...(welcome ? { welcome } : {}),
+    ...(hk.previewName === true ? { previewName: true } : {}),
   };
+}
+
+function checkText(value: unknown, label: string, page: 'join' | 'welcome', errors: string[]): ManifestText | undefined {
+  const locales = Object.keys(catalogs);
+  const entries: [string, unknown][] = typeof value === 'string' ? [['en', value]] : value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
+  if (entries.length === 0) {
+    errors.push(`"${label}" must be a text or an object of texts per language, such as { "en": "…", "nl": "…" }`);
+    return undefined;
+  }
+  const before = errors.length;
+  if (typeof value !== 'string' && !Object.hasOwn(value as object, 'en')) errors.push(`"${label}" needs an "en" text, used for every other language`);
+  for (const [locale, text] of entries) {
+    const where = typeof value === 'string' ? label : `${label}.${locale}`;
+    if (!locales.includes(locale)) {
+      errors.push(`"${where}": unknown language (Housekey speaks ${locales.join(', ')})`);
+      continue;
+    }
+    if (typeof text !== 'string' || !text.trim()) {
+      errors.push(`"${where}" must be a non-empty string`);
+      continue;
+    }
+    if (text.length > MAX_TEXT_LENGTH) errors.push(`"${where}" is longer than ${MAX_TEXT_LENGTH} characters`);
+    if (page === 'welcome' && /[{}]/.test(text)) {
+      errors.push(`"${where}": braces are not allowed; the welcome page is for visitors, who have no name to fill in`);
+    } else if (page === 'join' && /[{}]/.test(text.split('{name}').join(''))) {
+      const hint = text.includes('{{name}}') ? '; in the manifest the placeholder is {name}, {{name}} is for join.html' : '';
+      errors.push(`"${where}": the only braces allowed are those of {name}, written exactly like that${hint}`);
+    }
+  }
+  return errors.length === before ? (value as ManifestText) : undefined;
+}
+
+/** Reads `join` or `welcome` of the `"housekey"` member: a greeting text and an image from the folder. */
+function pageConfig(hk: Record<string, unknown>, page: 'join' | 'welcome', manifestPath: string, files: ReadonlyMap<string, string>, errors: string[]): PageConfig | undefined {
+  const value = hk[page];
+  if (value === undefined) return undefined;
+  const label = `${HOUSEKEY_MEMBER}.${page}`;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    errors.push(`"${label}" must be an object, such as { "text": "…" }`);
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!PAGE_KEYS.includes(key)) errors.push(`unknown key "${label}.${key}" (allowed: ${PAGE_KEYS.join(', ')})`);
+  }
+  const config: PageConfig = {};
+  if (record.text !== undefined) {
+    const text = checkText(record.text, `${label}.text`, page, errors);
+    if (text !== undefined) config.text = text;
+  }
+  if (record.image !== undefined) {
+    const image = pageImage(record.image, `${label}.image`, dirOf(manifestPath), files, errors);
+    if (image) config.image = image;
+  }
+  return config;
+}
+
+/** An image shown on the join or welcome page: a PNG in the folder, like icons, but not necessarily square. */
+function pageImage(value: unknown, label: string, baseDir: string, files: ReadonlyMap<string, string>, errors: string[]): PageImage | undefined {
+  if (typeof value !== 'string') {
+    errors.push(`"${label}" must be the path of a PNG in the app folder`);
+    return undefined;
+  }
+  const resolved = resolveAppPath(value, baseDir);
+  if ('error' in resolved) {
+    errors.push(`"${label}" ${resolved.error}`);
+    return undefined;
+  }
+  const check = readPngSize(resolved.path, files);
+  if (!check) errors.push(`"${label}": file ${resolved.path} not found (paths are case-sensitive and relative to the manifest)`);
+  else if ('problem' in check) errors.push(`"${label}": ${resolved.path} is not a PNG`);
+  else if (Math.min(check.width, check.height) < MIN_IMAGE_SIZE || Math.max(check.width, check.height) > MAX_IMAGE_SIZE) {
+    errors.push(`"${label}": ${resolved.path} must be ${MIN_IMAGE_SIZE} to ${MAX_IMAGE_SIZE} px wide and high (is ${check.width}x${check.height})`);
+  } else return { src: resolved.path, width: check.width, height: check.height };
+  return undefined;
 }
 
 function pickIcons(

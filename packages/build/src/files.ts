@@ -35,15 +35,18 @@ export function checkFileSizes(files: FolderFile[], label: string): void {
   }
 }
 
+/** Files at the root of an app folder that the framework serves itself, never as static files. */
+const SERVED_BY_FRAMEWORK = new Set(['index.html', 'join.html', 'welcome.html']);
+
 /**
- * The files of an app folder that become static assets: everything except the root `index.html`
- * (served by the Worker) and `*.br`/`*.gz` files that have an uncompressed sibling (Cloudflare
- * compresses assets itself; Blazor publishes both).
+ * The files of an app folder that become static assets: everything except the root `index.html`,
+ * `join.html` and `welcome.html` (served by the Worker) and `*.br`/`*.gz` files that have an
+ * uncompressed sibling (Cloudflare compresses assets itself; Blazor publishes both).
  */
 export function assetFiles(files: FolderFile[]): FolderFile[] {
   const paths = new Set(files.map((f) => f.rel));
   return files.filter((f) => {
-    if (f.rel === 'index.html') return false;
+    if (SERVED_BY_FRAMEWORK.has(f.rel)) return false;
     const compressed = /^(.*)\.(br|gz)$/.exec(f.rel);
     return !(compressed && paths.has(compressed[1]!));
   });

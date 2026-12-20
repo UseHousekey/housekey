@@ -8,7 +8,7 @@ export {
   type MeResponse,
   type Platform,
 } from './app';
-export type { HousekeyAppEntry, HousekeyAppIcon } from './apps';
+export type { HousekeyAppEntry, HousekeyAppIcon, HousekeyAppImage, HousekeyPageOptions, HousekeyPageTemplate } from './apps';
 export type { HkBatchItems, HkDb, HkOrm } from './db';
 export type { ErrorCode } from './http/errors';
 export { lintModuleMigrationSql } from './migration-lint';

@@ -7,6 +7,10 @@
   "background_color": "#ffffff",
   "housekey": {
     "id": "hello",
-    "permissions": ["notes.read"]
+    "permissions": ["notes.read"],
+    "join": {
+      "text": { "en": "Hi {name}, welcome to Hello!", "nl": "Hoi {name}, welkom bij Hello!" },
+      "image": "logo.png"
+    }
   }
 }

@@ -40,6 +40,8 @@ my-app/
   index.html             entry page (required)
   manifest.webmanifest   web app manifest with a "housekey" member (required; any name when index.html links it)
   icon-512.png           the icons the manifest lists
+  join.html              optional template for the join page (see Join page)
+  welcome.html           optional template for the welcome page (see Welcome page)
   ...                    any other static files
 ```
 
@@ -51,7 +53,7 @@ List the folder in your instance's `housekey.apps.json` (paths are relative to t
 
 Use forward slashes and paths relative to the file; the build rejects absolute paths and backslashes, because the deploy build runs on Linux.
 
-The build copies everything except `index.html` to `/apps/<id>/`; the entry page is served by the Worker. Files ending in `.br` or `.gz` are skipped when the uncompressed file is also there (Cloudflare compresses files itself). A file over 25 MiB, or more than 20 000 files in total, fails the build.
+The build copies everything except `index.html`, `join.html` and `welcome.html` to `/apps/<id>/`; the framework serves those three itself. Files ending in `.br` or `.gz` are skipped when the uncompressed file is also there (Cloudflare compresses files itself). A file over 25 MiB, or more than 20 000 files in total, fails the build.
 
 **App folders are public.** Anyone can download the files under `/apps/<id>/`. Never put secrets or personal data in an app.
 
@@ -93,7 +95,7 @@ The build reads the file the first `<link rel="manifest">` points to, relative t
 | `description` | no | Shown when installing, where the browser shows a description; also shown to the admin when the `"housekey"` member has none. A value that is not text or is over 200 characters is ignored with a warning |
 | `icons` | yes | See [Icons](#icons) |
 | `theme_color` | yes | `#rrggbb` or `#rgb`; other CSS colour forms (names, `rgb()`) are a build error |
-| `background_color` | yes | `#rrggbb` or `#rgb`; also the background of the framework's join page |
+| `background_color` | yes | `#rrggbb` or `#rgb`; also the background of the framework's join page (and of the welcome page, see [Welcome page](#welcome-page)) |
 
 Every other member, such as `id`, `start_url`, `scope`, `display`, `orientation`, `lang`, `screenshots` or `shortcuts`, is ignored without a warning: the framework serves its own manifest, and keeps `id`, `start_url`, `scope` and `display` the same for every app. In particular the manifest's own `id` (Blazor's template has `"id": "./"`) is not the Housekey app id.
 
@@ -105,6 +107,9 @@ The `"housekey"` member is strict: unknown keys in it are a build error.
 |---|---|---|
 | `id` | yes | `^[a-z][a-z0-9-]{1,31}$`, unique across the instance; the app lives at `/apps/<id>/` |
 | `permissions` | no | The minimum permissions someone needs for the app to be useful (see below) |
+| `join` | no | Greeting text and image of the join page; see [Join page](#join-page) |
+| `welcome` | no | The welcome page's look, when this is the default app; see [Welcome page](#welcome-page) |
+| `previewName` | no | `true` shows the invited person's name in link previews; see [Link previews](#link-previews) |
 | `description` | no | Shown only to the admin (person page, for example when choosing between [several apps](#several-apps-advanced)); never served to browsers. When missing, the standard `description` is used |
 
 List in `permissions` only the **minimum** a person needs for the app to be useful at all, not the permission of every page. The admin section warns on the page of each person who lacks one of them, so listing every page's permission would put a warning on almost everyone's page. The notes example lists `notes.read` and hides its write controls for people without `notes.write`.
@@ -130,6 +135,102 @@ Earlier versions read an `app.json` file. The build now stops with an error when
 3. Link it from `index.html`: `<link rel="manifest" href="manifest.webmanifest">`.
 4. If you had an `appleTouchIcon`, link it: `<link rel="apple-touch-icon" href="apple-touch-icon.png">`.
 5. Delete `app.json` (the build warns while it is still there).
+
+## Join page
+
+The join page (`/join/<token>`) holds the invite token, so the framework renders it and no app code ever runs on it. An app can dress it in two ways: declaratively through the `"housekey"` member, or with a `join.html` template. Either way the framework keeps the Join form, the notice for in-app browsers ("This link is open inside another app…") and the notice that the device is signed in as someone else.
+
+Without any options the page shows the built-in "Hi {name}" greeting, with the app's icon, name and colours.
+
+### Greeting and image
+
+```json
+"housekey": {
+  "id": "family",
+  "join": {
+    "text": { "en": "Welcome to the Smith family app, {name}!", "nl": "Welkom in de app van de familie Smith, {name}!" },
+    "image": "join-logo.png"
+  }
+}
+```
+
+- `text` replaces the "Hi {name}" greeting at the top of the page. It is one text, or an object with a text per language; `en` is required and used for every language without its own text. The page language is the instance language (`LOCALE`), not the visitor's browser language. At most 200 characters per text. `{name}` is the only placeholder and becomes the invited person's name. Braces are allowed only as `{name}`, written exactly like that; any other brace is a build error, which catches typos such as `{naam}`, `{ name }` or `{{name}}` (that form is for `join.html`). The text is plain text: everything, the name included, is escaped.
+- `image` is an optional picture or logo shown under the app's icon and name: a PNG in the app folder (the path is relative to the manifest, like icons, and matches upper and lower case exactly), 64 to 4096 px wide and high. It does not need to be square.
+
+### join.html
+
+For a page of your own design, put a `join.html` next to `index.html` in the built app folder (with Vite, in `public/`, which Vite copies unchanged; with Blazor, in `wwwroot/`):
+
+```html
+<!doctype html>
+<html lang="en">
+<head>
+<link rel="stylesheet" href="join.css">
+</head>
+<body>
+<main class="card">
+  <img src="logo.png" alt="">
+  <h1>Hi {{name}}</h1>
+  <p>This is the Smith family app. Tap Join below to start.</p>
+  {{join}}
+</main>
+</body>
+</html>
+```
+
+- `{{name}}` becomes the invited person's name, escaped. It may stand anywhere in text, but not in attributes.
+- `{{join}}` becomes the framework's block: the notices and the Join button. It must appear exactly once, directly inside a block element such as `<div>`, `<main>`, `<section>` or `<li>`, and not inside `<p>`, a heading, a link, `<details>`, `<table>` or a `hidden` element.
+- The build parses the template with an HTML parser and serves what it checked, re-serialised. Allowed are text, headings, paragraphs, lists, tables, `<div>`, `<section>` and similar elements, links, `<img>`, `<picture>`, `<link rel="stylesheet">` and `<style>`. Rejected, with an error naming the file: `<script>`, `<noscript>`, `<template>`, event handler attributes (`onclick=` and the like), `style=""` attributes, `javascript:` and other links that are not `http`, `https`, `mailto` or `tel` (also when written with entities, mixed case or spaces), `<form>`, `<input>`, `<button>`, `<iframe>`, `<object>`, `<embed>`, `<base>`, `<meta http-equiv>` (it could refresh or redirect the page), inline `<svg>` (use `<img src="logo.svg">`), video and audio, and any element or attribute not on the list.
+- Images and stylesheets must be files in the app folder: relative paths (or `/apps/<id>/…`) are rewritten to `/apps/<id>/…`, and a missing file is a build error. A path starting with `/` means the site root, as in a browser, so `/logo.png` is an error; write `logo.png` or `/apps/<id>/logo.png`. Links (`<a href>`) may also point to other sites or to `/`.
+- Inside a `<style>` element, `url(…)` and `@import` are not rewritten: CSS there resolves against the page's own address, not the app folder. Write the full path, `url(/apps/<id>/logo.png)`, or put the rule in a linked stylesheet, where relative paths work. Other sites and `data:` URLs are a build error in `<style>` and a warning in a linked stylesheet, because the page's policy blocks them.
+- The framework adds `rel="noopener noreferrer"` and `referrerpolicy="no-referrer"` to every link (replacing your own `rel`), so no page the template links to receives the invite link.
+- `<title>`, `<meta charset>` and `<meta name="viewport">` are dropped; the framework sets them, and replaces `<html lang>` with the instance language. Comments are dropped.
+- Class names and ids starting with `hk-`, and `.hk-`/`#hk-` selectors in the template's `<style>` and linked stylesheets, are rejected, so template styles don't clash with the framework's blocks by accident. This is not a protection: see below. Setting the framework's colour variables (`--hk-accent` and the like) is fine.
+- With `join.html`, `join.image` is not shown (the build warns). `join.text` is still used for link previews.
+
+The page is served with its own policy:
+
+```
+default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none';
+style-src <origin>/_hk/hk.css <origin>/_hk/theme/<id>.css <origin>/apps/<id>/ <hashes of the template's style elements>;
+img-src <origin>/_hk/icon.svg <origin>/apps/<id>/; font-src <origin>/apps/<id>/
+```
+
+So no script runs, styles, images and fonts come only from the framework's stylesheet and the app's own folder (a `url()` or `@import` to another site is blocked), and the only form posts to this site. The headers of the built-in page stay: `Referrer-Policy: same-origin`, `X-Robots-Tag: noindex`, `Cache-Control: no-store`.
+
+**What CSS can still do.** The framework's blocks keep their position in the page and are styled with `!important` rules that override ordinary template CSS, but CSS can always hide a part of a page, for example by hiding the element around `{{join}}`. That only hides the notices from the people the app's own author invites, and the author's app code already runs with those people's sessions, so the framework doesn't try to prevent it.
+
+### Link previews
+
+Chat apps fetch a link to show a preview. The join page carries Open Graph tags for that:
+
+- `og:title`: "Invitation to {app name}" (in the instance language);
+- `og:description`: the join text with `{name}` taken out and the spaces and punctuation around it tidied ("Welcome to the Smith family app, {name}!" becomes "Welcome to the Smith family app!"), or a generic sentence without a text. Write the text so it still reads well without the name;
+- `og:image`: the app icon, as an absolute URL. App files load without a cookie, so preview services can fetch it.
+
+**The person's name stays out of the preview by default**, because a preview in a group chat is seen by everyone in it. To include it, set `"previewName": true` in the `"housekey"` member: the title becomes "Invitation for {name} to {app name}" and the description the filled-in text. The page `<title>` is always "Join". There is no `og:url`, so the preview never repeats the invite link.
+
+Fetching the page never uses up the invite: only pressing Join does (a `POST`). A preview fetch, by WhatsApp, iMessage, Telegram, Slack, Discord or anything else, shows the same page as a browser and leaves the link working.
+
+## Welcome page
+
+People and devices without a session get the welcome page at `/`. It is public, and in an installed iPhone app it shows the field for a pairing code (see [Pairing an installed iPhone app](#pairing-an-installed-iphone-app)).
+
+By default it shows nothing of your apps: "Welcome. This is a private site…". The default app (or the only app) can give it its look by setting a `welcome` object in its `"housekey"` member, or by having a `welcome.html`:
+
+```json
+"housekey": {
+  "id": "family",
+  "welcome": { "text": "The Smith family app. Ask us for an invite link." }
+}
+```
+
+- With `welcome`, the page shows the app's icon, name and colours. `text` replaces the built-in explanation (same rules as `join.text`, but without placeholders or braces: a visitor has no name). `image` works as on the join page. `"welcome": {}` takes only the look.
+- `welcome.html` follows the same rules as `join.html` and gets the same policy; with it, `welcome.text` and `welcome.image` are not shown (the build warns). Its placeholder is `{{pair}}`, where the framework puts the pairing form; it is optional and may appear at most once. Without it the framework adds the form at the end of the page. The form only shows in an installed app (or after a wrong code), so the rest of the template is what browsers see.
+- An app that is not the default app (with several apps and no `"defaultApp"`, there is none) doesn't change the welcome page.
+- The page keeps `noindex`, so search engines don't list it.
+
+**Keep it vague.** Anyone who opens your address sees this page. "The Smith family app" is fine; leave out members' names, your address and photos.
 
 ## Paths and the base URL
 
@@ -256,7 +357,7 @@ Several people can use the same device one after another, and the admin can view
 
 ## Pairing an installed iPhone app
 
-On iPhone, an app added to the home screen does not share Safari's cookies, so it starts signed out. Show a pairing button in your app when `install.platform()` is `'ios-safari'` and call `pairing.show()`: it displays the code with the text "Type this into the app on this phone. Never read it out or send it to anyone." in the instance language. (If you build your own dialog with `pairing.createCode()`, show that same warning.) The installed app opens on the framework's welcome page, which in standalone mode shows a code field. A correct code signs the installed app in as the same person. Codes are valid for 10 minutes and work once.
+On iPhone, an app added to the home screen does not share Safari's cookies, so it starts signed out. Show a pairing button in your app when `install.platform()` is `'ios-safari'` and call `pairing.show()`: it displays the code with the text "Type this into the app on this phone. Never read it out or send it to anyone." in the instance language. (If you build your own dialog with `pairing.createCode()`, show that same warning.) The installed app opens on the framework's welcome page, which in standalone mode shows a code field (also with a [`welcome.html`](#welcome-page), at its `{{pair}}`). A correct code signs the installed app in as the same person. Codes are valid for 10 minutes and work once.
 
 iOS keeps the name and icon an app had when it was added to the home screen. With several apps, after the admin gives someone a different app, the installed icon opens the new app but keeps the old name and icon until the person removes it and adds it again.
 
@@ -414,4 +515,5 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 
   - On the dev server, `onAppChange()` does nothing, and an `unauthenticated` error only rejects instead of going to `/` (which would be the dev server itself).
   - Blazor's `dotnet watch` has no such proxy; use the full `npm run build` and `npm run dev` loop.
+- The invite links `npm run seed:local` prints can be opened and reloaded as often as you like until you press Join, which makes them handy while designing a `join.html`. Templates are built into the Worker like the entry page, so run `npm run build` again after editing `join.html` or `welcome.html`.
 - Testing on a real phone needs HTTPS: `wrangler dev --local-protocol https` plus a tunnel. The tunnel must keep the original `Host` header (or the public hostname must reach the Worker unchanged); if it rewrites `Host` to `localhost`, every write, starting with **Join**, is refused with `bad_origin`, because the `Origin` the phone sends no longer matches. Passkeys and cookies belong to the tunnel's hostname.

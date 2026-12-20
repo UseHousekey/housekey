@@ -37,6 +37,13 @@
       ]
     },
     {
+      "name": "Bea",
+      "app": "second",
+      "roles": [
+        "family"
+      ]
+    },
+    {
       "name": "Carol",
       "app": "hello",
       "roles": [

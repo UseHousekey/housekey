@@ -24,6 +24,9 @@ export {
   type AppManifest,
   type HousekeyAppEntry,
   type HousekeyAppIcon,
+  type HousekeyAppImage,
+  type HousekeyPageOptions,
+  type HousekeyPageTemplate,
 } from './apps';
 export type { HkBatchItems, HkDb, HkOrm } from './db';
 export { escapeAttr, escapeHtml, html, rawHtml, SafeHtml } from './escape';
@@ -73,7 +76,7 @@ export {
   type RouteOptions,
   type SecretSource,
 } from './modules';
-export { isInAppBrowser } from './pages';
+export { isInAppBrowser, templateCsp, withoutName } from './pages';
 export {
   DEFAULT_REMOTE_MAX_BODY_BYTES,
   DEFAULT_REMOTE_TIMEOUT_MS,
