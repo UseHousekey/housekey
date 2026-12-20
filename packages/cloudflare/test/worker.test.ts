@@ -1,7 +1,9 @@
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
-import { d1Db, plainHttpResponse } from '@housekey/cloudflare';
-import { invites, people } from '@housekey/core/internal';
+import { createWorker, d1Db, plainHttpResponse, type CloudflareEnv } from '@housekey/cloudflare';
+import { invites, people, remoteModule, roles } from '@housekey/core/internal';
+import { helloHandler } from '../../../examples/services/hello/src/app';
+import { jwksKeys } from '../../../examples/services/hello/src/verify';
 import { completeSetup, emptyDb, migratedDb, serviceContext } from '../../../test/support/helpers';
 
 const ORIGIN = 'https://example.com';
@@ -156,5 +158,78 @@ describe('module secrets and the client IP through the Worker', () => {
     const body = await res.text();
     expect(JSON.parse(body)).toEqual({ error: 'internal' });
     expect(body).not.toContain(String((env as unknown as Record<string, unknown>).PROBE_TOKEN));
+  });
+});
+
+describe('remote modules through the Worker', () => {
+  const ctx = { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext;
+  const hello = (target: { binding: string } | { secret: string }) =>
+    remoteModule({ id: 'hello', permissions: [{ id: 'hello.greet', description: 'Be greeted' }], target, clientIp: true });
+
+  async function signedIn(fetchWith: (path: string, init?: RequestInit) => Promise<Response>): Promise<string> {
+    const svc = serviceContext(await migratedDb());
+    await completeSetup(svc);
+    const person = await people.createPerson(svc, { name: 'Alice' });
+    const role = await roles.createRole(svc, { name: 'greeters', permissions: ['hello.greet'] });
+    await roles.assignRole(svc, person.id, role.id);
+    const invite = await invites.createInvite(svc, person.id);
+    const joined = await fetchWith(`/join/${invite.token}`, { method: 'POST', headers: { Origin: ORIGIN }, redirect: 'manual' });
+    return joined.headers.get('Set-Cookie')!.split(';')[0]!;
+  }
+
+  it('forwards through a service binding; the service verifies the token against /api/hk/jwks', async () => {
+    const worker = createWorker({ modules: [hello({ binding: 'HELLO' })] });
+    const seen: Request[] = [];
+    const keys = jwksKeys(`${ORIGIN}/api/hk/jwks`, { fetch: ((url: string) => call(new URL(url).pathname)) as typeof fetch });
+    const service = helloHandler({ issuer: ORIGIN, audience: 'hello', keys });
+    const workerEnv = { ...env, HELLO: { fetch: async (request: Request) => (seen.push(request.clone()), service(request)) } } as unknown as CloudflareEnv;
+    const call = (path: string, init?: RequestInit) => worker.fetch!(new Request(ORIGIN + path, init) as never, workerEnv, ctx) as Promise<Response>;
+    const cookie = await signedIn(call);
+    const res = await call('/api/hello', { headers: { Cookie: cookie, 'CF-Connecting-IP': '198.51.100.8' } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ message: 'Hello Alice, you may: hello.greet' });
+    expect(res.headers.get('Content-Security-Policy')).toContain('sandbox');
+    expect(seen[0]!.url).toBe('https://hello.housekey.internal/');
+    expect(seen[0]!.headers.get('Cookie')).toBeNull();
+    expect(seen[0]!.headers.get('CF-Connecting-IP')).toBeNull();
+    const payload = seen[0]!.headers.get('Authorization')!.split('.')[1]!;
+    expect(JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))).toMatchObject({ aud: 'hello', ip: '198.51.100.8' });
+    const echo = await call('/api/hello/echo?a=b', { method: 'POST', headers: { Cookie: cookie, Origin: ORIGIN, 'Content-Type': 'text/plain' }, body: 'hi' });
+    expect(await echo.json()).toEqual({ method: 'POST', path: '/echo', query: '?a=b', body: 'hi', contentType: 'text/plain' });
+  });
+
+  it('forwards a URL target through the fetch it was given, with a token and without the cookie', async () => {
+    const seen: Request[] = [];
+    const worker = createWorker({
+      modules: [remoteModule({ id: 'hello', permissions: [{ id: 'hello.greet', description: 'Be greeted' }], target: 'https://hello.example.net/base' })],
+      fetch: async (request) => (seen.push(request), Response.json({ ok: true })),
+    });
+    const call = (path: string, init?: RequestInit) => worker.fetch!(new Request(ORIGIN + path, init) as never, env as unknown as CloudflareEnv, ctx) as Promise<Response>;
+    const cookie = await signedIn(call);
+    const res = await call('/api/hello/x?y=1', { headers: { Cookie: cookie } });
+    expect(await res.json()).toEqual({ ok: true });
+    expect(seen[0]!.url).toBe('https://hello.example.net/base/x?y=1');
+    expect(seen[0]!.headers.get('Authorization')).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+    expect(seen[0]!.headers.get('Cookie')).toBeNull();
+  });
+
+  it('answers 503 for a binding the Worker lacks, and for the test entry while HELLO_URL is not set', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const worker = createWorker({ modules: [hello({ binding: 'MISSING' })] });
+      const call = (path: string, init?: RequestInit) => worker.fetch!(new Request(ORIGIN + path, init) as never, env as unknown as CloudflareEnv, ctx) as Promise<Response>;
+      const cookie = await signedIn(call);
+      expect((await call('/api/hello', { headers: { Cookie: cookie } })).status).toBe(503);
+      expect(errors.mock.calls.flat().join('\n')).toContain('no service binding named MISSING');
+      expect((await fetchWorker('/api/hello', { headers: { Cookie: cookie } })).status).toBe(503);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('serves the JWKS of the test entry without a session', async () => {
+    const res = await fetchWorker('/api/hk/jwks');
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { keys: unknown[] }).keys).toHaveLength(1);
   });
 });

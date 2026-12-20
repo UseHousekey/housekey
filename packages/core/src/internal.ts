@@ -74,6 +74,19 @@ export {
   type SecretSource,
 } from './modules';
 export { isInAppBrowser } from './pages';
+export {
+  DEFAULT_REMOTE_MAX_BODY_BYTES,
+  DEFAULT_REMOTE_TIMEOUT_MS,
+  parseTargetUrl,
+  REMOTE_TOKEN_LIFETIME_S,
+  remoteModule,
+  upstreamUrl,
+  type RemoteConfig,
+  type RemoteModuleOptions,
+  type RemoteTarget,
+  type ServiceFetcher,
+  type ServiceSource,
+} from './remote';
 export * from './schema';
 export * as audit from './services/audit';
 export { claimThenInsertSession, SESSION_LIFETIME_MS, type ClaimedSession, type ClaimOptions } from './services/claim';
@@ -83,6 +96,7 @@ export * as pairing from './services/pairing';
 export * as people from './services/people';
 export { ipBucket, RATE_WINDOW_MS } from './services/rate';
 export { instanceKey, type InstanceKey } from './services/secret';
+export { SIGNING_KEY_META, tokenSigner, type PublicJwk, type TokenSigner } from './services/signing';
 export { type Person } from './services/people';
 export { SingleAdminError, ValidationError } from './services/errors';
 export { ADMIN_PERMISSION, adminHolders, assertSingleAdmin, type AdminChange } from './services/admins';

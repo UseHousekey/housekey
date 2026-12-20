@@ -3,6 +3,6 @@
 import { createWorker } from '@housekey/cloudflare';
 import { notes } from '@housekey/example-notes-module';
 import { apps } from './generated/registry';
-import { probe, unconfigured } from './probe-modules';
+import { hello, probe, unconfigured } from './probe-modules';
 
-export default createWorker({ apps, modules: [notes, probe, unconfigured] });
+export default createWorker({ apps, modules: [notes, probe, unconfigured, hello] });

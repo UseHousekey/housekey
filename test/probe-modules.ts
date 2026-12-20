@@ -1,6 +1,7 @@
 // Test-only modules loaded by test/worker.ts and test/server.ts: they show what the framework hands a
-// module (its client IP and its own secrets) and how a module with a missing secret answers.
-import type { HousekeyModule } from '@housekey/core';
+// module (its client IP and its own secrets), how a module with a missing secret answers, and a
+// remote module in front of the example service.
+import { remoteModule, type HousekeyModule } from '@housekey/core';
 
 /** Its secret `PROBE_TOKEN` is set in every test environment. */
 export const probe: HousekeyModule = {
@@ -27,3 +28,15 @@ export const unconfigured: HousekeyModule = {
     r.get('/', { permission: 'signed-in' }, (c) => c.json({ ok: true }));
   },
 };
+
+/**
+ * Forwards to the example service in examples/services/hello. The end-to-end setup starts that
+ * service and sets `HELLO_URL`; elsewhere it is not set, so `/api/hello` answers 503.
+ */
+export const hello: HousekeyModule = remoteModule({
+  id: 'hello',
+  name: 'Hello',
+  permissions: [{ id: 'hello.greet', description: { en: 'Be greeted by the example service.', nl: 'Begroet worden door de voorbeelddienst.' } }],
+  target: { secret: 'HELLO_URL' },
+  clientIp: true,
+});

@@ -1,4 +1,4 @@
-import { createHousekey, validateModules, type HkDb, type HousekeyApp, type HousekeyOptions } from '@housekey/core';
+import { createHousekey, validateModules, type HkDb, type HousekeyApp, type HousekeyOptions, type ServiceFetcher } from '@housekey/core';
 import { schema } from '@housekey/core/internal';
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -59,11 +59,20 @@ function stringVar(env: CloudflareEnv, name: string): string | undefined {
   return Object.hasOwn(env, name) && typeof value === 'string' ? value : undefined;
 }
 
+/** A service binding (another Worker) of the environment; variables and other bindings don't count. */
+function serviceBinding(env: CloudflareEnv, name: string): ServiceFetcher | undefined {
+  if (!Object.hasOwn(env, name)) return undefined;
+  const value: unknown = (env as unknown as Record<string, unknown>)[name];
+  if (typeof value !== 'object' || value === null || typeof (value as { fetch?: unknown }).fetch !== 'function') return undefined;
+  const binding = value as ServiceFetcher;
+  return { fetch: (request) => binding.fetch(request) };
+}
+
 /**
  * Creates the Worker entry. Modules are checked right away, so a broken module stops the Worker
  * at startup. The core instance is built lazily on the first request of an isolate (the core then
- * runs pending migrations itself), with module secrets read from the Worker's environment (secrets and
- * variables are fixed per deployment). Plain HTTP is redirected to HTTPS first. Per request it passes the
+ * runs pending migrations itself), with module secrets and the service bindings of remote modules read
+ * from the Worker's environment (both are fixed per deployment). Plain HTTP is redirected to HTTPS first. Per request it passes the
  * client IP from `CF-Connecting-IP` and `ctx.waitUntil`.
  */
 export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler<CloudflareEnv> {
@@ -78,7 +87,12 @@ export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler
         ...options,
         db: d1Db(env.DB),
         assets: { fetch: (req) => env.ASSETS.fetch(req) },
-        config: { locale: env.LOCALE, setupCode: env.SETUP_CODE, secrets: (id) => stringVar(env, id) },
+        config: {
+          locale: env.LOCALE,
+          setupCode: env.SETUP_CODE,
+          secrets: (id) => stringVar(env, id),
+          services: (name) => serviceBinding(env, name),
+        },
       });
       return app.fetch(request, {
         platform: {

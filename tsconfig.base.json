@@ -11,6 +11,7 @@
     "verbatimModuleSyntax": false,
     "skipLibCheck": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "forceConsistentCasingInFileNames": true
   }

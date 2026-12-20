@@ -1,0 +1,13 @@
+// EXAMPLE: the hello service as its own Worker, reached by Housekey through a service binding.
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "name": "housekey-hello",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  // Lets the Worker fetch Housekey's key set from a Worker on the same account through its public address.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  // No workers.dev address and no routes: the Worker is reachable only through the binding.
+  "workers_dev": false,
+  // Set this to the address people open Housekey at before deploying.
+  "vars": { "HOUSEKEY_ORIGIN": "http://localhost:8787" }
+}

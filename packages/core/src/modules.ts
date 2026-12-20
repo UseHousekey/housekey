@@ -6,6 +6,7 @@ import { errorResponse, HkHttpError, jsonError } from './http/errors';
 import { lintModuleMigrationSql } from './migration-lint';
 import type { Migration } from './migrator';
 import { SingleAdminError, ValidationError } from './services/errors';
+import { checkRemote, type RemoteConfig } from './remote';
 import { PERMISSION_PATTERN } from './services/permissions';
 
 /** Text shown to the admin: one string, or one string per locale (`en` is required and the fallback). */
@@ -58,6 +59,11 @@ export interface HousekeyModule {
    */
   secrets?: readonly ModuleSecret[];
   routes(router: ModuleRouter): void;
+  /**
+   * Set by `remoteModule()`: requests to `/api/<id>/…` are forwarded to a separate service
+   * instead of handled by routes.
+   */
+  remote?: RemoteConfig;
 }
 
 export type ModuleHandler = (c: ModuleContext) => Response | Promise<Response>;
@@ -287,12 +293,13 @@ function checkModule(module: HousekeyModule, problems: string[]): ModuleRoute[] 
       fail(`routes() threw: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  if (module.remote !== undefined) checkRemote(module, fail, declared, secretIds, routes.length);
   return routes;
 }
 
 /**
  * Checks every module once, at startup: ids, reserved ids, permission ids and prefixes, secret ids,
- * migration ids and SQL, and the permission of every route. Throws a `ModuleError` that lists all problems.
+ * migration ids and SQL, the permission of every route, and a remote module's target and options. Throws a `ModuleError` that lists all problems.
  */
 export function validateModules(modules: readonly HousekeyModule[]): RegisteredModule[] {
   const problems: string[] = [];

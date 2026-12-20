@@ -1,6 +1,6 @@
 # Module contract
 
-A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects passed to the framework in your instance's `src/worker.ts` (Cloudflare) and `src/server.ts` (Node), which load the same list. Your own modules go in `modules/<name>`, one npm workspace each. The repository ships one example module, `examples/modules/notes`.
+A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects passed to the framework in your instance's `src/worker.ts` (Cloudflare) and `src/server.ts` (Node), which load the same list. Your own modules go in `modules/<name>`, one npm workspace each. The repository ships one example module, `examples/modules/notes`. A module can also live in a separate service, in any language, behind Housekey's permission checks: see [Remote modules](#remote-modules).
 
 ## Trust model
 
@@ -86,7 +86,8 @@ The framework validates all modules when the Worker starts (`createWorker` does 
 - permission ids that are invalid, duplicated or lack the `<id>.` prefix, and permissions without a description;
 - secret ids that aren't upper case, lack the `<ID>_` prefix, are declared twice or take a name the framework or Node.js uses, and secrets without a description (see [Secrets](#secrets));
 - route paths that don't start with `/`, routes registered twice (also when only the parameter names differ, such as `/items/:id` and `/items/:itemId`), and routes whose permission the module didn't declare (`admin` included: module routes can't require framework permissions);
-- migration ids that don't match `^[0-9]{4}_[a-z0-9_]+$`, appear twice or are not in ascending order, and migration SQL that breaks the rules below.
+- migration ids that don't match `^[0-9]{4}_[a-z0-9_]+$`, appear twice or are not in ascending order, and migration SQL that breaks the rules below;
+- for a remote module: its target, its permission gate and its options (see [Remote modules](#remote-modules)).
 
 `validateModules()` and `lintModuleMigrationSql()` are exported, so a module's own tests can run the same checks.
 
@@ -154,163 +155,7 @@ The Node server reads module secrets from its environment variables when it star
         LIGHT_HA_TOKEN: ${LIGHT_HA_TOKEN}
   ```
 
-  and in `.env`: `LIGHT_HA_TOKEN='…'` (single quotes: without them Compose treats a `# Module contract
-
-A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects passed to the framework in your instance's `src/worker.ts` (Cloudflare) and `src/server.ts` (Node), which load the same list. Your own modules go in `modules/<name>`, one npm workspace each. The repository ships one example module, `examples/modules/notes`.
-
-## Trust model
-
-Modules are **trusted code** chosen by the deployer. They run inside the Worker with full access to the database, including the framework's own tables: it can read `hk_meta` (the instance secret), read sessions, passkeys and the audit log, and create a session for anyone. Installing a module is giving its author the admin role. The checks described below catch mistakes, not malicious code. Only install modules you trust, and always use Drizzle's query builder or bound parameters, never string-built SQL.
-
-## Dependencies
-
-A module is an npm package (a workspace in `modules/<name>`) that depends on `@housekey/core` and on exactly the `drizzle-orm` version the framework uses (`0.45.4` today). npm workspaces then share one copy; a second copy of Drizzle gives type errors and query objects the framework's database can't run.
-
-## Interface
-
-Import the types from `@housekey/core`:
-
-```ts
-type LocalText = string | ({ en: string } & Record<string, string>); // one string, or one per locale
-
-interface HousekeyModule {
-  id: string;                         // ^[a-z][a-z0-9]{1,31}$, not reserved
-  name?: LocalText;                   // shown in the admin role editor; defaults to the id
-  permissions: ModulePermission[];
-  migrations: { id: string; sql: string }[]; // ordered, forward-only
-  secrets?: ModuleSecret[];           // values from the deployment's environment, see Secrets
-  routes(router: ModuleRouter): void;  // registers routes only: no side effects, may run more than once
-}
-
-interface ModuleSecret {
-  id: string;                         // upper case, starts with the upper-cased module id and _
-  description: LocalText;             // what it is and where to get it, shown to the admin
-}
-
-interface ModulePermission {
-  id: string;                         // starts with `${module id}.`
-  label?: LocalText;                  // short name in the role editor; defaults to the id
-  description: LocalText;             // what it allows, shown under the label
-}
-
-type ModuleHandler = (c: ModuleContext) => Response | Promise<Response>;
-interface RouteOptions { permission: string } // a declared permission, or "signed-in"
-
-interface ModuleRouter {
-  get(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  post(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  put(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  patch(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  delete(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-}
-
-interface ModuleContext {
-  request: Request;
-  url: URL;
-  params: Record<string, string>;     // decoded route parameters
-  person: { id: string; name: string; permissions: string[]; settings: Record<string, unknown> };
-  viewAs: boolean;
-  db: HkDb;
-  secrets: Readonly<Record<string, string>>; // this module's own secrets, see Secrets
-  clientIp: string | null;            // the visitor's IP address, see Client IP
-  waitUntil(p: Promise<unknown>): void;
-  readJson<T = unknown>(opts?: { maxBytes?: number }): Promise<T>;
-  json(body: unknown, status?: number): Response;
-  error(status: number, code: string, message?: string, options?: { reason?: string }): Response;
-}
-```
-
-- **`id`**: lowercase letters and digits, no dashes (it is also the table prefix). Reserved because framework URLs use them: `me`, `admin`, `setup`, `hk`, `pair`, `join`, `auth`, `apps`, `manifest`. `hk` is also the prefix of the framework's own migration ids (`hk/0000_init`), so a module can never collide with them. New framework endpoints only go under `/api/hk/`, `/api/me/`, `/api/admin/` and `/api/setup/`, so this list won't grow and no future release takes an id you use.
-- **`permissions`**: the permissions the module defines, shown in the admin role editor grouped under the module's `name`. Ids match `^[a-z0-9][a-z0-9._:-]{0,63}$`, start with `<id>.` and are unique. Every permission needs a description. Localised texts need an `en` entry, which is the fallback; the admin sees the instance locale.
-- **`person`**: who the request acts for. While the admin views the app as someone, this is the viewed person, with their permissions and settings.
-- **`viewAs`**: `true` while the admin views the app as `person`. Writes are already blocked (see below); use it to skip side effects such as "last read" markers in GET handlers.
-- **`db`**: `db.orm` is a Drizzle SQLite database (async API); `db.batch([...])` runs several statements atomically. Interactive transactions (`db.orm.transaction`) are not available on any platform; use `db.batch`. Check whether a write hit a row with `RETURNING`, not with driver-specific result metadata. A `select` inside `db.batch` must not return two columns with the same name (for example `id` from two joined tables): alias them, or Cloudflare D1 merges them.
-- **`readJson()`**: requires `Content-Type: application/json` (415 otherwise), enforces the size limit (default 64 KB, 413 above it, counted while reading so a missing or wrong `Content-Length` doesn't help) and parses the body (400 `invalid_body` if it isn't JSON). Let its errors propagate: the framework turns them into those 400, 413 and 415 responses. The parsed value can be anything JSON allows, `null` included, so check its shape. Some clients escape every non-ASCII character as `\uXXXX` (six bytes each), so leave room for that when you derive `maxBytes` from a limit in characters or UTF-8 bytes. Non-JSON bodies are the module's own responsibility.
-- **`secrets`**: the module's declared secrets by id, frozen. See [Secrets](#secrets).
-- **`clientIp`**: the visitor's IP address, or `null` when unknown. A coarse hint, never proof of identity; see [Client IP](#client-ip).
-- **`waitUntil()`**: run work after the response is sent.
-- **`json()`**: a JSON response; framework security headers are added to every module response. Responses are per person: never mark them `Cache-Control: public`.
-- **`error()`**: returns the standard error JSON `{ "error": code, "reason"?: …, "message"?: … }`. Use the framework codes where they fit (`invalid_body`, `not_found`, `payload_too_large`, `forbidden`) so apps can handle them in one place, and `reason` for a machine-readable detail apps can translate. For custom headers, return your own `Response`; the framework headers are still added.
-
-A handler that throws or doesn't return a `Response` answers 500 `internal`; the error is logged, with the module's secret values replaced by `[redacted]` where the framework can find them (see [Secrets](#secrets)). Errors from `readJson()` are the exception: they become 400, 413 or 415, so let them propagate.
-
-### Startup validation
-
-The framework validates all modules when the Worker starts (`createWorker` does so before the first request) and stops with one error listing every problem:
-
-- invalid, reserved or duplicate module ids;
-- permission ids that are invalid, duplicated or lack the `<id>.` prefix, and permissions without a description;
-- secret ids that aren't upper case, lack the `<ID>_` prefix, are declared twice or take a name the framework or Node.js uses, and secrets without a description (see [Secrets](#secrets));
-- route paths that don't start with `/`, routes registered twice (also when only the parameter names differ, such as `/items/:id` and `/items/:itemId`), and routes whose permission the module didn't declare (`admin` included: module routes can't require framework permissions);
-- migration ids that don't match `^[0-9]{4}_[a-z0-9_]+$`, appear twice or are not in ascending order, and migration SQL that breaks the rules below.
-
-`validateModules()` and `lintModuleMigrationSql()` are exported, so a module's own tests can run the same checks.
-
-## Routes and the permission gate
-
-- Routes are mounted at `/api/<id>`. Paths use Hono syntax (`/:noteId`) relative to that mount; the module root is `/`. Register fixed paths (`/search`) before parameter paths (`/:noteId`) at the same level, because the first match wins.
-- A trailing slash doesn't matter. `HEAD` is answered by the `GET` handler. Unknown paths and methods return a JSON 404.
-- Every route declares a permission: one the module declared, or `"signed-in"` for anyone with a valid session. The framework checks the session and the permission **before** your handler runs, and answers 401 (`unauthenticated` or `revoked`) or 403 `forbidden` otherwise. There are no unauthenticated module routes in v1.
-- Requests that change something (anything other than GET/HEAD) must pass the framework's same-origin check (403 `bad_origin`); this already happens before your handler.
-- **GET handlers must not write.** When the admin views the app as someone, the framework blocks all other methods with 403 `view_as_read_only`, and relies on GET being read-only.
-- Store data per person with `ctx.person.id`.
-- Bound per-person growth (a maximum count or size). D1 limits are per instance, so one person's loop affects everyone.
-
-## Secrets
-
-A module that talks to another service, such as Home Assistant, needs a value that must not be in the code or the database: an access token, a password, an API key. Declare it as a secret and Housekey reads it from the environment of the deployment.
-
-```ts
-export const light: HousekeyModule = {
-  id: 'light',
-  permissions: [{ id: 'light.use', description: 'Switch the lights.' }],
-  migrations: [],
-  secrets: [
-    { id: 'LIGHT_HA_TOKEN', description: 'A long-lived access token from your Home Assistant profile page.' },
-    { id: 'LIGHT_HA_URL', description: { en: 'The Home Assistant address, such as https://ha.example.com', nl: 'Het adres van Home Assistant, zoals https://ha.example.com' } },
-  ],
-  routes(r) {
-    r.post('/on', { permission: 'light.use' }, async (c) => {
-      const res = await fetch(`${c.secrets.LIGHT_HA_URL}/api/services/light/turn_on`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${c.secrets.LIGHT_HA_TOKEN}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entity_id: 'light.living_room' }),
-      });
-      return res.ok ? c.json({ ok: true }) : c.error(502, 'light_unavailable');
-    });
-  },
-};
-```
-
-On Cloudflare the Worker runs in Cloudflare's network, so Home Assistant must be reachable from the internet over HTTPS (for example through its remote access or a tunnel); a `.local` name or a LAN address works only on Docker or Node at home.
-
-- **Ids** are environment variable names: upper-case letters, digits and `_`, starting with the module id in upper case and `_` (`LIGHT_` for module `light`), so two modules can never share one. Names the framework or Node.js uses are refused, even when the module id matches: `PUBLIC_ORIGIN`, `HOUSEKEY_INSECURE_LOCAL`, `DATABASE_PATH`, `PORT`, `HOST`, `TRUSTED_PROXIES`, `ASSETS_DIR`, `LOCALE`, `SETUP_CODE`, `DB`, `ASSETS`, `NODE_ENV`, `PATH`, `HOME`, and everything starting with `HOUSEKEY_` or `NODE_`. Every secret needs a description: the admin sees it next to the secret's id.
-- **`c.secrets`** holds only the module's own declared secrets, frozen: it never sees another module's secrets, the framework's settings or anything else in the environment. This keeps modules from using each other's or the framework's values by mistake; it is not a sandbox: module code runs in the same process and can read the whole environment (see [Trust model](#trust-model)). Values are read once, when the instance starts (Cloudflare: on the first request of each Worker instance), and kept exactly as set; an empty or whitespace-only value counts as not set.
-- **A missing secret** doesn't stop the instance. Every route of that module answers `503` with `{"error":"module_unconfigured"}`, after the session and permission checks (so only people who may use the module learn that it isn't configured); other modules, the apps and the admin section keep working. The server logs one line naming the module and the missing secret ids when it starts (Cloudflare: on the first request of each Worker instance, in Workers & Pages → your Worker → Observability or `npx wrangler tail`; Docker: `docker compose logs housekey`). Your handler never runs without all its secrets.
-- **The admin section** lists each module's secrets under Roles, with "set" or "not set". It never shows a value, and no API returns one.
-- **Never leak a value.** Don't return it in a response, don't log it and don't put it in an error message. If a handler throws anyway, the framework answers `500 internal` and logs the error as text (message, stack and one level of `cause`) with the module's secret values replaced by `[redacted]` (also when trimmed or JSON-escaped, and for work passed to `waitUntil()`). This is best effort: encoded forms (URL-encoded, Base64 in `Basic` auth) are not recognised, and neither are errors from a response body that streams after the handler returned, or your own `console.log` calls.
-- **Never commit a value.** Keep secrets out of the repository, `wrangler.jsonc`, `compose.yaml` and the code.
-
-### Setting secrets on Cloudflare
-
-```sh
-npx wrangler secret put LIGHT_HA_TOKEN
-```
-
-asks for the value and stores it encrypted with the Worker (run `npx wrangler login` first). You can also add it in the Cloudflare dashboard under Workers & Pages → your Worker → Settings → Variables and Secrets; choose type "Secret": a plain "Text" variable is removed by the next deploy, because `wrangler.jsonc` defines the variables. The Deploy to Cloudflare form asks for every name in `.dev.vars.example`, with the description from `cloudflare.bindings` in `package.json`, so add your secret there too. Only plain text variables and secrets are read; Secrets Store bindings and JSON `vars` count as not set. For `wrangler dev`, put the values in a `.dev.vars` file next to `wrangler.jsonc` (git ignores it), one `NAME=value` per line. `.dev.vars.example` in this repository lists the framework's own variables; add the names of your module's secrets there without values, so the next person knows what to set.
-
-### Setting secrets on Node and Docker
-
-The Node server reads module secrets from its environment variables when it starts. It doesn't read a `.env` file itself.
-
-- **Docker Compose:** add the secret to the `environment:` of the `housekey` service in `compose.yaml`, taking its value from the `.env` file next to it:
-
-  ```yaml
-      environment:
-        LIGHT_HA_TOKEN: ${LIGHT_HA_TOKEN}
-  ```
-
- in the value as a variable and silently cuts it off). Compose uses `.env` only to fill in the `${…}` placeholders in `compose.yaml`; a value reaches the container only through `environment:` (or an `env_file:` entry). Keep `.env` out of version control and readable only by you (`chmod 600 .env`). `compose.example.yaml` has a commented line to copy.
+  and in `.env`: `LIGHT_HA_TOKEN='…'` (single quotes: without them Compose treats a `$` in the value as a variable and silently cuts it off). Compose uses `.env` only to fill in the `${…}` placeholders in `compose.yaml`; a value reaches the container only through `environment:` (or an `env_file:` entry). Keep `.env` out of version control and readable only by you (`chmod 600 .env`). `compose.example.yaml` has a commented line to copy.
 - **systemd:** `Environment=LIGHT_HA_TOKEN=…` in the service unit, or better `EnvironmentFile=/etc/housekey/secrets.env` with a file only root can read.
 - **By hand:** set the variable in the shell that starts the server, or keep them in a file outside the repository and start the server with `node --env-file=/etc/housekey/secrets.env --disable-warning=ExperimentalWarning dist/server/server.mjs`.
 
@@ -367,6 +212,296 @@ r.get('/at-home', { permission: 'signed-in' }, async (c) => {
 
 If the home has IPv6, the sensor needs to report the home's IPv6 network as well; a phone that connects over IPv6 never matches an IPv4 address.
 
+## Remote modules
+
+A remote module is a module whose routes run in a separate service: written in another language, running on a computer at home, or deployed on its own. Housekey stays the front door: it checks the session, the permission, the origin and view-as exactly as for an in-process module, then forwards the request to the service with a short-lived signed token that says who the person is. The service has no access to Housekey's database and needs no secret from it: it verifies the token with Housekey's public key.
+
+### Declaring one
+
+Remote modules go in the same `modules` list, in both `src/worker.ts` and `src/server.ts`. Declare it once, for example in `modules/lights.ts`, and import it in both entry files. With a `{ binding }` target, the Node entry spreads the same options with a URL target.
+
+```ts
+import { remoteModule } from '@housekey/core';
+
+const lights = remoteModule({
+  id: 'lights',
+  name: 'Lights',
+  permissions: [
+    { id: 'lights.read', description: 'See which lights are on.' },
+    { id: 'lights.switch', description: 'Switch lights on and off.' },
+  ],
+  target: { secret: 'LIGHTS_URL' },
+});
+
+export default createWorker({ apps, modules: [notes, lights] });
+```
+
+- **`id`, `name`, `permissions`**: as for any module (same id rules, reserved ids and duplicate check; permission ids start with `<id>.`); the permissions appear in the admin role editor. A remote module has no migrations and no routes of its own.
+- **`target`**: where the service is.
+  - a URL, `"https://lights.example.com/api"` (or `{ url: "…" }`). Requests to `/api/lights/<rest>` go to `https://lights.example.com/api/<rest>`.
+  - `{ secret: "LIGHTS_URL" }`: the URL is the value of a module secret, so it doesn't have to be in your repository. The secret is added to the module's secrets for you; list it in `secrets` only to describe it in your own words. It is a remote module's only secret: Housekey sends no secrets to a remote service, so any other declared secret is refused at startup. While it isn't set, the module answers 503 `module_unconfigured`, as described under [Secrets](#secrets). List it in `.dev.vars.example` and `cloudflare.bindings` like any secret, so the Deploy form asks for it ([Secrets](#secrets)).
+  - `{ binding: "LIGHTS" }`: a Cloudflare service binding to another Worker (Cloudflare only). Add it to `wrangler.jsonc`: `"services": [{ "binding": "LIGHTS", "service": "my-lights-worker" }]`. The other Worker sees requests for `https://lights.housekey.internal/<rest>`. If the Worker has no such binding, the module answers 503 `module_unconfigured` and the log names it. In local dev, if the bound Worker isn't running, wrangler answers 503 itself ("Worker … not found"); start it. On Node a binding target stops the server at startup with a message to use a URL. See [With a service binding](#with-a-service-binding).
+- **URL rules**: `https:` is required. Plain `http:` is accepted for `localhost`, loopback addresses and private addresses written as such (`http://192.168.1.20:8123`, `http://10.0.0.5`, `http://[fd00::5]`); `allowHttp: true` allows plain `http:` to any host: use it for a home network name (`http://homeassistant.local:8123`), a Compose service name or a Tailscale address (Tailscale's 100.64.0.0/10 and Compose service names need it too), and only when you vouch that the path never leaves networks you trust. Link-local addresses (169.254.0.0/16, fe80::/10) are never accepted without it. The token is valid for a minute, but anyone who reads it on the network can use it in that minute, so use HTTPS wherever the path leaves your home network. The URL may not contain a user name, password, query or fragment.
+- **Where the service can be**: a Worker on Cloudflare can only reach addresses on the internet. A service at home then needs a public HTTPS address, for example through Cloudflare Tunnel. The Node server at home can use a LAN address.
+- **`permission`**: what a person needs before anything is forwarded. When absent, any one of the module's declared permissions is enough; set it to one of them to require that one, or to `"signed-in"` for anyone with a session (required when the module declares no permissions). The service decides the rest from the token's `permissions`.
+- **`clientIp: true`**: put the visitor's IP address in the token (`ip`, `null` when unknown). See [Client IP](#client-ip) for what it is worth.
+- **`timeoutMs`**: how long the service gets to send its response headers (default 5000, at most 60000).
+- **`maxBodyBytes`**: the largest request body forwarded (default 1 MiB, at most 16 MiB).
+
+### What is forwarded
+
+- The method (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`; others get 404), the rest of the path after `/api/<id>`, the query string, and the body.
+- Only these headers from the browser: `Accept`, `Accept-Language`, `Content-Type`, `Content-Language`, `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since`, `If-Range`, `Range` and `User-Agent`. Cookies, `Authorization`, `X-Forwarded-*`, `Forwarded`, `CF-*`, Housekey's own `X-HK-*` headers and anything else are never forwarded, so the service can trust no header except the token. Put other data in the query or the body. The HTTP client adds its own transport headers (`Host`, `Accept-Encoding`, `Connection`, and `CF-Worker` on Cloudflare).
+- `Authorization: Bearer <token>`, Housekey's token.
+- Paths that could leave the target's base path are refused with 404 and never forwarded: dot segments (also percent-encoded), encoded slashes and backslashes (`%2F`, `%5C`), backslashes, empty segments (`//`), segments made only of dots once a `;…` part is removed (`..;`), and double-encoded `%252e`, `%252f`, `%255c`.
+- Redirects are never followed.
+
+The service's answer comes back with its status and body. Only these response headers pass: `Content-Type`, `Content-Language`, `Content-Disposition`, `Content-Range`, `Accept-Ranges`, `ETag`, `Last-Modified` and `Retry-After`; `Set-Cookie`, `Cache-Control`, CORS, `Location` and security headers from the service are dropped, so it can't set cookies or change the rules on Housekey's site. Then the framework's API headers apply as for every module response (`private, no-store`, `nosniff`, a sandboxing Content Security Policy). A `304` passes; other redirects (3xx), and a `401` or `407` (the service refused Housekey's token), become 502, and the server log says which. WebSocket upgrades are not supported.
+
+### The token
+
+A JWT (JSON Web Token) signed with ES256 (ECDSA P-256 with SHA-256). Its header is `{ "alg": "ES256", "typ": "JWT", "kid": "<key id>" }`; its claims:
+
+| claim | value |
+|---|---|
+| `iss` | Housekey's address as the person used it, such as `https://home.example.com` |
+| `aud` | the module id, such as `lights` |
+| `sub` | the person's id |
+| `name` | the person's display name |
+| `permissions` | the person's permissions that start with `<id>.` (only this module's, never the rest) |
+| `viewAs` | `true` while an admin views the app as this person: then only `GET` and `HEAD` arrive, and the service must not write |
+| `iat`, `exp` | issued at and expiry, in seconds; `exp` is `iat` + 60 |
+| `jti` | a random id, different for every request |
+| `ip` | only with `clientIp: true`: the visitor's IP address, or `null` |
+
+`iss` is the address the person used. Open Housekey at one address: `http://localhost:8787`, not `127.0.0.1` (which `wrangler dev` prints), and on Cloudflare turn off `workers.dev` once you use your own domain (see README). A service then needs only that one issuer.
+
+While an admin views the app as someone, the token describes the viewed person; it never names the admin. It never contains a session id, a cookie or a setting.
+
+The public keys are at `GET /api/hk/jwks` (no session needed; `Cache-Control: public, max-age=300`), in the standard JWK Set format: `{ "keys": [{ "kty": "EC", "crv": "P-256", "x": "…", "y": "…", "kid": "…", "alg": "ES256", "use": "sig" }] }`. Like the rest of the API it answers 503 `setup_required` until setup is complete. Housekey creates the key the first time a remote module or this URL needs it and stores it in its database (in `hk_meta`), so it is backed up with the database and needs no setup. Anyone with access to the database could sign tokens, which is no more than that access already allows. Fetch the key set by `kid`, and fetch again when a token names a `kid` you don't know, at most every 30 seconds, so a future key change works without a restart. A service next to Housekey may fetch the key set from an internal address (`http://housekey:8787/api/hk/jwks`); `iss` stays the address people open. Whoever can change the key set on its way can forge tokens, so fetch it only over a path you trust.
+
+### Verifying the token
+
+Check, on every request:
+
+- the signature, with the key from `/api/hk/jwks` whose `kid` the header names;
+- the algorithm is **ES256**, fixed in your code: never take it from the token (a token with `alg: none`, or HS256 keyed with the public key, must fail);
+- `iss` is your Housekey address and `aud` is your module id: a token for another module must not work for yours;
+- `exp` (and `iat`) with a small clock skew, at most a few tens of seconds.
+
+**TypeScript**, without packages (Web Crypto, so it also runs in a Worker): `examples/services/hello/src/verify.ts` does all of the above and caches the key set:
+
+```ts
+import { jwksKeys, verifyToken, TokenError } from './verify.ts';
+
+const keys = jwksKeys('https://home.example.com/api/hk/jwks');
+
+async function who(request: Request) {
+  const token = /^Bearer (.+)$/.exec(request.headers.get('Authorization') ?? '')?.[1];
+  if (!token) return null;
+  try {
+    return await verifyToken(token, { issuer: 'https://home.example.com', audience: 'lights', keys });
+  } catch (err) {
+    if (!(err instanceof TokenError)) throw err;
+    console.warn(`token refused: ${err.message}`);
+    return null;
+  }
+}
+```
+
+The same with the [`jose`](https://github.com/panva/jose) package:
+
+```ts
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+
+const jwks = createRemoteJWKSet(new URL('https://home.example.com/api/hk/jwks'));
+const { payload } = await jwtVerify(token, jwks, {
+  issuer: 'https://home.example.com',
+  audience: 'lights',
+  algorithms: ['ES256'],
+  clockTolerance: 30,
+});
+```
+
+**Python**, with [PyJWT](https://pyjwt.readthedocs.io/) 2.8 or later (`pip install "pyjwt[crypto]"`):
+
+```python
+import time
+import jwt
+
+HOUSEKEY = "https://home.example.com"
+MODULE_ID = "lights"
+jwks = jwt.PyJWKClient(f"{HOUSEKEY}/api/hk/jwks", lifespan=300, headers={"User-Agent": "lights-service"})
+last_refresh = 0.0
+
+def signing_key(token: str):
+    global last_refresh
+    kid = jwt.get_unverified_header(token).get("kid")
+    keys = {k.key_id: k for k in jwks.get_signing_keys()}
+    # PyJWKClient refetches on every unknown kid; at most every 30 s, so made-up kids can't flood Housekey.
+    if kid not in keys and time.monotonic() - last_refresh > 30:
+        last_refresh = time.monotonic()
+        keys = {k.key_id: k for k in jwks.get_signing_keys(refresh=True)}
+    return keys.get(kid)
+
+def who(authorization: str | None) -> dict | None:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    token = authorization.removeprefix("Bearer ")
+    try:
+        key = signing_key(token)
+        if key is None:
+            return None
+        return jwt.decode(
+            token,
+            key.key,
+            algorithms=["ES256"],
+            audience=MODULE_ID,
+            issuer=HOUSEKEY,
+            leeway=30,
+            options={"require": ["exp", "iat", "sub"]},
+        )
+    except jwt.PyJWTError:
+        return None
+```
+
+**C#**, ASP.NET Core with `Microsoft.AspNetCore.Authentication.JwtBearer`. Housekey has no OpenID discovery document, so the keys come from the JWK Set directly:
+
+```csharp
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+
+var housekey = Environment.GetEnvironmentVariable("HOUSEKEY_ORIGIN") ?? "https://home.example.com";
+var jwks = new HousekeyKeys($"{housekey}/api/hk/jwks");
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+{
+    options.MapInboundClaims = false;
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidIssuer = housekey,
+        ValidAudience = Environment.GetEnvironmentVariable("MODULE_ID") ?? "lights",
+        ValidAlgorithms = [SecurityAlgorithms.EcdsaSha256],
+        IssuerSigningKeyResolver = (_, _, kid, _) => jwks.Get(kid),
+        RequireExpirationTime = true,
+        ClockSkew = TimeSpan.FromSeconds(30),
+    };
+});
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapGet("/", (ClaimsPrincipal user) =>
+{
+    var name = user.FindFirstValue("name");
+    var permissions = user.FindAll("permissions").Select(c => c.Value);
+    return Results.Json(new { message = $"Hello {name}, you may: {string.Join(", ", permissions)}" });
+}).RequireAuthorization();
+app.Run();
+
+// Keeps Housekey's public keys for five minutes, and fetches again at most every 30 seconds for an unknown key id or after a failure.
+class HousekeyKeys(string url)
+{
+    readonly HttpClient http = new();
+    JsonWebKeySet? keys;
+    DateTime fetched;
+
+    public IEnumerable<SecurityKey> Get(string kid)
+    {
+        lock (http)
+        {
+            var age = DateTime.UtcNow - fetched;
+            var unknown = keys?.Keys.All(k => k.Kid != kid) ?? true;
+            if (age > TimeSpan.FromMinutes(5) || (unknown && age > TimeSpan.FromSeconds(30)))
+            {
+                fetched = DateTime.UtcNow;
+                try { keys = new JsonWebKeySet(http.GetStringAsync(url).GetAwaiter().GetResult()); }
+                catch (HttpRequestException) { }
+            }
+            return keys?.GetSigningKeys() ?? [];
+        }
+    }
+}
+```
+
+`permissions` arrives as one claim per permission (`user.FindAll("permissions")`); `viewAs` as the string `"true"` or `"false"`.
+
+### Limits and errors
+
+| status | `error` | when |
+|---|---|---|
+| 401 | `unauthenticated` / `revoked` | no valid session; nothing is forwarded |
+| 403 | `forbidden` | the person lacks the module's permission; nothing is forwarded |
+| 403 | `bad_origin`, `view_as_read_only` | as for every module |
+| 404 | `not_found` | a path that could leave the target, or a method other than the six above |
+| 413 | `payload_too_large` | the body is over `maxBodyBytes`; nothing is forwarded |
+| 502 | `upstream_unavailable` | the service can't be reached (network, DNS, TLS), answered with a redirect, or refused the token (401/407) |
+| 503 | `module_unconfigured` | the target secret isn't set or isn't a usable URL, or the service binding is missing |
+| 504 | `upstream_timeout` | no response headers within `timeoutMs` |
+
+The timeout covers the time until the service's response headers arrive; the body then streams through without a framework limit. Error bodies never contain the target URL (it may be a secret), the token or the service's own error text; the server log names the module and the reason, without the URL. The service's own 4xx and 5xx answers (other than 401 and 407) pass through unchanged.
+
+### Security notes
+
+- **Check `aud` and pin the algorithm.** Without the audience check, a token for one module works at every other service that trusts the same Housekey.
+- **Trust nothing but the token.** Housekey removes every other identity header, but someone who reaches the service directly can send any header they like. Keep the service reachable only through Housekey (a private network, a firewall rule, a service binding), or at least make sure it accepts nothing without a valid token.
+- **Replays.** A token can be used again until it expires, a minute later. For actions that must happen once (opening a door), remember each `jti` until the token's `exp` plus the clock skew you allow (90 seconds with the 30-second leeway used above) and refuse repeats.
+- **`viewAs` requests only read.** Housekey refuses every method but `GET` and `HEAD` during view-as before forwarding; as with in-process modules, `GET` handlers must not write.
+- **HTTPS.** The token is a bearer credential: use HTTPS everywhere the request leaves your home network or the machine.
+
+### On Docker Compose
+
+A service next to Housekey in the Compose file runs as another service on the `web` network, with a **fixed** address. Without one it can take Caddy's `.2`, which `TRUSTED_PROXIES` trusts, and could then choose its own client IP. Give it no `ports:`, so only Housekey reaches it:
+
+```yaml
+  hello:
+    image: node:24-alpine
+    command: node /srv/src/server.ts
+    volumes: ["./examples/services/hello:/srv:ro"]
+    environment: { HOUSEKEY_ORIGIN: "https://${HOUSEKEY_DOMAIN}", JWKS_URL: "http://housekey:8787/api/hk/jwks" }
+    networks: { web: { ipv4_address: "${HOUSEKEY_NETWORK:-10.83.47}.4" } }
+```
+
+- The module uses `target: { secret: 'HELLO_URL' }, allowHttp: true`, with `HELLO_URL: http://hello:8790` under the `housekey` service's `environment:`. Inside a container, `localhost` is the container itself.
+- `HOUSEKEY_ORIGIN` is the same address as `PUBLIC_ORIGIN` (the tokens' `iss`); `JWKS_URL` lets the service fetch the keys inside the network.
+- A service on the Docker host instead: `http://host.docker.internal:8790` (Docker Desktop; on Linux add `extra_hosts: ["host.docker.internal:host-gateway"]` to the `housekey` service), also with `allowHttp: true`.
+
+### With a service binding
+
+On Cloudflare the service can be a Worker of its own, which Housekey calls through a service binding; `examples/services/hello/src/worker.ts` and `examples/services/hello/wrangler.jsonc` are the hello service as such a Worker.
+
+- Add the binding to the root `wrangler.jsonc`: `"services": [{ "binding": "HELLO", "service": "housekey-hello" }]`, and use `target: { binding: 'HELLO' }` in `src/worker.ts` (the Node entry keeps a URL target).
+- Local development: `npm run dev -- -c wrangler.jsonc -c examples/services/hello/wrangler.jsonc` runs both Workers in one session, or run `npx wrangler dev -c examples/services/hello/wrangler.jsonc --port 8791` in a second terminal.
+- Deploy the service Worker (`npx wrangler deploy -c examples/services/hello/wrangler.jsonc`) with its `HOUSEKEY_ORIGIN` set to your address.
+- Its configuration has `workers_dev: false` and no routes, so it is not reachable from the internet, only through the binding. The `global_fetch_strictly_public` compatibility flag lets it fetch Housekey's key set through Housekey's public address even though both Workers are on the same account.
+
+### Example: hello
+
+`examples/services/hello` is a small TypeScript service without dependencies, covered by the tests. It verifies the token with `verify.ts` and answers `GET /` with `{"message": "Hello Alice, you may: hello.greet", …}`; `GET /headers` lists the header names it received, and `/echo` returns the method, path, query and body. It has no `package.json`: a copy outside this repository needs only Node 22.19 or later (and `@types/node` to type-check it). To try it against a local instance:
+
+1. Add the module to `src/worker.ts` and `src/server.ts`:
+
+   ```ts
+   const hello = remoteModule({
+     id: 'hello',
+     permissions: [{ id: 'hello.greet', description: 'Be greeted by the example service.' }],
+     target: { secret: 'HELLO_URL' },
+   });
+   ```
+
+   and give someone a role with `hello.greet` (admin section → Roles, or `npm run seed:local -- my-seed.json` with a role that has `hello.greet`; add `--database .data/housekey.db` for Node).
+2. Start the service (Node 22.19 or later runs the TypeScript file directly), with `HOUSEKEY_ORIGIN` set to the address you open Housekey at:
+
+   ```sh
+   HOUSEKEY_ORIGIN=http://localhost:8787 PORT=8790 node examples/services/hello/src/server.ts
+   ```
+
+3. Start Housekey on `http://localhost:8787` (open it at `localhost`, not `127.0.0.1`) with `HELLO_URL=http://localhost:8790`: for `npm run dev` (Cloudflare), put that line in `.dev.vars`; for Node, `npm run build:node`, then `HELLO_URL=http://localhost:8790 HOUSEKEY_INSECURE_LOCAL=1 npm run start:node`.
+4. Signed in as that person, open `/api/hello` in the browser.
+
 ## Shared data
 
 For household-wide data (a shared shopping list), drop the `person_id` filter and authorise by permission. Store who added something as a person id (`added_by TEXT REFERENCES hk_person(id) ON DELETE SET NULL`), and resolve names when reading, with a join on `hkPerson` (alias the columns inside `db.batch`).
@@ -395,7 +530,7 @@ You can define tables with Drizzle's `sqliteTable` and let `drizzle-kit generate
 
 ## Testing a module
 
-Module tests run in the workers test project (`npm test`), from `modules/<name>/test/*.test.ts`. `@housekey/test-support` gives them an in-memory instance: `makeCore({ modules })`, `joinAs`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). It is a convenience for this repository's tests, without a stability promise. `examples/modules/notes/test` shows how.
+Module tests run in the workers test project (`npm test`), from `modules/<name>/test/*.test.ts`. `@housekey/test-support` gives them an in-memory instance: `makeCore({ modules })`, `joinAs`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. It is a convenience for this repository's tests, without a stability promise. `examples/modules/notes/test` shows how.
 
 ## Example: notes
 

@@ -23,8 +23,8 @@ export async function readJsonBody<T = unknown>(request: Request, maxBytes: numb
   }
 }
 
-/** Reads a request body as UTF-8, counting bytes while streaming (413 over `maxBytes`, 400 if not UTF-8). */
-export async function readCappedText(request: Request, maxBytes: number): Promise<string> {
+/** Reads a request body as bytes, counting while streaming so a missing or lying `Content-Length` can't bypass the cap (413). */
+export async function readCappedBytes(request: Request, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
   const chunks: Uint8Array[] = [];
   let total = 0;
   if (request.body) {
@@ -46,6 +46,12 @@ export async function readCappedText(request: Request, maxBytes: number): Promis
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return bytes;
+}
+
+/** Reads a request body as UTF-8, counting bytes while streaming (413 over `maxBytes`, 400 if not UTF-8). */
+export async function readCappedText(request: Request, maxBytes: number): Promise<string> {
+  const bytes = await readCappedBytes(request, maxBytes);
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

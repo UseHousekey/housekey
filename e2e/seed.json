@@ -12,6 +12,13 @@
       "permissions": [
         "notes.read"
       ]
+    },
+    {
+      "name": "greeters",
+      "permissions": [
+        "notes.read",
+        "hello.greet"
+      ]
     }
   ],
   "people": [
@@ -74,6 +81,20 @@
       "app": "notes",
       "roles": [
         "family"
+      ]
+    },
+    {
+      "name": "Gina",
+      "app": "notes",
+      "roles": [
+        "greeters"
+      ]
+    },
+    {
+      "name": "Hugo",
+      "app": "notes",
+      "roles": [
+        "readers"
       ]
     }
   ]

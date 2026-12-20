@@ -1,14 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { sql } from 'drizzle-orm';
-import { defaultRandom, hkSetup, invites, people, SESSION_COOKIE, type HousekeyModule } from '@housekey/core/internal';
+import { defaultRandom, hkSetup, invites, ModuleError, people, remoteModule, roles, SESSION_COOKIE, type HousekeyModule, type RemoteModuleOptions } from '@housekey/core/internal';
 import { createNodeServer, type NodeServer } from '../src/server';
 import { ConfigError } from '../src/config';
 import { openDatabase, sqliteDb } from '../src/db';
 import { probe, unconfigured } from '../../../test/probe-modules';
+import { helloHandler } from '../../../examples/services/hello/src/app';
+import { jwksKeys } from '../../../examples/services/hello/src/verify';
 
 const ORIGIN = 'https://home.example.com';
 
@@ -478,5 +481,108 @@ describe('module secrets and the client IP on Node', () => {
     const missing = await s.handle(new Request('http://housekey:8787/api/unconfigured', { headers: { Cookie: cookie } }), '203.0.113.7');
     expect(missing.status).toBe(503);
     expect(await missing.json()).toEqual({ error: 'module_unconfigured' });
+  });
+});
+
+describe('remote modules on Node', () => {
+  let services: HttpServer[] = [];
+  afterEach(async () => {
+    for (const s of services) await new Promise((resolve) => s.close(resolve));
+    services = [];
+  });
+
+  /** Listens on a free loopback port with a fetch-style handler; returns the base URL. */
+  async function listen(handler: (request: Request) => Promise<Response>): Promise<string> {
+    const s = createHttpServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(req.headers)) if (typeof value === 'string') headers.set(name, value);
+      const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+      const response = await handler(new Request(`http://localhost${req.url}`, { method: req.method, headers, ...(body ? { body } : {}) }));
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    });
+    services.push(s);
+    await new Promise<void>((resolve) => s.listen(0, '127.0.0.1', resolve));
+    return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+  }
+
+  function hello(options: Partial<RemoteModuleOptions> = {}): HousekeyModule {
+    return remoteModule({ id: 'hello', permissions: [{ id: 'hello.greet', description: 'Be greeted' }], target: { secret: 'HELLO_URL' }, ...options });
+  }
+
+  /** A Node server with the hello module, the example service behind it, and Alice with hello.greet. */
+  async function setUp(options: Partial<RemoteModuleOptions> = {}, service?: (request: Request) => Promise<Response>, database = 'hello.db') {
+    let housekey: NodeServer | null = null;
+    const keys = jwksKeys(`${ORIGIN}/api/hk/jwks`, { fetch: ((url: string) => housekey!.handle(new Request(url), '127.0.0.1')) as typeof fetch });
+    const url = await listen(service ?? helloHandler({ issuer: ORIGIN, audience: 'hello', keys }));
+    housekey = server({ HELLO_URL: url, DATABASE_PATH: join(dir, 'data', database) }, [hello(options)]);
+    await completeSetup(housekey);
+    const db = openDatabase(housekey.config.databasePath);
+    const svc = { db: sqliteDb(db), clock: Date.now, random: defaultRandom };
+    const alice = await people.createPerson(svc, { name: 'Alice' });
+    const role = await roles.createRole(svc, { name: 'greeters', permissions: ['hello.greet'] });
+    await roles.assignRole(svc, alice.id, role.id);
+    const invite = await invites.createInvite(svc, alice.id);
+    db.close();
+    const joined = await housekey.handle(new Request(`http://housekey:8787/join/${invite.token}`, { method: 'POST', headers: { Origin: ORIGIN }, redirect: 'manual' }), '203.0.113.7');
+    const cookie = joined.headers.get('Set-Cookie')!.split(';')[0]!;
+    const call = (path: string, init: RequestInit = {}) =>
+      housekey!.handle(new Request(`http://housekey:8787${path}`, { ...init, headers: { Cookie: cookie, Origin: ORIGIN, ...(init.headers as Record<string, string>) } }), '203.0.113.7');
+    return { housekey, call, url };
+  }
+
+  it('forwards over the network to the example service, which verifies the token against /api/hk/jwks', async () => {
+    const { call } = await setUp();
+    const res = await call('/api/hello');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ message: 'Hello Alice, you may: hello.greet', viewAs: false });
+    const echo = await call('/api/hello/echo?x=1', { method: 'PUT', body: 'hello there', headers: { 'Content-Type': 'text/plain', 'Set-Me': 'no' } });
+    expect(await echo.json()).toEqual({ method: 'PUT', path: '/echo', query: '?x=1', body: 'hello there', contentType: 'text/plain' });
+    const headers = (await (await call('/api/hello/headers', { headers: { 'X-Forwarded-For': '192.0.2.1', 'X-User': 'admin' } })).json()) as { headers: string[] };
+    expect(headers.headers).not.toContain('cookie');
+    expect(headers.headers).not.toContain('x-forwarded-for');
+    expect(headers.headers).not.toContain('x-user');
+    expect(headers.headers).toContain('authorization');
+  });
+
+  it('answers 504 when the service is too slow and 502 when nothing listens', async () => {
+    const slow = await setUp({ timeoutMs: 200 }, () => new Promise<Response>(() => {}));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await slow.call('/api/hello');
+      expect(res.status).toBe(504);
+      expect(await res.text()).not.toContain('127.0.0.1');
+      const closed = await setUp({}, undefined, 'closed.db');
+      const port = new URL(closed.url).port;
+      await new Promise((resolve) => services.pop()!.close(resolve));
+      const down = await closed.call('/api/hello');
+      expect(down.status).toBe(502);
+      const text = await down.text();
+      expect(text).toBe('{"error":"upstream_unavailable"}');
+      expect(errors.mock.calls.flat().join('\n')).not.toContain(port);
+    } finally {
+      errors.mockRestore();
+    }
+  }, 20_000);
+
+  it('refuses a service binding target at startup and says to use a URL, before opening the database', () => {
+    expect(() => server({}, [hello({ target: { binding: 'HELLO' } })])).toThrow(ModuleError);
+    expect(() => server({}, [hello({ target: { binding: 'HELLO' } })])).toThrow(/only works on Cloudflare; on Node give the service's URL instead/);
+    expect(existsSync(join(dir, 'data', 'housekey.db'))).toBe(false);
+  });
+
+  it('keeps its signing key across a restart', async () => {
+    const kid = async (s: NodeServer) => {
+      const res = await s.handle(new Request('http://housekey:8787/api/hk/jwks'), '127.0.0.1');
+      return ((await res.json()) as { keys: { kid: string }[] }).keys[0]!.kid;
+    };
+    const first = server({ HELLO_URL: 'https://hello.example.net' }, [hello()]);
+    await completeSetup(first);
+    const before = await kid(first);
+    await first.close({ drainMs: 0 });
+    const second = server({ HELLO_URL: 'https://hello.example.net' }, [hello()]);
+    expect(await kid(second)).toBe(before);
   });
 });

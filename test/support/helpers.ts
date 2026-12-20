@@ -11,6 +11,7 @@ import {
   type HousekeyApp,
   type HousekeyModule,
   type ServiceContext,
+  type ServiceFetcher,
 } from '@housekey/core/internal';
 import { emptyDb } from '@housekey/test-db';
 
@@ -68,6 +69,10 @@ export interface MakeCoreOptions {
   modules?: readonly HousekeyModule[];
   /** The environment module secrets are read from, by variable name; nothing is set by default. */
   secrets?: Record<string, string>;
+  /** Service bindings by name, as on Cloudflare; without it a `{ binding }` target is refused as on Node. */
+  services?: Record<string, ServiceFetcher>;
+  /** How remote modules with a URL target reach their service (instead of the network). */
+  fetch?: (request: Request) => Promise<Response>;
   /** Reuse a database (and clock) instead of a fresh one, e.g. to model a second isolate. */
   shared?: Pick<TestCore, 'svc' | 'clock'>;
 }
@@ -91,7 +96,9 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
       setupCode: options.setupCode,
       setupCodeSource: options.setupCodeSource,
       secrets: (id) => (options.secrets && Object.hasOwn(options.secrets, id) ? options.secrets[id] : undefined),
+      ...(options.services ? { services: (name: string) => (Object.hasOwn(options.services!, name) ? options.services![name] : undefined) } : {}),
     },
+    ...(options.fetch ? { fetch: options.fetch } : {}),
     apps: options.apps ?? [],
     modules: options.modules ?? [],
   });

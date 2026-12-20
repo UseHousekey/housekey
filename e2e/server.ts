@@ -24,6 +24,7 @@ export const TEST_CONFIG = join(ROOT, 'test/wrangler.jsonc');
 export const ONE_APP_CONFIG = join(ROOT, 'test/wrangler.one-app.jsonc');
 /** The secret of the test module `probe` (test/probe-modules.ts); `unconfigured` gets none. */
 export const PROBE_TOKEN = 'probe-token-for-e2e';
+const HELLO_SERVICE = join(ROOT, 'examples/services/hello/src/server.ts');
 const TEST_BUILD_ARGS = ['--config', 'test/housekey.apps.json', '--out', 'dist/test/assets', '--registry', 'test/generated/registry.ts'];
 
 function run(args: string[]): string {
@@ -59,6 +60,37 @@ function databaseFile(persistTo: string): string {
   return join(persistTo, 'housekey.db');
 }
 
+/** The example service behind the test remote module `hello`; global-setup sets it for every server it starts. */
+function helloUrl(): string | undefined {
+  return process.env.HK_E2E_HELLO_URL || undefined;
+}
+
+/** Starts the example service (examples/services/hello) on `port`, trusting tokens from `housekeyOrigin`. */
+export function startHelloService(port: number, housekeyOrigin: string): ChildProcess {
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', HELLO_SERVICE], {
+    cwd: ROOT,
+    env: { ...process.env, HOUSEKEY_ORIGIN: housekeyOrigin, PORT: String(port), MODULE_ID: 'hello' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));
+  child.stderr?.on('data', (d: Buffer) => process.stderr.write(d));
+  return child;
+}
+
+/** Waits until the example service answers (401 without a token). */
+export async function waitForHelloService(url: string, timeoutMs = 20_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      if ((await fetch(url)).status === 401) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`the example service did not start at ${url}`);
+}
+
 /** Builds, seeds a fresh e2e database and returns the invite links by person name. */
 export function buildAndSeed(baseUrl: string): Record<string, string> {
   buildForTests();
@@ -80,7 +112,7 @@ export async function startServer(port: number, persistTo = PERSIST_DIR, options
   }
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', options.oneApp ? NODE_SERVER_ONE_APP : NODE_SERVER], {
     cwd: ROOT,
-    env: { ...process.env, HOUSEKEY_INSECURE_LOCAL: '1', PUBLIC_ORIGIN: '', PORT: String(port), DATABASE_PATH: databaseFile(persistTo), LOCALE: 'en', SETUP_CODE: '', PROBE_TOKEN: PROBE_TOKEN },
+    env: { ...process.env, HOUSEKEY_INSECURE_LOCAL: '1', PUBLIC_ORIGIN: '', PORT: String(port), DATABASE_PATH: databaseFile(persistTo), LOCALE: 'en', SETUP_CODE: '', PROBE_TOKEN: PROBE_TOKEN, ...(helloUrl() ? { HELLO_URL: helloUrl() } : {}) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));
@@ -92,7 +124,7 @@ function startWrangler(port: number, persistTo: string, inspectorPort: number | 
   const inspector = inspectorPort === undefined ? [] : ['--inspector-port', String(inspectorPort)];
   const child = spawn(
     process.execPath,
-    [WRANGLER, 'dev', '--config', config, '--port', String(port), '--persist-to', persistTo, '--var', `PROBE_TOKEN:${PROBE_TOKEN}`, ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
+    [WRANGLER, 'dev', '--config', config, '--port', String(port), '--persist-to', persistTo, '--var', `PROBE_TOKEN:${PROBE_TOKEN}`, ...(helloUrl() ? ['--var', `HELLO_URL:${helloUrl()}`] : []), ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
     { cwd: ROOT, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));

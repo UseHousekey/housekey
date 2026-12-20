@@ -31,6 +31,14 @@ export {
   type RouteOptions,
   type SecretSource,
 } from './modules';
+export {
+  remoteModule,
+  type RemoteConfig,
+  type RemoteModuleOptions,
+  type RemoteTarget,
+  type ServiceFetcher,
+  type ServiceSource,
+} from './remote';
 /**
  * The people table, for modules that show who did something (join on it inside your own queries).
  * Read-only: never write to it. Only `id`, `name` and `disabledAt` are stable; its other columns

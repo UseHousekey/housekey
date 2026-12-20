@@ -2,7 +2,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { createAdaptorServer, type HttpBindings } from '@hono/node-server';
-import { announceSetup, createHousekey, validateModules, type HousekeyOptions } from '@housekey/core';
+import { announceSetup, createHousekey, ModuleError, validateModules, type HousekeyOptions } from '@housekey/core';
 import { staticAssets } from './assets';
 import { clientIp, normalizeIp } from './client-ip';
 import { ConfigError, readConfig, type NodeConfig, type NodeEnv } from './config';
@@ -64,13 +64,21 @@ function warnOncePer(limit: number): (key: string, message: string) => void {
  * Creates the Node server. Reads and checks the configuration (see `readConfig`), opens the
  * database and reads the static files' `_headers` right away, so a bad setting stops the process
  * at startup with an explanation. Module secrets are read from the environment once, here, so a
- * changed value needs a restart. The core runs its pending migrations before the first request.
+ * changed value needs a restart. A remote module with a Cloudflare service binding as its target is
+ * refused here: on Node a remote module needs a URL. The core runs its pending migrations before the first request.
  * Every request URL is rebuilt from `PUBLIC_ORIGIN`; the client address is the socket peer, or the
  * forwarded address when the peer is a trusted proxy.
  */
 export function createNodeServer(options: CreateNodeServerOptions = {}): NodeServer {
   const { env = process.env, ...coreOptions } = options;
   validateModules(coreOptions.modules ?? []);
+  // Before the database is opened, so nothing is left open.
+  const bound = (coreOptions.modules ?? []).filter(({ remote }) => typeof remote?.target === 'object' && 'binding' in remote.target);
+  if (bound.length > 0) {
+    throw new ModuleError(
+      bound.map(({ id }) => `module "${id}": a service binding target only works on Cloudflare; on Node give the service's URL instead (target: "https://…", or { secret: "${id.toUpperCase()}_URL" })`),
+    );
+  }
   const config = readConfig(env, { assetsDir: DEFAULT_ASSETS_DIR });
   const assets = staticAssets(config.assetsDir);
   const database = openDatabase(config.databasePath);
@@ -244,8 +252,9 @@ export async function startNodeServer(options: CreateNodeServerOptions = {}): Pr
   try {
     server = createNodeServer(options);
   } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-    console.error(`housekey: ${error.message}`);
+    if (error instanceof ModuleError) console.error(error.message);
+    else if (error instanceof ConfigError) console.error(`housekey: ${error.message}`);
+    else throw error;
     process.exit(1);
   }
   try {

@@ -36,7 +36,7 @@ The core never imports a specific app or module. The instance passes them in.
    - `GET /` returns the person's app entry page, the welcome page (no session), or redirects to `/setup` (fresh install).
    - `/api/me` returns who is signed in.
    - `GET /api/hk/health` answers `{"status":"ok"}` (`no-store`) for container health checks and uptime monitors. It is handled before migrations, the Origin check and the setup gate, so it answers before setup, and it reveals nothing about the instance. It touches the database only while the migrations fail: it retries them and answers 503 (`{"status":"error"}`) until they succeed, for example after a failed update.
-   - `/api/<module>/...` checks the route's permission and calls the module.
+   - `/api/<module>/...` checks the route's permission and calls the module. For a remote module it checks the module's permission, then forwards the request to the module's service (a URL, or a service binding on Cloudflare) with only a few plain request headers and a 60-second ES256 token naming the person, and passes back the status, the body and a short list of response headers; the public keys are at `GET /api/hk/jwks`. See [Remote modules](module-contract.md#remote-modules).
    - `/api/admin/...` requires the admin permission and a step-up token.
    - `/admin` and `/admin/*` are only served to the admin (everyone else gets a 404): paths with a file extension come from the static assets, every other path gets the admin page (`/admin/index.html`), so deep links survive a reload. `/admin/manifest.webmanifest` is served to anyone, because browsers fetch manifests without cookies. Admin responses are `private, no-store` and carry `Cross-Origin-Opener-Policy: same-origin`.
 

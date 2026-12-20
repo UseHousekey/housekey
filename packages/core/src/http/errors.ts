@@ -13,6 +13,8 @@ export type ErrorCode =
   | 'single_admin'
   | 'setup_required'
   | 'module_unconfigured'
+  | 'upstream_unavailable'
+  | 'upstream_timeout'
   | 'internal';
 
 export const ERROR_STATUS: Record<ErrorCode, number> = {
@@ -30,6 +32,8 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   single_admin: 409,
   setup_required: 503,
   module_unconfigured: 503,
+  upstream_unavailable: 502,
+  upstream_timeout: 504,
   internal: 500,
 };
 

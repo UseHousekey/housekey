@@ -24,6 +24,7 @@ import {
   type SecretSource,
 } from './modules';
 import { resolveLocale, translator, type Translate } from './i18n';
+import { registerRemoteRoutes, resolveRemotes, type ServiceSource } from './remote';
 import { errorPage, gonePage, isInAppBrowser, joinPage, noAppPage, welcomePage } from './pages';
 import { openSetup, registerSetupRoutes } from './setup-routes';
 import type { ServiceContext } from './services/context';
@@ -31,6 +32,7 @@ import { SingleAdminError, ValidationError } from './services/errors';
 import { findValidInvite, redeemInvite } from './services/invites';
 import { createPairCode, redeemPairCode } from './services/pairing';
 import { instanceKey, type InstanceKey } from './services/secret';
+import { tokenSigner } from './services/signing';
 import { lookupSession, renewSessionIfDue, revokeSession, type SessionLookup, type SessionPerson } from './services/sessions';
 import { configuredSetupCode, SetupState } from './services/setup';
 import { ADMIN_PERMISSION } from './services/admins';
@@ -64,6 +66,11 @@ export interface HousekeyConfig {
    * gives each module a frozen copy of only its own secrets.
    */
   secrets?: SecretSource;
+  /**
+   * Looks up a Cloudflare service binding for a remote module's `{ binding }` target. Absent on
+   * platforms without service bindings, where such a target is a startup error.
+   */
+  services?: ServiceSource;
 }
 
 export interface HousekeyOptions {
@@ -74,6 +81,8 @@ export interface HousekeyOptions {
   apps?: readonly HousekeyAppEntry[];
   /** Server modules, mounted at `/api/<id>`; their migrations run after the framework's, in this order. */
   modules?: readonly HousekeyModule[];
+  /** How remote modules with a URL target reach their service; the global `fetch` by default. */
+  fetch?: (request: Request) => Promise<Response>;
   clock?: () => number;
   random?: RandomBytes;
 }
@@ -134,6 +143,7 @@ export interface CoreDeps {
 }
 
 const HEALTH_PATH = '/api/hk/health';
+const JWKS_PATH = '/api/hk/jwks';
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -211,6 +221,10 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   const modules = validateModules(options.modules ?? []);
   const moduleSecrets = readModuleSecrets(modules, options.config?.secrets);
   logMissingSecrets(moduleSecrets);
+  const fetcher = options.fetch ?? ((request: Request) => fetch(request));
+  const remotes = resolveRemotes(modules, moduleSecrets, options.config?.services, fetcher);
+  const hasRemote = modules.some(({ module }) => module.remote !== undefined);
+  const signer = tokenSigner(svc);
   const migrations = [...coreMigrations, ...moduleMigrations(modules)];
   let migrationsFailed = false;
   const runMigrations = createMigrationGate(() =>
@@ -491,7 +505,14 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     });
   });
 
+  // Public keys for the tokens remote modules receive. No key is created while no remote module exists.
+  app.get(JWKS_PATH, async () => {
+    const keys = hasRemote ? await signer.publicKeys() : [];
+    return Response.json({ keys }, { headers: { 'Cache-Control': 'public, max-age=300' } });
+  });
+
   registerModuleRoutes(app, deps, modules, moduleSecrets);
+  registerRemoteRoutes(app, deps, modules, moduleSecrets, remotes, signer);
 
   app.all('/api/*', () => errorResponse('not_found'));
   app.all('/api', () => errorResponse('not_found'));
