@@ -9,8 +9,10 @@ Housekey is an open-source framework for running a small web app for your family
 - **One app, fitted to each person.** Opening `https://your-domain/` shows the household's app, and the app shapes itself to who is signed in: Grandma gets large text and only the buttons she needs, Bob also sees the shopping list he may edit. Need more than that? An instance can also serve [several apps](#several-apps-advanced), with the admin choosing who gets which.
 - **No passwords for family members.** The admin sends a single-use invite link. Opening it and tapping **Join** signs the device in for 400 days (renewed while in use).
 - **Installable.** The app has its own web app manifest, icon and theme colour, so it installs as a proper home-screen app. On iPhone, a short pairing code moves the sign-in from Safari into the installed app.
-- **Apps in any language.** An app is a folder of static files (plain HTML, a Vite build, Blazor WebAssembly, ...). Apps talk to the server through a small JSON API and an optional JavaScript toolkit.
-- **Server logic in modules.** Modules are TypeScript packages that add API routes, database tables and permissions. An example notes module and a matching notes app (Vite, TypeScript) are included.
+- **Apps in any language.** An app is a folder of static files (plain HTML, a Vite build, Blazor WebAssembly, ...). Apps talk to the server through a small JSON API and an optional JavaScript toolkit. Name, icon and colours come from the app's standard [web app manifest](docs/app-contract.md#the-web-app-manifest).
+- **Your own join and welcome pages.** An app can set the greeting and image on its invite page and the look of the public welcome page, or bring its own templates. An invite link shared in a chat shows a preview with the app's name and icon, without the person's name. See [Join page](docs/app-contract.md#join-page).
+- **Server logic in modules.** Modules are TypeScript packages that add API routes, database tables and permissions. An example notes module and a matching notes app (Vite, TypeScript) are included. Modules can declare [secrets](docs/module-contract.md#secrets), such as an access token, and see the [client IP](docs/module-contract.md#client-ip) for coarse checks.
+- **Remote modules.** A module can also run as its own service, in any language or on a computer at home. Housekey checks the person's permission and forwards the request with a short-lived signed token. See [Remote modules](docs/module-contract.md#remote-modules).
 - **Roles and permissions.** The admin defines roles as bundles of permissions and can allow or deny single permissions per person.
 - **Admin section with passkeys.** One admin manages people, invites, devices, roles and per-person settings. Admin actions require a recent passkey confirmation. The admin can view the app as another person (read-only) to check what they see.
 - **Works offline.** A framework-owned service worker keeps apps available when the connection drops.
@@ -280,6 +282,10 @@ Tests, conventions and the project layout are in [CONTRIBUTING.md](CONTRIBUTING.
 - [App contract](docs/app-contract.md): how to build an app for Housekey.
 - [Module contract](docs/module-contract.md): how to write a server module.
 - [Contributing](CONTRIBUTING.md): development setup, tests and conventions.
+
+## Ideas and requests
+
+The [roadmap](ROADMAP.md) lists what is planned and which ideas are being considered. Missing something? Open an issue, or give a 👍 on the existing one.
 
 ## License
 
