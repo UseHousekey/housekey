@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { AppRegistry, invites, people, RUNTIME_PLACEHOLDER, type HousekeyAppEntry } from '@housekey/core/internal';
+import { AppRegistry, buildManifest, invites, people, RUNTIME_PLACEHOLDER, type HousekeyAppEntry } from '@housekey/core/internal';
 import { apps } from '../../../test/generated/registry';
 import { cookieHeader, joinAs, makeCore, type TestCore } from '../../../test/support/helpers';
 
@@ -149,6 +149,7 @@ describe('GET /manifest/<id>.webmanifest', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('Content-Type')).toBe('application/manifest+json; charset=utf-8');
     expect(res.headers.get('Cache-Control')).toBe('public, max-age=3600');
+    expect(res.headers.get('Set-Cookie')).toBeNull();
     expect(await res.json()).toEqual({
       id: '/',
       start_url: '/',
@@ -165,6 +166,12 @@ describe('GET /manifest/<id>.webmanifest', () => {
     });
     const helloManifest = (await (await core.request('/manifest/hello.webmanifest')).json()) as Record<string, unknown>;
     expect(helloManifest).toMatchObject({ id: '/', start_url: '/', short_name: 'Hello', description: 'Minimal app used by the Housekey tests.' });
+  });
+
+  it('serves the standard manifest description, never the admin-only one', () => {
+    const { manifestDescription: _, ...base } = hello;
+    expect(buildManifest({ ...base, description: 'For the admin' })).not.toHaveProperty('description');
+    expect(buildManifest({ ...base, description: 'For the admin', manifestDescription: 'Standard' }).description).toBe('Standard');
   });
 
   it('answers 404 for unknown or invalid ids', async () => {

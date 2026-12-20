@@ -22,6 +22,11 @@ export interface HeadOptions {
   themeColor: string;
   /** Path of the Apple touch icon relative to the app folder. */
   appleTouchIcon: string;
+  /**
+   * The caller has read the manifest and Apple touch icon links (see `readHeadLinks`), so they are
+   * removed without a warning.
+   */
+  linksRead?: boolean;
 }
 
 function attr(el: Element, name: string): string | undefined {
@@ -53,6 +58,21 @@ function removalRange(html: string, start: number, end: number): [number, number
 
 function fileUrl(id: string, path: string): string {
   return `/apps/${id}/${path.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+/** The `href`s of the manifest and Apple touch icon links in `index.html`, in document order. */
+export function readHeadLinks(source: string): { manifest: string[]; appleTouchIcons: string[] } {
+  const manifest: string[] = [];
+  const appleTouchIcons: string[] = [];
+  for (const el of elements(parse(source))) {
+    if (el.tagName !== 'link') continue;
+    const href = attr(el, 'href');
+    if (href === undefined) continue;
+    const rels = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
+    if (rels.includes('manifest')) manifest.push(href);
+    else if (rels.some((r) => APPLE_LINK_RELS.has(r))) appleTouchIcons.push(href);
+  }
+  return { manifest, appleTouchIcons };
 }
 
 /**
@@ -93,7 +113,7 @@ export function processHead(source: string, options: HeadOptions, warn: Warn): s
     if (tag === 'link') {
       const rels = (attr(el, 'rel') ?? '').toLowerCase().split(/\s+/);
       if (rels.includes('manifest') || rels.some((r) => APPLE_LINK_RELS.has(r))) {
-        remove(el, `removed <link rel="${attr(el, 'rel')}">; the framework adds its own`);
+        remove(el, options.linksRead ? '' : `removed <link rel="${attr(el, 'rel')}">; the framework adds its own`);
         continue;
       }
     }
@@ -109,7 +129,7 @@ export function processHead(source: string, options: HeadOptions, warn: Warn): s
     for (const name of ['src', 'href'] as const) {
       const value = attr(el, name);
       if (value && value !== '/' && value.startsWith('/') && !value.startsWith('//') && !value.startsWith(base) && !ALLOWED_ROOT_PREFIXES.some((p) => value.startsWith(p))) {
-        warn(`<${tag} ${name}="${value}"> is root-absolute outside ${base}; use a relative URL`);
+        warn(`<${tag} ${name}="${value}"> is root-absolute outside ${base}; use a relative URL (with Vite, set base: './')`);
       }
     }
   }

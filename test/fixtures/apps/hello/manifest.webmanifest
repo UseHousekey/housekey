@@ -1,0 +1,12 @@
+{
+  "name": "Hello (test fixture)",
+  "short_name": "Hello",
+  "description": "Minimal app used by the Housekey tests.",
+  "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }],
+  "theme_color": "#2554d9",
+  "background_color": "#ffffff",
+  "housekey": {
+    "id": "hello",
+    "permissions": ["notes.read"]
+  }
+}

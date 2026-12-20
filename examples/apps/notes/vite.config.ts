@@ -1,5 +1,5 @@
 // EXAMPLE app build. Housekey serves the built folder (dist) at /apps/notes/, so every URL in the
-// output must be relative: base './'. app.json and the icons live in public/ and are copied as is.
+// output must be relative: base './'. The web app manifest and the icons live in public/ and are copied as is.
 import { defineConfig } from 'vite';
 
 // Optional faster loop: `npm run dev -w examples/apps/notes` next to `npm run dev` (wrangler on

@@ -102,7 +102,15 @@ describe('app serving through the Worker with a generated registry', () => {
     expect((await fetchWorker('/apps/hello/index.html', { headers: { 'Sec-Fetch-Mode': 'no-cors' } })).status).toBe(404);
 
     const manifest = await fetchWorker('/manifest/hello.webmanifest');
-    expect(await manifest.json()).toMatchObject({ id: '/', start_url: '/', name: 'Hello (test fixture)' });
+    expect(manifest.headers.get('Set-Cookie')).toBeNull();
+    expect(await manifest.json()).toMatchObject({
+      id: '/',
+      start_url: '/',
+      scope: '/',
+      name: 'Hello (test fixture)',
+      theme_color: '#2554d9',
+      icons: [{ src: '/apps/hello/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' }],
+    });
   });
 
   it('ships the framework files built by the build', async () => {

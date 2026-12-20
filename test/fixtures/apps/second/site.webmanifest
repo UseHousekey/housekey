@@ -1,0 +1,17 @@
+{
+  "name": "Second (test fixture)",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "icons": [
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "theme_color": "#16803d",
+  "background_color": "#0b1f12",
+  "housekey": {
+    "id": "second",
+    "permissions": ["chores.read"]
+  }
+}

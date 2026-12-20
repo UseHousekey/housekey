@@ -226,6 +226,8 @@ When a daily limit is reached, the instance stops answering until the next day (
 
 ## Your own apps and modules
 
+Build one app. It shows or hides pages per person based on their permissions, and adapts its look with their settings. The [app contract](docs/app-contract.md#one-app-for-everyone) shows the pattern, and the example notes app does it on a small scale. An app is a folder of static files with an `index.html` and a standard web app manifest, whose `"housekey"` member holds Housekey's own fields (the app id and the minimum permissions someone needs to use it).
+
 These files and folders belong to your instance; everything else is the framework:
 
 - `src/worker.ts` (Cloudflare) and `src/server.ts` (Node): the modules to load, the same list in both;
@@ -242,11 +244,11 @@ Apps whose build needs something other than Node, such as Blazor WebAssembly (.N
 
 ### Several apps (advanced)
 
-Most households are best served by one app that adapts to each person through permissions and settings. If people really need different apps (each with its own name, icon and colours on their home screen), list more folders in `housekey.apps.json` and name the default app, which everyone without an assigned app gets:
+Most households are best served by one app that adapts to each person through permissions and settings. Several apps fit when the difference lies in the device or in who builds the app: a shared device such as a kitchen tablet, a small app for guests, apps written in different technologies, or apps made by different people. Each app has its own name, icon and colours on the home screen. List more folders in `housekey.apps.json` and name the default app, which everyone without an assigned app gets:
 
 ```json
 {
-  "apps": ["apps/family", "apps/grandma"],
+  "apps": ["apps/family", "apps/kitchen"],
   "defaultApp": "family"
 }
 ```

@@ -7,10 +7,10 @@ import { catalogs } from '@housekey/core/i18n';
 import { STATIC_ASSET_HEADERS } from '@housekey/core/shared';
 import { build as esbuild } from 'esbuild';
 import { getManifest, injectManifest } from 'workbox-build';
-import { APP_ID_PATTERN, validateAppJson } from './app-json';
+import { APP_ID_PATTERN, pickAppleTouchIcon, resolveAppPath, validateAppManifest } from './app-manifest';
 import { BuildError, type Warn } from './errors';
 import { assetFiles, checkFileSizes, folderVersion, listFiles, MAX_ASSET_FILES, publishableFiles, readText } from './files';
-import { processHead } from './head';
+import { processHead, readHeadLinks } from './head';
 import { renderRegistry } from './registry';
 import { themeCss } from './theme';
 
@@ -28,6 +28,8 @@ export interface BuildOptions {
   /** The built admin section (Vite output of `@housekey/admin-ui`), copied to `/admin/`. */
   adminDir?: string;
   warn?: Warn;
+  /** Progress lines, such as which manifest each app was read from. */
+  info?: (message: string) => void;
 }
 
 export interface BuildResult {
@@ -85,40 +87,100 @@ export function readAppsConfigFile(configFile: string): AppsConfig {
   return { folders: apps.map((a: string) => resolve(dirname(configFile), a)), defaultApp: defaultApp as string | null };
 }
 
-export function loadApp(folder: string, warn: Warn): AppSource {
+const MIGRATE_APP_JSON =
+  'app.json is no longer supported; Housekey reads the standard web app manifest now. Move "name", "shortName" (as "short_name"), ' +
+  '"themeColor" (as "theme_color"), "backgroundColor" (as "background_color") and the icons (as "icons": [{ "src": "icon-512.png" }, ' +
+  '{ "src": "maskable-512.png", "purpose": "maskable" }]) to manifest.webmanifest, put "id", "permissions" and "description" in its ' +
+  '"housekey" member, link it from index.html with <link rel="manifest" href="manifest.webmanifest">, link an Apple touch icon with ' +
+  '<link rel="apple-touch-icon" href="..."> if you had one, and delete app.json (see docs/app-contract.md)';
+
+const DEFAULT_MANIFEST_NAMES = ['manifest.webmanifest', 'manifest.json'];
+const LINKED = 'linked from index.html';
+const MANIFEST_MARKERS = ['name', 'short_name', 'icons', 'housekey'];
+
+/**
+ * Finds the app's web app manifest: the file the first `<link rel="manifest">` of `index.html`
+ * points to, else `manifest.webmanifest`, else `manifest.json`. Returns its folder-relative path and
+ * how it was found.
+ */
+function findManifest(links: string[], paths: ReadonlySet<string>, warn: Warn): { path: string; how: string } {
+  if (links.length > 0) {
+    const href = links[0]!;
+    if (links.length > 1) warn(`index.html has ${links.length} <link rel="manifest"> elements; the first one is used`);
+    const resolved = resolveAppPath(href, '', { allowQuery: true });
+    if ('error' in resolved) throw new BuildError(`index.html: <link rel="manifest" href="${href}"> ${resolved.error}`);
+    if (!paths.has(resolved.path)) {
+      const migrate = paths.has('app.json') ? `; this folder still has app.json: ${MIGRATE_APP_JSON}` : '';
+      throw new BuildError(`index.html links the manifest ${resolved.path}, which is not in the folder (paths are case-sensitive)${migrate}`);
+    }
+    return { path: resolved.path, how: LINKED };
+  }
+  const found = DEFAULT_MANIFEST_NAMES.find((name) => paths.has(name));
+  if (found) return { path: found, how: 'no <link rel="manifest"> in index.html, default name' };
+  if (paths.has('app.json')) throw new BuildError(MIGRATE_APP_JSON);
+  throw new BuildError(
+    'no web app manifest: add manifest.webmanifest with "name", "icons", "theme_color", "background_color" and a "housekey" member ' +
+      'such as { "id": "my-app" }, and link it from index.html with <link rel="manifest" href="manifest.webmanifest"> (see docs/app-contract.md)',
+  );
+}
+
+/**
+ * Reads and validates one app folder. `info` receives one line per app naming the manifest the
+ * build read.
+ */
+export function loadApp(folder: string, warn: Warn, info: (message: string) => void = () => {}): AppSource {
   const label = folder;
   if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new BuildError(`app folder ${folder} not found (if this app has its own build step, such as Vite, build it first)`);
   const prefix = (message: string) => `${label}: ${message}`;
-  let json: unknown;
-  try {
-    json = JSON.parse(readText(join(folder, 'app.json')));
-  } catch (err) {
-    throw new BuildError(prefix(`cannot read app.json: ${(err as Error).message}`));
-  }
   const { kept: files, skipped } = publishableFiles(listFiles(folder));
   if (skipped.length > 0) {
     warn(prefix(`skipped ${skipped.length} files in dot-folders or node_modules (e.g. ${skipped[0]!.rel})`));
   }
+  checkFileSizes(files, label);
+  const fileMap = new Map(files.map((f) => [f.rel, f.abs]));
+  if (!fileMap.has('index.html')) throw new BuildError(prefix('index.html is missing'));
+  const html = readText(join(folder, 'index.html'));
+  const links = readHeadLinks(html);
   let config;
+  let manifest;
+  // Held back until the app id is known, so they carry the same prefix as the app's other warnings.
+  const manifestWarnings: string[] = [];
+  const holdWarning: Warn = (m) => manifestWarnings.push(m);
   try {
-    config = validateAppJson(json, new Map(files.map((f) => [f.rel, f.abs])), (m) => warn(prefix(m)));
+    manifest = findManifest(links.manifest, new Set(fileMap.keys()), holdWarning);
+    let json: unknown;
+    try {
+      json = JSON.parse(readText(fileMap.get(manifest.path)!));
+    } catch (err) {
+      throw new BuildError(`cannot read ${manifest.path}: ${(err as Error).message}`);
+    }
+    if (manifest.how !== LINKED && json && typeof json === 'object' && !Array.isArray(json) && !MANIFEST_MARKERS.some((key) => key in json)) {
+      throw new BuildError(
+        `${manifest.path} does not look like a web app manifest (a build tool's asset manifest?); link yours with <link rel="manifest" href="…">`,
+      );
+    }
+    config = validateAppManifest(json, manifest.path, fileMap, holdWarning);
   } catch (err) {
+    for (const m of manifestWarnings) warn(prefix(m));
     throw err instanceof BuildError ? new BuildError(prefix(err.message)) : err;
   }
   const appWarn: Warn = (m) => warn(`${config.id}: ${m}`);
-  if (!files.some((f) => f.rel === 'index.html')) throw new BuildError(prefix('index.html is missing'));
-  checkFileSizes(files, config.id);
+  for (const m of manifestWarnings) appWarn(m);
+  if (fileMap.has('app.json')) appWarn(`app.json is no longer read and is published as a plain file; delete it (Housekey's fields are in ${manifest.path})`);
+  info(`${config.id}: manifest ${manifest.path} (${manifest.how})`);
   const version = folderVersion(files);
+  const appleTouchIcon = pickAppleTouchIcon(links.appleTouchIcons, fileMap, appWarn) ?? config.icon.src;
   let document: string;
   try {
     document = processHead(
-      readText(join(folder, 'index.html')),
+      html,
       {
         id: config.id,
         version,
         title: config.shortName ?? config.name,
         themeColor: config.themeColor,
-        appleTouchIcon: config.appleTouchIcon,
+        appleTouchIcon,
+        linksRead: true,
       },
       appWarn,
     );
@@ -137,6 +199,7 @@ export function loadApp(folder: string, warn: Warn): AppSource {
     name: config.name,
     ...(config.shortName !== undefined ? { shortName: config.shortName } : {}),
     ...(config.description !== undefined ? { description: config.description } : {}),
+    ...(config.manifestDescription !== undefined ? { manifestDescription: config.manifestDescription } : {}),
     themeColor: config.themeColor,
     backgroundColor: config.backgroundColor,
     icon: config.icon,
@@ -216,12 +279,13 @@ function countFiles(dir: string): number {
  */
 export async function buildInstance(options: BuildOptions): Promise<BuildResult> {
   const warn = options.warn ?? ((m: string) => console.warn(`warning: ${m}`));
+  const info = options.info ?? ((m: string) => console.log(m));
   const configFile = options.configFile ?? join(options.root, 'housekey.apps.json');
   const outDir = options.outDir ?? join(options.root, 'dist/assets');
   const registryFile = options.registryFile ?? join(options.root, 'src/generated/registry.ts');
 
   const config = readAppsConfigFile(configFile);
-  const sources = config.folders.map((folder) => loadApp(folder, warn));
+  const sources = config.folders.map((folder) => loadApp(folder, warn, info));
   const seen = new Map<string, string>();
   for (const source of sources) {
     const other = seen.get(source.entry.id);

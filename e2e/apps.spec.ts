@@ -46,7 +46,7 @@ test('join with the real form posts, loads the app at /apps/<id>/ with its manif
 });
 
 test('static files get the headers from the asset root _headers file', async ({ request }) => {
-  for (const path of ['/_hk/hk.css', '/_hk/offline.html', '/sw.js', '/apps/hello/app.json']) {
+  for (const path of ['/_hk/hk.css', '/_hk/offline.html', '/sw.js', '/apps/hello/manifest.webmanifest']) {
     const headers = (await request.get(baseUrl() + path)).headers();
     expect(headers['x-content-type-options'], path).toBe('nosniff');
     expect(headers['x-frame-options'], path).toBe('DENY');

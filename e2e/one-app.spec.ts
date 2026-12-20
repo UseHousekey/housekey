@@ -96,8 +96,13 @@ test('one app: setup, admin without app picker, invite, join, manifest and per-p
 
   const manifestHref = await grandma.locator('link[rel="manifest"]').getAttribute('href');
   expect(manifestHref).toMatch(/^\/manifest\/notes\.webmanifest\?v=[0-9a-f]+$/);
-  const manifest = await (await grandma.request.get(`${baseUrl}${manifestHref}`)).json();
-  expect(manifest).toMatchObject({ id: '/', start_url: '/', name: 'Notes' });
+  const manifestRes = await grandma.request.get(`${baseUrl}${manifestHref}`);
+  expect(manifestRes.headers()['set-cookie']).toBeUndefined();
+  const manifest = await manifestRes.json();
+  expect(manifest).toMatchObject({ id: '/', start_url: '/', scope: '/', name: 'Notes', theme_color: '#c2410c', background_color: '#fff8e7' });
+  expect(manifest.icons.map((i: { purpose: string }) => i.purpose)).toEqual(['any', 'maskable']);
+  await expect(grandma.locator('link[rel="manifest"]')).toHaveCount(1);
+  await expect(grandma.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/apps/notes/apple-touch-icon.png');
   expect(await grandma.evaluate(async () => (await (await fetch('/api/me')).json()).app.id)).toBe('notes');
 
   // Simple mode from her settings: larger text, no dates, no delete or sign-out; no admin tile.

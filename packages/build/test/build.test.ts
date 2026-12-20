@@ -12,17 +12,20 @@ import {
   readAppsConfig,
   RUNTIME_PLACEHOLDER,
   themeCss,
-  validateAppJson,
+  resolveAppPath,
 } from '../src/index';
+import { AppRegistry } from '@housekey/core/internal';
 import { makePng } from './make-png';
 
 let dir: string;
 let warnings: string[];
+let infos: string[];
 const warn = (m: string) => warnings.push(m);
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'housekey-build-test-'));
   warnings = [];
+  infos = [];
 });
 
 afterEach(() => {
@@ -39,10 +42,17 @@ const BASIC_HTML = `<!doctype html>
 </html>
 `;
 
-function writeApp(name: string, appJson: Record<string, unknown> = {}, files: Record<string, string | Buffer> = {}): string {
+function writeApp(name: string, manifest: Record<string, unknown> = {}, files: Record<string, string | Buffer> = {}): string {
   const folder = join(dir, name);
   const all: Record<string, string | Buffer> = {
-    'app.json': JSON.stringify({ id: name, name: `App ${name}`, icon: 'icon.png', themeColor: '#112233', backgroundColor: '#ffffff', ...appJson }),
+    'manifest.webmanifest': JSON.stringify({
+      name: `App ${name}`,
+      icons: [{ src: 'icon.png', sizes: '512x512', type: 'image/png' }],
+      theme_color: '#112233',
+      background_color: '#ffffff',
+      housekey: { id: name },
+      ...manifest,
+    }),
     'index.html': BASIC_HTML,
     'icon.png': makePng(512, 512),
     ...files,
@@ -61,52 +71,325 @@ function head(html: string): string {
   return processHead(html, HEAD, warn);
 }
 
-describe('app.json validation', () => {
-  it('rejects unknown keys', () => {
-    expect(() => loadApp(writeApp('one', { colour: 'red' }), warn)).toThrow(/unknown key "colour"/);
+function htmlWith(headTags: string): string {
+  return BASIC_HTML.replace('<title>T</title>', `<title>T</title>\n${headTags}`);
+}
+
+const icon = (src: string, extra: Record<string, unknown> = {}) => ({ src, ...extra });
+
+describe('finding the web app manifest', () => {
+  it('reads the manifest that <link rel="manifest"> points to, and logs which one', () => {
+    const folder = writeApp('one', { housekey: { id: 'wrong-one' } }, {
+      'index.html': htmlWith('<link rel="manifest" href="app.webmanifest?v=3">'),
+      'app.webmanifest': JSON.stringify({ name: 'Linked', icons: [icon('icon.png')], theme_color: '#123456', background_color: '#ffffff', housekey: { id: 'linked' } }),
+    });
+    const app = loadApp(folder, warn, (m) => infos.push(m));
+    expect(app.entry).toMatchObject({ id: 'linked', name: 'Linked' });
+    expect(infos).toEqual(['linked: manifest app.webmanifest (linked from index.html)']);
   });
 
-  it('rejects bad colours', () => {
-    expect(() => loadApp(writeApp('one', { themeColor: 'blue' }), warn)).toThrow(/"themeColor" must be a colour/);
-    expect(() => loadApp(writeApp('two', { backgroundColor: '#fff' }), warn)).toThrow(/"backgroundColor" must be a colour/);
+  it('falls back to manifest.webmanifest, then manifest.json, when index.html has no link', () => {
+    expect(loadApp(writeApp('one'), warn, (m) => infos.push(m)).entry.id).toBe('one');
+    const folder = writeApp('two');
+    writeFileSync(join(folder, 'manifest.json'), readFileSync(join(folder, 'manifest.webmanifest')));
+    rmSync(join(folder, 'manifest.webmanifest'));
+    expect(loadApp(folder, warn, (m) => infos.push(m)).entry.id).toBe('two');
+    expect(infos).toEqual([
+      'one: manifest manifest.webmanifest (no <link rel="manifest"> in index.html, default name)',
+      'two: manifest manifest.json (no <link rel="manifest"> in index.html, default name)',
+    ]);
   });
 
-  it('rejects invalid ids and missing required fields', () => {
-    expect(() => loadApp(writeApp('one', { id: 'Bad_Id' }), warn)).toThrow(/"id" must match/);
-    expect(() => loadApp(writeApp('two', { name: undefined }), warn)).toThrow(/"name" is required/);
-    expect(() => validateAppJson([], new Map(), warn)).toThrow(BuildError);
-  });
-
-  it('checks icons: PNG, square, at least 512 px, inside the folder', () => {
-    expect(() => loadApp(writeApp('one', {}, { 'icon.png': makePng(256, 256) }), warn)).toThrow(/at least 512 px/);
-    expect(() => loadApp(writeApp('two', {}, { 'icon.png': makePng(512, 600) }), warn)).toThrow(/must be square/);
-    expect(() => loadApp(writeApp('three', {}, { 'icon.png': 'not a png' }), warn)).toThrow(/is not a PNG/);
-    expect(() => loadApp(writeApp('four', { icon: '../four/icon.png' }), warn)).toThrow(/relative path inside the app folder/);
-    expect(() => loadApp(writeApp('five', { icon: 'missing.png' }), warn)).toThrow(/not found/);
-    expect(() => loadApp(writeApp('six', { appleTouchIcon: 'icon.png' }), warn)).toThrow(/must be 180x180/);
-  });
-
-  it('accepts optional fields and falls back to the icon for the Apple touch icon', () => {
-    const app = loadApp(writeApp('one', { shortName: 'A very long short name', permissions: ['notes.read'], maskableIcon: 'm.png' }, { 'm.png': makePng(1024, 1024) }), warn);
-    expect(app.entry).toMatchObject({ shortName: 'A very long short name', permissions: ['notes.read'], maskableIcon: { src: 'm.png', sizes: '1024x1024' } });
-    expect(app.entry.document).toContain('<link rel="apple-touch-icon" href="/apps/one/icon.png">');
-    expect(warnings.some((w) => w.includes('longer than 12 characters'))).toBe(true);
-  });
-
-  it('matches icon paths exactly, including case', () => {
-    expect(() => loadApp(writeApp('one', { icon: 'ICON.PNG' }), warn)).toThrow(/file ICON.PNG not found/);
-  });
-
-  it('reads an app.json that starts with a byte order mark', () => {
-    const folder = writeApp('one');
-    writeFileSync(join(folder, 'app.json'), '\uFEFF' + readFileSync(join(folder, 'app.json'), 'utf8'));
+  it('reads a root-absolute link (Vite with the default base) from the folder root', () => {
+    const folder = writeApp('one', {}, { 'index.html': htmlWith('<link rel="manifest" href="/manifest.webmanifest">') });
     expect(loadApp(folder, warn).entry.id).toBe('one');
+  });
+
+  it('resolves icons relative to a manifest in a subfolder', () => {
+    const manifest = { name: 'Sub', icons: [icon('icons/big.png'), icon('../top.png', { purpose: 'maskable' })], theme_color: '#123456', background_color: '#ffffff', housekey: { id: 'sub' } };
+    const folder = writeApp('one', {}, {
+      'index.html': htmlWith('<link rel="manifest" href="./pwa/app.webmanifest">'),
+      'pwa/app.webmanifest': JSON.stringify(manifest),
+      'pwa/icons/big.png': makePng(600, 600),
+      'top.png': makePng(512, 512),
+    });
+    rmSync(join(folder, 'manifest.webmanifest'));
+    const app = loadApp(folder, warn);
+    expect(app.entry.icon).toEqual({ src: 'pwa/icons/big.png', sizes: '600x600' });
+    expect(app.entry.maskableIcon).toEqual({ src: 'top.png', sizes: '512x512' });
+    expect(app.entry.document).toContain('<link rel="apple-touch-icon" href="/apps/sub/pwa/icons/big.png">');
+  });
+
+  it('fails clearly when the manifest is missing or the link points nowhere', () => {
+    const folder = writeApp('one');
+    rmSync(join(folder, 'manifest.webmanifest'));
+    expect(() => loadApp(folder, warn)).toThrow(/no web app manifest: add manifest.webmanifest .*"housekey" member/);
+    const linked = writeApp('two', {}, { 'index.html': htmlWith('<link rel="manifest" href="Manifest.webmanifest">') });
+    expect(() => loadApp(linked, warn)).toThrow(/index.html links the manifest Manifest.webmanifest, which is not in the folder/);
+    const remote = writeApp('three', {}, { 'index.html': htmlWith('<link rel="manifest" href="https://example.com/m.json">') });
+    expect(() => loadApp(remote, warn)).toThrow(/must be a path inside the app folder, not a URL/);
+    const outside = writeApp('four', {}, { 'index.html': htmlWith('<link rel="manifest" href="../four/manifest.webmanifest">') });
+    expect(() => loadApp(outside, warn)).toThrow(/must stay inside the app folder/);
+  });
+
+  it('tells how to migrate a folder that only has app.json', () => {
+    const folder = writeApp('one', {}, { 'app.json': JSON.stringify({ id: 'one', name: 'One', icon: 'icon.png', themeColor: '#112233', backgroundColor: '#ffffff' }) });
+    rmSync(join(folder, 'manifest.webmanifest'));
+    expect(() => loadApp(folder, warn)).toThrow(/app\.json is no longer supported.*"theme_color".*"housekey" member.*<link rel="manifest" href="manifest.webmanifest">.*delete app\.json/);
+  });
+
+  it('adds the migration steps to a dangling manifest link when app.json is still there', () => {
+    const folder = writeApp('one', {}, { 'index.html': htmlWith('<link rel="manifest" href="manifest.webmanifest">'), 'app.json': '{}' });
+    rmSync(join(folder, 'manifest.webmanifest'));
+    expect(() => loadApp(folder, warn)).toThrow(/which is not in the folder .*; this folder still has app\.json: app\.json is no longer supported/);
+  });
+
+  it('refuses a default-name file that is not a web app manifest', () => {
+    const folder = writeApp('one');
+    rmSync(join(folder, 'manifest.webmanifest'));
+    writeFileSync(join(folder, 'manifest.json'), JSON.stringify({ 'src/main.ts': { file: 'assets/main.js' } }));
+    expect(() => loadApp(folder, warn)).toThrow(/manifest\.json does not look like a web app manifest \(a build tool's asset manifest\?\); link yours with <link rel="manifest"/);
+  });
+
+  it('checks file sizes before reading the manifest', () => {
+    const folder = writeApp('one', {}, { 'index.html': htmlWith('<link rel="manifest" href="big.webmanifest">'), 'big.webmanifest': '' });
+    truncateSync(join(folder, 'big.webmanifest'), MAX_FILE_BYTES + 1);
+    expect(() => loadApp(folder, warn)).toThrow(/big\.webmanifest is larger than 25 MiB/);
+  });
+
+  it('warns about a leftover app.json next to a manifest', () => {
+    loadApp(writeApp('one', {}, { 'app.json': '{}' }), warn);
+    expect(warnings).toContain('one: app.json is no longer read and is published as a plain file; delete it (Housekey\'s fields are in manifest.webmanifest)');
+  });
+
+  it('reads a manifest that starts with a byte order mark and reports invalid JSON', () => {
+    const folder = writeApp('one');
+    writeFileSync(join(folder, 'manifest.webmanifest'), '\uFEFF' + readFileSync(join(folder, 'manifest.webmanifest'), 'utf8'));
+    expect(loadApp(folder, warn).entry.id).toBe('one');
+    writeFileSync(join(folder, 'manifest.webmanifest'), '{ nope');
+    expect(() => loadApp(folder, warn)).toThrow(/cannot read manifest.webmanifest/);
+    writeFileSync(join(folder, 'manifest.webmanifest'), '[]');
+    expect(() => loadApp(folder, warn)).toThrow(/manifest.webmanifest must be a JSON object/);
+  });
+
+  it('removes the link it read from the document without a warning and inserts the framework link', () => {
+    const folder = writeApp('one', {}, { 'index.html': htmlWith('<link rel="manifest" href="manifest.webmanifest">') });
+    const app = loadApp(folder, warn);
+    expect(app.entry.document).not.toContain('href="manifest.webmanifest"');
+    expect(app.entry.document).toContain(`<link rel="manifest" href="/manifest/one.webmanifest?v=${app.entry.version}">`);
+    expect(warnings).toEqual([]);
+  });
+
+  it('uses the first of several manifest links, with a warning', () => {
+    const folder = writeApp('one', {}, { 'index.html': htmlWith('<link rel="manifest" href="manifest.webmanifest">\n<link rel="manifest" href="other.json">') });
+    loadApp(folder, warn);
+    expect(warnings.some((w) => w.includes('2 <link rel="manifest"> elements; the first one is used'))).toBe(true);
   });
 
   it('requires index.html', () => {
     const folder = writeApp('one');
     rmSync(join(folder, 'index.html'));
     expect(() => loadApp(folder, warn)).toThrow(/index.html is missing/);
+  });
+});
+
+describe('Housekey fields in the "housekey" member', () => {
+  it('requires the member, an id, and a valid id', () => {
+    expect(() => loadApp(writeApp('one', { housekey: undefined }), warn)).toThrow(/"housekey" member is missing; add Housekey's fields, for example "housekey": \{ "id": "my-app" \}/);
+    expect(() => loadApp(writeApp('two', { housekey: {} }), warn)).toThrow(/"housekey.id" is required/);
+    expect(() => loadApp(writeApp('three', { housekey: { id: 'Bad_Id' } }), warn)).toThrow(/"housekey.id" must be 2 to 32 lowercase letters, digits or dashes, starting with a letter \(for example "my-app"\)/);
+    expect(() => loadApp(writeApp('four', { housekey: ['x'] }), warn)).toThrow(/"housekey" must be an object/);
+  });
+
+  it('rejects unknown keys in the member but ignores unknown standard members', () => {
+    expect(() => loadApp(writeApp('one', { housekey: { id: 'one', colour: 'red' } }), warn)).toThrow(/unknown key "housekey.colour" \(allowed: id, permissions, description; name, icons and colours are standard members outside "housekey"\)/);
+    const app = loadApp(writeApp('two', { orientation: 'portrait', screenshots: [], shortcuts: [{ name: 'x', url: '/x' }], lang: 'en', categories: ['x'] }), warn);
+    expect(app.entry.id).toBe('two');
+    expect(warnings).toEqual([]);
+  });
+
+  it('validates permissions and drops duplicates', () => {
+    expect(() => loadApp(writeApp('one', { housekey: { id: 'one', permissions: ['notes.read', 'Bad Permission'] } }), warn)).toThrow(/"housekey.permissions" must be an array .*; "Bad Permission" is not one/);
+    expect(() => loadApp(writeApp('two', { housekey: { id: 'two', permissions: 'notes.read' } }), warn)).toThrow(/"housekey.permissions" must be an array/);
+    const app = loadApp(writeApp('three', { housekey: { id: 'three', permissions: ['notes.read', 'notes.read', 'chores.write'] } }), warn);
+    expect(app.entry.permissions).toEqual(['notes.read', 'chores.write']);
+    expect(loadApp(writeApp('four'), warn).entry.permissions).toEqual([]);
+  });
+
+  it('takes the admin description from the member, else from the standard member, and serves only the standard one', () => {
+    const both = loadApp(writeApp('one', { description: 'Standard', housekey: { id: 'one', description: 'For the admin' } }), warn).entry;
+    expect(both).toMatchObject({ description: 'For the admin', manifestDescription: 'Standard' });
+    expect(JSON.parse(new AppRegistry([both]).manifestJson('one')!)).toMatchObject({ description: 'Standard' });
+    const memberOnly = loadApp(writeApp('five', { housekey: { id: 'five', description: 'For the admin' } }), warn).entry;
+    expect(memberOnly.description).toBe('For the admin');
+    expect(memberOnly.manifestDescription).toBeUndefined();
+    expect(JSON.parse(new AppRegistry([memberOnly]).manifestJson('five')!)).not.toHaveProperty('description');
+    expect(loadApp(writeApp('two', { description: 'Standard' }), warn).entry).toMatchObject({ description: 'Standard', manifestDescription: 'Standard' });
+    expect(loadApp(writeApp('three'), warn).entry.description).toBeUndefined();
+    expect(() => loadApp(writeApp('four', { housekey: { id: 'four', description: 'x'.repeat(201) } }), warn)).toThrow(/"housekey.description" is longer than 200 characters/);
+  });
+
+  it('ignores an unusable standard description with a warning', () => {
+    for (const [name, description] of [['one', 'x'.repeat(201)], ['two', 5]] as const) {
+      warnings = [];
+      const app = loadApp(writeApp(name, { description }), warn);
+      expect(app.entry.description).toBeUndefined();
+      expect(app.entry.manifestDescription).toBeUndefined();
+      expect(warnings).toEqual([`${name}: "description" is not a non-empty text of at most 200 characters; it is ignored`]);
+    }
+  });
+
+  it("never takes the app id, start URL, scope or display from the manifest's own members", () => {
+    const app = loadApp(
+      writeApp('one', {
+        id: './',
+        start_url: './index.html',
+        scope: '/elsewhere/',
+        display: 'fullscreen',
+        protocol_handlers: [{ protocol: 'web+x', url: '/x?%s' }],
+        share_target: { action: '/share' },
+        related_applications: [{ platform: 'play', id: 'x' }],
+        shortcuts: [{ name: 'x', url: '/x' }],
+      }),
+      warn,
+    );
+    expect(app.entry.id).toBe('one');
+    expect(JSON.stringify(app.entry)).not.toMatch(/start_url|scope|fullscreen|elsewhere|index\.html|share|web\+x|play/);
+    const manifest = JSON.parse(new AppRegistry([app.entry]).manifestJson('one')!) as Record<string, unknown>;
+    expect(manifest).toMatchObject({ id: '/', start_url: '/', scope: '/', display: 'standalone', name: 'App one' });
+    expect(Object.keys(manifest).sort()).toEqual(['background_color', 'display', 'icons', 'id', 'name', 'scope', 'short_name', 'start_url', 'theme_color']);
+  });
+});
+
+describe('standard manifest members', () => {
+  it('requires a name, falls back to short_name, and warns about a long short_name', () => {
+    expect(() => loadApp(writeApp('one', { name: undefined }), warn)).toThrow(/"name" is required/);
+    expect(() => loadApp(writeApp('two', { name: 42 }), warn)).toThrow(/"name" must be a non-empty string/);
+    expect(loadApp(writeApp('three', { name: undefined, short_name: 'Three' }), warn).entry).toMatchObject({ name: 'Three', shortName: 'Three' });
+    expect(loadApp(writeApp('four', { short_name: 'A very long short name' }), warn).entry.shortName).toBe('A very long short name');
+    expect(warnings).toContain('four: "short_name" is longer than 12 characters and may be cut off on home screens');
+    expect(() => loadApp(writeApp('five', { name: 'x'.repeat(201) }), warn)).toThrow(/"name" is longer than 200 characters/);
+  });
+
+  it('accepts #rgb and #rrggbb colours and normalises them to lower-case #rrggbb', () => {
+    const app = loadApp(writeApp('one', { theme_color: '#ABC', background_color: '#FfEeDd' }), warn);
+    expect(app.entry).toMatchObject({ themeColor: '#aabbcc', backgroundColor: '#ffeedd' });
+  });
+
+  it('rejects other colour forms and missing colours', () => {
+    for (const bad of ['blue', 'rgb(0, 0, 0)', '#12345', '#11223344', 42]) {
+      expect(() => loadApp(writeApp('one', { theme_color: bad }), warn), String(bad)).toThrow(/"theme_color" must be a colour like #2554d9 or #fff/);
+      expect(() => loadApp(writeApp('one', { theme_color: bad }), warn), String(bad)).toThrow(`, not ${JSON.stringify(bad)}`);
+    }
+    expect(() => loadApp(writeApp('two', { background_color: undefined }), warn)).toThrow(/"background_color" is required/);
+    expect(() => loadApp(writeApp('three', { theme_color: undefined }), warn)).toThrow(/"theme_color" is required/);
+  });
+});
+
+describe('manifest icons', () => {
+  it('uses purpose "maskable" as the maskable icon and handles "any maskable"', () => {
+    const app = loadApp(writeApp('one', { icons: [icon('icon.png'), icon('m.png', { purpose: 'maskable' })] }, { 'm.png': makePng(1024, 1024) }), warn);
+    expect(app.entry.icon).toEqual({ src: 'icon.png', sizes: '512x512' });
+    expect(app.entry.maskableIcon).toEqual({ src: 'm.png', sizes: '1024x1024' });
+    const both = loadApp(writeApp('two', { icons: [icon('icon.png', { purpose: 'any maskable' })] }), warn);
+    expect(both.entry.icon).toEqual({ src: 'icon.png', sizes: '512x512' });
+    expect(both.entry.maskableIcon).toEqual({ src: 'icon.png', sizes: '512x512' });
+    const none = loadApp(writeApp('three'), warn);
+    expect(none.entry.maskableIcon).toBeUndefined();
+  });
+
+  it('picks the largest usable icon, ignores smaller ones and monochrome icons, and trusts the PNG over "sizes"', () => {
+    const icons = [
+      icon('small.png', { sizes: '1024x1024' }),
+      icon('icon.png', { sizes: '192x192' }),
+      icon('big.png', { sizes: 'any' }),
+      icon('mono.png', { purpose: 'monochrome' }),
+    ];
+    const app = loadApp(writeApp('one', { icons }, { 'small.png': makePng(192, 192), 'big.png': makePng(768, 768), 'mono.png': 'not even a png' }), warn);
+    expect(app.entry.icon).toEqual({ src: 'big.png', sizes: '768x768' });
+    expect(warnings).toEqual([]);
+  });
+
+  it('fails when no icon is usable: too small, not square, not a PNG', () => {
+    expect(() => loadApp(writeApp('one', {}, { 'icon.png': makePng(256, 256) }), warn)).toThrow(/no usable icon: icon.png must be at least 512 px \(is 256x256\)/);
+    expect(() => loadApp(writeApp('two', {}, { 'icon.png': makePng(512, 600) }), warn)).toThrow(/icon.png must be square \(is 512x600\)/);
+    expect(() => loadApp(writeApp('three', {}, { 'icon.png': 'not a png' }), warn)).toThrow(/icon.png is not a PNG/);
+    expect(() => loadApp(writeApp('four', { icons: [icon('logo.svg', { type: 'image/svg+xml', sizes: 'any' })] }, { 'logo.svg': '<svg/>' }), warn)).toThrow(/logo.svg is not a PNG/);
+    expect(() => loadApp(writeApp('five', { icons: [icon('icon.png', { purpose: 'maskable' })] }), warn)).toThrow(/needs an icon with purpose "any"/);
+    expect(() => loadApp(writeApp('six', { icons: [] }), warn)).toThrow(/"icons" must list at least one/);
+    expect(() => loadApp(writeApp('seven', { icons: undefined }), warn)).toThrow(/"icons" must list at least one/);
+  });
+
+  it('warns about unusable icons next to a usable one', () => {
+    const icons = [icon('icon.png'), icon('wide.png'), icon('logo.svg'), icon('favicon.ico'), icon('m.png', { purpose: 'maskable' })];
+    const app = loadApp(writeApp('one', { icons }, { 'wide.png': makePng(1024, 512), 'logo.svg': '<svg/>', 'favicon.ico': 'x', 'm.png': makePng(192, 192) }), warn);
+    expect(app.entry.icon.src).toBe('icon.png');
+    expect(app.entry.maskableIcon).toBeUndefined();
+    expect(warnings).toEqual([
+      'one: icon wide.png must be square (is 1024x512); it is not used',
+      'one: no usable maskable icon (m.png must be at least 512 px (is 192x192)); the served manifest has none',
+    ]);
+  });
+
+  it('rejects icon paths outside the folder, with a query, as URLs, or with the wrong case', () => {
+    expect(() => loadApp(writeApp('one', { icons: [icon('../one/icon.png')] }), warn)).toThrow(/"icons\[0\].src" must stay inside the app folder/);
+    expect(() => loadApp(writeApp('two', { icons: [icon('icon.png?v=1')] }), warn)).toThrow(/"icons\[0\].src" must not have a query or fragment/);
+    expect(() => loadApp(writeApp('three', { icons: [icon('https://example.com/icon.png')] }), warn)).toThrow(/not a URL/);
+    expect(() => loadApp(writeApp('four', { icons: [icon('ICON.PNG')] }), warn)).toThrow(/file ICON.PNG not found \(paths are case-sensitive/);
+    expect(() => loadApp(writeApp('five', { icons: [icon('icon.png'), icon('missing.png')] }), warn)).toThrow(/"icons\[1\]": file missing.png not found/);
+  });
+
+  it('skips malformed icon entries with a warning', () => {
+    const app = loadApp(writeApp('one', { icons: [{ purpose: ['any'], src: 'x.png' }, icon('icon.png')] }), warn);
+    expect(app.entry.icon.src).toBe('icon.png');
+    expect(warnings).toEqual(['one: "icons[0]" is not a valid icon entry; it is ignored']);
+    expect(() => loadApp(writeApp('two', { icons: [{ src: 5 }] }), warn)).toThrow(/needs an icon with purpose "any"/);
+    expect(() => loadApp(writeApp('three', { icons: [{ sizes: '512x512' }] }), warn)).toThrow(/needs an icon with purpose "any"/);
+  });
+
+  it('only uses files whose name ends in .png', () => {
+    expect(() => loadApp(writeApp('one', { icons: [icon('icon.svg')] }, { 'icon.svg': makePng(512, 512) }), warn)).toThrow(/icon.svg is not a PNG/);
+    expect(loadApp(writeApp('two', { icons: [icon('ICON2.PNG')] }, { 'ICON2.PNG': makePng(512, 512) }), warn).entry.icon.src).toBe('ICON2.PNG');
+  });
+
+  it('decodes percent-escapes and accepts ./ and root-absolute icon paths', () => {
+    const app = loadApp(writeApp('one', { icons: [icon('./my%20icon.png'), icon('/icon.png', { purpose: 'maskable' })] }, { 'my icon.png': makePng(512, 512) }), warn);
+    expect(app.entry.icon.src).toBe('my icon.png');
+    expect(app.entry.maskableIcon?.src).toBe('icon.png');
+  });
+});
+
+describe('Apple touch icon', () => {
+  it('uses the smallest usable <link rel="apple-touch-icon"> of at least 180 px, else the app icon', () => {
+    const links = '<link rel="apple-touch-icon" sizes="512x512" href="icon.png">\n<link rel="apple-touch-icon" href="touch.png">\n<link rel="apple-touch-icon" href="tiny.png">';
+    const app = loadApp(writeApp('one', {}, { 'index.html': htmlWith(links), 'touch.png': makePng(192, 192), 'tiny.png': makePng(120, 120) }), warn);
+    expect(app.entry.document).toContain('<link rel="apple-touch-icon" href="/apps/one/touch.png">');
+    expect(app.entry.document).not.toContain('tiny.png');
+    expect(warnings).toEqual(['one: <link rel="apple-touch-icon" href="tiny.png">: tiny.png must be at least 180 px (is 120x120); it is not used']);
+    const fallback = loadApp(writeApp('two'), warn);
+    expect(fallback.entry.document).toContain('<link rel="apple-touch-icon" href="/apps/two/icon.png">');
+  });
+
+  it('falls back to the app icon with a warning when the linked file is missing', () => {
+    const app = loadApp(writeApp('one', {}, { 'index.html': htmlWith('<link rel="apple-touch-icon" href="Apple.png">') }), warn);
+    expect(app.entry.document).toContain('<link rel="apple-touch-icon" href="/apps/one/icon.png">');
+    expect(warnings).toEqual(['one: <link rel="apple-touch-icon" href="Apple.png">: file Apple.png not found (paths are case-sensitive); it is not used']);
+  });
+});
+
+describe('resolveAppPath', () => {
+  it('resolves against the base folder and refuses to leave the app folder', () => {
+    expect(resolveAppPath('a/b.png', 'pwa')).toEqual({ path: 'pwa/a/b.png' });
+    expect(resolveAppPath('../b.png', 'pwa')).toEqual({ path: 'b.png' });
+    expect(resolveAppPath('/b.png', 'pwa')).toEqual({ path: 'b.png' });
+    expect(resolveAppPath('../../b.png', 'pwa')).toEqual({ error: 'must stay inside the app folder' });
+    expect(resolveAppPath('b.png#x', '', { allowQuery: true })).toEqual({ path: 'b.png' });
+    expect(resolveAppPath('a\\b.png', '')).toEqual({ error: 'must use forward slashes' });
+    expect(resolveAppPath('a%2Fb.png', '')).toEqual({ error: 'has an encoded slash' });
+    expect(resolveAppPath('%E0%A4%A.png', '')).toEqual({ error: 'has an invalid percent-escape' });
+    expect(resolveAppPath('dir/', '')).toEqual({ error: 'must name a file' });
+    expect(resolveAppPath('data:image/png;base64,AAAA', '')).toEqual({ error: 'must be a path inside the app folder, not a URL' });
+    expect(resolveAppPath('C:/x.png', '')).toEqual({ error: 'must be a path inside the app folder, not a URL' });
   });
 });
 
@@ -167,8 +450,8 @@ describe('head processing', () => {
 <script>navigator.serviceWorker.register('sw.js')</script>
 </head><body><img src="/api/me/avatar"><a href="/">home</a><img src="/images/x.png"></body></html>`);
     expect(warnings).toEqual([
-      '<link href="/styles.css"> is root-absolute outside /apps/demo/; use a relative URL',
-      '<img src="/images/x.png"> is root-absolute outside /apps/demo/; use a relative URL',
+      '<link href="/styles.css"> is root-absolute outside /apps/demo/; use a relative URL (with Vite, set base: \'./\')',
+      '<img src="/images/x.png"> is root-absolute outside /apps/demo/; use a relative URL (with Vite, set base: \'./\')',
       'index.html registers a service worker; apps must not, the framework owns /sw.js',
     ]);
   });
@@ -264,7 +547,7 @@ describe('app files', () => {
       writeApp('one', {}, { 'main.js': 'x', 'main.js.gz': 'gz', 'main.js.br': 'br', 'only.wasm.gz': 'gz', 'sub/index.html': '<p>' }),
       warn,
     );
-    expect(app.assets.map((f) => f.rel)).toEqual(['app.json', 'icon.png', 'main.js', 'only.wasm.gz', 'sub/index.html']);
+    expect(app.assets.map((f) => f.rel)).toEqual(['icon.png', 'main.js', 'manifest.webmanifest', 'only.wasm.gz', 'sub/index.html']);
   });
 
   it('warns when an app script registers a service worker', () => {
@@ -333,17 +616,18 @@ describe('theme CSS', () => {
 describe('buildInstance', () => {
   function instance(apps: string[], extra: Record<string, unknown> = {}) {
     writeFileSync(join(dir, 'housekey.apps.json'), JSON.stringify({ apps, ...extra }));
-    return { root: dir, outDir: join(dir, 'out'), registryFile: join(dir, 'gen/registry.ts'), warn };
+    return { root: dir, outDir: join(dir, 'out'), registryFile: join(dir, 'gen/registry.ts'), warn, info: (m: string) => infos.push(m) };
   }
 
   it('builds the registry, app assets, theme CSS, framework files, the admin section and the service worker', async () => {
     writeApp('alpha', {}, { 'main.js': 'console.log(1)' });
-    writeApp('beta', { themeColor: '#445566' });
+    writeApp('beta', { theme_color: '#445566' });
     mkdirSync(join(dir, 'out/admin'), { recursive: true });
     writeFileSync(join(dir, 'out/admin/stale.js'), 'x');
     const result = await buildInstance(instance(['alpha', './beta']));
 
     expect(result.apps.map((a) => a.id)).toEqual(['alpha', 'beta']);
+    expect(infos).toEqual(['alpha: manifest manifest.webmanifest (no <link rel="manifest"> in index.html, default name)', 'beta: manifest manifest.webmanifest (no <link rel="manifest"> in index.html, default name)']);
     const registry = readFileSync(join(dir, 'gen/registry.ts'), 'utf8');
     expect(registry).toContain("import type { HousekeyAppEntry } from '@housekey/core';");
     expect(registry).toContain('"id": "alpha"');
@@ -417,7 +701,7 @@ describe('buildInstance', () => {
 
   it('rejects duplicate app ids, unknown config keys and missing folders', async () => {
     writeApp('alpha');
-    writeApp('copy', { id: 'alpha' });
+    writeApp('copy', { housekey: { id: 'alpha' } });
     await expect(buildInstance(instance(['alpha', 'copy']))).rejects.toThrow(/app id "alpha" is used by both/);
     await expect(buildInstance(instance(['alpha'], { modules: [] }))).rejects.toThrow(/unknown key "modules"/);
     await expect(buildInstance(instance(['nope']))).rejects.toThrow(/not found/);

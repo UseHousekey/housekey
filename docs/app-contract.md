@@ -1,22 +1,52 @@
 # App contract
 
-An app is a folder of static files with an `app.json` and an `index.html`. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on. The repository ships one example app, `examples/apps/notes` (TypeScript, Vite, plain DOM), which talks to the example notes module.
+An app is a folder of static files with an `index.html` and a standard web app manifest. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on. The repository ships one example app, `examples/apps/notes` (TypeScript, Vite, plain DOM), which talks to the example notes module.
 
-An instance normally has **one app** that everyone in the household uses, and every signed-in person gets it without the admin assigning anything. The app adapts to each person through `/api/me` (see [One app for everyone](#one-app-for-everyone)). Serving [several apps](#several-apps-advanced), with the admin assigning who gets which, is an optional, advanced setup.
+**Build one app.** It shows or hides pages per person based on their permissions, and adapts its look with their settings. An instance normally has one app that everyone in the household uses, and every signed-in person gets it without the admin assigning anything (see [One app for everyone](#one-app-for-everyone)). Serving [several apps](#several-apps-advanced), with the admin assigning who gets which, is an optional, advanced setup.
+
+## One app for everyone
+
+`/api/me` ([below](#who-is-signed-in-get-apime)) carries everything an app needs to look and behave differently per person, so one app can serve the whole household:
+
+- **Name** (`person.name`): greet the person, label their things.
+- **Permissions** (`permissions`, or `can()` in the toolkit): show a page, tile or button only to people who may use it. The admin grants permissions through roles.
+- **Settings** (`settings`): a free-form JSON object the admin edits per person (person page → **Advanced** → **Settings (JSON)**, at most 8 KB). Your app decides which keys it reads. Treat every value as untrusted input: check its type, fall back to a default, and render strings as text.
+
+A pattern that works well:
+
+- **Build the menu from the permissions.** Give each page the permission it needs (a shopping page needs `shopping.read`, a chores page `chores.read`) and show only the pages whose permission is in `/api/me`.
+- **Separate "may see" from "may change".** Show a page with its `.read` permission and its edit controls with `.write`, so the admin can give someone a page to look at without letting them change it.
+- **Rebuild the menu when rights may have changed.** On a `403 forbidden`, and when the app comes back to the foreground (`visibilitychange`), fetch `/api/me` again (`me({ refresh: true })`) and rebuild the menu.
+- **Use settings for presentation, never for rights.** Settings suit things like a simple mode or the start page; what someone may see or do comes only from their permissions.
+- **Hiding a page is tidiness, not security.** App files are public, and the module behind every API checks the permission on the server anyway.
+- **Start from a cached menu.** Keep the last response's person id and permissions (not names, settings-driven content or module data) in `localStorage`, and draw only the menu from them straight away; when the fresh `/api/me` arrives, rebuild the menu and drop the cache if the person id differs. On a shared device the next person may briefly see the previous person's menu, which is harmless because hiding a page is not security. The app starts fast and still shows its menu offline.
+
+The notes example greets the person by name, shows the editor only with `notes.write`, shows a **Manage the household** tile only with the `admin` permission, and switches to a simple mode (larger text, no dates, no delete or sign-out buttons) when the person's settings contain `"simpleMode": true`:
+
+```ts
+const who = await me();
+const simple = who.settings.simpleMode === true;
+document.body.classList.toggle('simple', simple);
+if (can('admin')) showHouseholdTile();
+if (can('notes.write')) showEditor();
+```
+
+Document the settings keys your app understands, so the admin knows what to type.
 
 ## Folder layout
 
 ```
 my-app/
-  app.json      app metadata (required)
-  index.html    entry page (required)
-  ...           any other static files
+  index.html             entry page (required)
+  manifest.webmanifest   web app manifest with a "housekey" member (required; any name when index.html links it)
+  icon-512.png           the icons the manifest lists
+  ...                    any other static files
 ```
 
 List the folder in your instance's `housekey.apps.json` (paths are relative to that file):
 
 ```json
-{ "apps": ["examples/apps/notes/dist", "apps/photos"] }
+{ "apps": ["examples/apps/notes/dist"] }
 ```
 
 Use forward slashes and paths relative to the file; the build rejects absolute paths and backslashes, because the deploy build runs on Linux.
@@ -25,43 +55,88 @@ The build copies everything except `index.html` to `/apps/<id>/`; the entry page
 
 **App folders are public.** Anyone can download the files under `/apps/<id>/`. Never put secrets or personal data in an app.
 
-## app.json
+## The web app manifest
 
-Strict JSON. Unknown keys are a build error.
-
-| Field | Required | Rule |
-|---|---|---|
-| `id` | yes | `^[a-z][a-z0-9-]{1,31}$`, unique across the instance |
-| `name` | yes | Name shown when installed |
-| `shortName` | no | Short name for the home screen, 12 characters or fewer recommended |
-| `description` | no | Shown to the admin when choosing between [several apps](#several-apps-advanced) |
-| `icon` | yes | Square PNG, at least 512 px, path relative to the folder (inside it) |
-| `maskableIcon` | no | Square PNG, at least 512 px, with safe-zone padding |
-| `appleTouchIcon` | no | 180 × 180 PNG; falls back to `icon` |
-| `themeColor` | yes | `#rrggbb` |
-| `backgroundColor` | yes | `#rrggbb` |
-| `permissions` | no | Permissions the app expects; the admin is warned on the page of a person who lacks them |
+Each app has a standard [web app manifest](https://developer.mozilla.org/docs/Web/Manifest), with Housekey's own fields in a `"housekey"` member. Browsers ignore members they don't know, so the file stays a valid manifest.
 
 ```json
 {
-  "id": "notes",
   "name": "Notes",
-  "shortName": "Notes",
-  "icon": "icon-512.png",
-  "themeColor": "#2554d9",
-  "backgroundColor": "#ffffff",
-  "permissions": ["notes.read"]
+  "short_name": "Notes",
+  "icons": [
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "theme_color": "#2554d9",
+  "background_color": "#ffffff",
+  "housekey": {
+    "id": "notes",
+    "permissions": ["notes.read"]
+  }
 }
 ```
 
-Put `permissions` to the minimum the app needs to be useful; the notes example lists `notes.read` and hides its write controls for people without `notes.write`.
+Link it from `index.html` as usual:
+
+```html
+<link rel="manifest" href="manifest.webmanifest">
+```
+
+The build reads the file the first `<link rel="manifest">` points to, relative to the app folder (a root-absolute `/manifest.webmanifest`, as Vite writes with its default base, counts from the app folder too). Without a link it reads `manifest.webmanifest`, else `manifest.json`, from the folder root. Without either the build stops. It prints which file it read for each app, for example `notes: manifest manifest.webmanifest (linked from index.html)`. The link itself is removed from the served page, because the framework links its own manifest (see [What the framework serves](#what-the-framework-serves)).
+
+### Standard members
+
+| Member | Required | Rule |
+|---|---|---|
+| `name` | yes | Name shown when installed, at most 200 characters. When missing, `short_name` is used |
+| `short_name` | no | Name on the home screen; 12 characters or fewer recommended (the build warns) |
+| `description` | no | Shown when installing, where the browser shows a description; also shown to the admin when the `"housekey"` member has none. A value that is not text or is over 200 characters is ignored with a warning |
+| `icons` | yes | See [Icons](#icons) |
+| `theme_color` | yes | `#rrggbb` or `#rgb`; other CSS colour forms (names, `rgb()`) are a build error |
+| `background_color` | yes | `#rrggbb` or `#rgb`; also the background of the framework's join page |
+
+Every other member, such as `id`, `start_url`, `scope`, `display`, `orientation`, `lang`, `screenshots` or `shortcuts`, is ignored without a warning: the framework serves its own manifest, and keeps `id`, `start_url`, `scope` and `display` the same for every app. In particular the manifest's own `id` (Blazor's template has `"id": "./"`) is not the Housekey app id.
+
+### Housekey's fields
+
+The `"housekey"` member is strict: unknown keys in it are a build error.
+
+| Field | Required | Rule |
+|---|---|---|
+| `id` | yes | `^[a-z][a-z0-9-]{1,31}$`, unique across the instance; the app lives at `/apps/<id>/` |
+| `permissions` | no | The minimum permissions someone needs for the app to be useful (see below) |
+| `description` | no | Shown only to the admin (person page, for example when choosing between [several apps](#several-apps-advanced)); never served to browsers. When missing, the standard `description` is used |
+
+List in `permissions` only the **minimum** a person needs for the app to be useful at all, not the permission of every page. The admin section warns on the page of each person who lacks one of them, so listing every page's permission would put a warning on almost everyone's page. The notes example lists `notes.read` and hides its write controls for people without `notes.write`.
+
+### Icons
+
+- Entries in `icons` with purpose `any` (or no `purpose`) are candidates for the app icon, entries with `maskable` (also `"any maskable"`) for the maskable icon. Entries that are only `monochrome` are ignored.
+- An icon must be a square PNG of at least 512 × 512 px. The build reads the size from the PNG itself, so a wrong `sizes` value (or `any`) does no harm. When several qualify, the largest is used. Smaller PNG icons, such as the usual 192 px one, and entries that are not PNG (a file whose name doesn't end in `.png`, such as an SVG or `favicon.ico`: iPhones need PNG) are skipped silently when a usable icon exists; non-square PNGs are skipped with a warning. Entries without a text `src` are skipped with a warning.
+- Without a usable app icon the build stops. Without a usable maskable icon the served manifest has none (the build warns when the manifest listed one that can't be used).
+- `src` is relative to the manifest file, as in a browser (a root-absolute `src` counts from the app folder). It must stay inside the folder, has no `?` or `#`, and must match a file exactly, including upper and lower case. A listed file that doesn't exist stops the build.
+- **Apple touch icon.** iPhones take the home screen icon from `<link rel="apple-touch-icon">` in the page, not from the manifest. The build reads those links in `index.html` and uses the smallest square PNG of at least 180 px (iOS shows 180 × 180). Give it an opaque background: iOS fills transparent areas with black. Without a usable link it uses the app icon.
+
+### What the framework serves
+
+The framework links its own, cookie-free manifest at `/manifest/<id>.webmanifest`, generated from these fields: `name`, `short_name`, the standard `description` (never the `"housekey"` one), `theme_color`, `background_color` and the two icons, always with `id: "/"`, `start_url: "/"`, `scope: "/"` and `display: "standalone"`. The shared id and start URL keep a person's installed app working when the admin gives them a different app. The app's own manifest file is published with the other files, but no page links it.
+
+### Moving from app.json
+
+Earlier versions read an `app.json` file. The build now stops with an error when an app folder has `app.json` but no manifest. To move an app:
+
+1. Create `manifest.webmanifest` next to `index.html` (in `public/` for Vite, `wwwroot/` for Blazor): `name` stays `name`, `shortName` becomes `short_name`, `themeColor` becomes `theme_color`, `backgroundColor` becomes `background_color`, `icon` becomes `{ "src": "…" }` in `icons` and `maskableIcon` becomes `{ "src": "…", "purpose": "maskable" }` there.
+2. Put `id`, `permissions` and `description` in its `"housekey"` member.
+3. Link it from `index.html`: `<link rel="manifest" href="manifest.webmanifest">`.
+4. If you had an `appleTouchIcon`, link it: `<link rel="apple-touch-icon" href="apple-touch-icon.png">`.
+5. Delete `app.json` (the build warns while it is still there).
 
 ## Paths and the base URL
 
 - The app lives at `/apps/<id>/`. The build sets `<base href="/apps/<id>/">` in `index.html`, replacing any existing `<base>`; it warns when that base was anything other than `/` or `./`, the defaults of the usual templates.
 - Use **relative URLs** for your own files (`app.js`, `img/logo.png`). The build warns about root-absolute `src`/`href` values other than `/`, `/apps/<id>/…`, `/_hk/…`, `/api/…` and `/manifest/…`.
 - Call APIs with **root-absolute URLs**: `/api/me`, `/api/<module>/...`.
-- Don't add your own manifest link, `theme-color`, Apple touch icon, `apple-mobile-web-app-capable`, `apple-mobile-web-app-title` or `mobile-web-app-capable`; the build replaces them with the framework's (with a warning). `apple-mobile-web-app-status-bar-style` and `apple-touch-startup-image` are yours and are kept.
+- The build reads your `<link rel="manifest">` and `<link rel="apple-touch-icon">` (see [The web app manifest](#the-web-app-manifest)) and replaces them with the framework's. Don't add your own `theme-color`, `apple-mobile-web-app-capable`, `apple-mobile-web-app-title` or `mobile-web-app-capable`; the build replaces them too, with a warning. `apple-mobile-web-app-status-bar-style` and `apple-touch-startup-image` are yours and are kept.
 - Don't register a service worker; the framework owns `/sw.js` (the build warns when `index.html` or a script calls `serviceWorker.register`).
 - `index.html` must have a `<head>` element (the build fails without one).
 - The build inserts, right after `<meta charset>` (or at the start of `<head>`, or before a script that comes earlier): `<base>`, the manifest link, `theme-color`, the Apple touch icon and web-app tags, and a placeholder that becomes `<meta name="hk-runtime" data-locale="en" data-view-as="0">` per request. `<script src="/_hk/boot.js">` goes before your first script. The rest of the file is left as it is.
@@ -85,26 +160,6 @@ Put `permissions` to the minimum the app needs to be useful; the notes example l
 - `settings` is a JSON object the admin edits per person. Apps can read it but not change it in v1.
 - `app` is the app the person gets. With one app that is always that app. With [several apps](#several-apps-advanced) it is the app assigned to them while it is in the build, else the default app. It is `null` only when no app applies: the build has no apps, or there are several apps, no default and no assigned app in the build; an app page normally never sees that, because the person gets the "no app yet" page instead.
 - `viewAs` is `{ "adminName": "…" }` while the admin views the app as this person. Writes are refused during that time.
-
-### One app for everyone
-
-`/api/me` carries everything an app needs to look and behave differently per person, so one app can serve the whole household:
-
-- **Name** (`person.name`): greet the person, label their things.
-- **Permissions** (`permissions`, or `can()` in the toolkit): show a tile, button or section only to people who may use it. The admin grants permissions through roles. Hiding UI is a convenience, not security: module routes check the permission on the server anyway.
-- **Settings** (`settings`): a free-form JSON object the admin edits per person (person page → **Advanced** → **Settings (JSON)**, at most 8 KB). Your app decides which keys it reads. Treat every value as untrusted input: check its type, fall back to a default, and render strings as text.
-
-The notes example shows all three: it greets the person by name, shows the editor only with `notes.write`, shows a **Manage the household** tile only with the `admin` permission, and switches to a simple mode (larger text, no dates, no delete or sign-out buttons) when the person's settings contain `"simpleMode": true`:
-
-```ts
-const who = await me();
-const simple = who.settings.simpleMode === true;
-document.body.classList.toggle('simple', simple);
-if (can('admin')) showHouseholdTile();
-if (can('notes.write')) showEditor();
-```
-
-Document the settings keys your app understands, so the admin knows what to type.
 
 ### View-as
 
@@ -215,11 +270,11 @@ The framework service worker caches your app's entry page and files as they are 
 
 ## Several apps (advanced)
 
-One app that adapts per person covers most households. When people need genuinely different apps (each with its own name, icon and colours on the home screen), list several folders in `housekey.apps.json` and name the default:
+One app that adapts per person covers most households: give people different pages through permissions and a different look through settings, not a different app. Several apps fit when the difference lies in the device or in who builds the app: a shared device such as a kitchen tablet, a small app for guests, apps written in different technologies, or apps made by different people. Each app has its own name, icon and colours on the home screen. List the folders in `housekey.apps.json` and name the default:
 
 ```json
 {
-  "apps": ["apps/family", "apps/grandma"],
+  "apps": ["apps/family", "apps/kitchen"],
   "defaultApp": "family"
 }
 ```
@@ -243,20 +298,44 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 `examples/apps/notes` is a complete Vite app. The points that matter:
 
 - Set `base: './'` in `vite.config.ts`. With the default `'/'`, Vite writes `/assets/…` URLs, which the build warns about and which don't load at `/apps/<id>/`.
-- Put `app.json` and the icons in `public/`, so Vite copies them unchanged into `dist/`.
+- Put `manifest.webmanifest` and the icons in `public/`, so Vite copies them unchanged into `dist/`, and link the manifest with a relative URL in `index.html`: `<link rel="manifest" href="manifest.webmanifest">`.
 - Your apps go in `apps/<name>`, one npm workspace each (run `npm install` once so it is linked). Every workspace under `apps/` and `examples/apps/` with a `build` script is built by `npm run build` before the Housekey build; `dist/` is not committed.
 - List the build output, not the source folder: `"apps/myapp/dist"` in `housekey.apps.json`. An app built outside the workspaces must be built before `npm run build`, or the build stops with "app folder … not found".
 - A client-side router takes its base from the document, not from `import.meta.env.BASE_URL` (which is `./`): `new URL(document.baseURI).pathname` is `/apps/<id>/`.
+- References to `public/` files in your code must be relative too (`icons.svg`, not `/icons.svg`); the build only checks `index.html`.
+- With [`vite-plugin-pwa`](https://vite-pwa-org.netlify.app/), let the plugin write the manifest but not register its service worker:
+
+  ```ts
+  import { defineConfig } from 'vite';
+  import { VitePWA } from 'vite-plugin-pwa';
+
+  // A variable, not an inline object: TypeScript accepts the extra "housekey" member there.
+  const manifest = {
+    name: 'My app',
+    short_name: 'My app',
+    theme_color: '#2554d9',
+    background_color: '#ffffff',
+    icons: [
+      { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+      { src: 'maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+    housekey: { id: 'my-app', permissions: ['notes.read'] },
+  };
+
+  export default defineConfig({ base: './', plugins: [VitePWA({ injectRegister: false, manifest })] });
+  ```
+
+  The icon names are the ones `@vite-pwa/assets-generator`'s `minimal-2023` preset writes into `public/`; use your own otherwise. The plugin copies the `housekey` member into the `manifest.webmanifest` it writes and links it from `index.html`. `base: './'` makes that link and every other URL relative. `injectRegister: false` keeps it from registering its own service worker, which would conflict with the framework's (`registerType` then no longer matters). The plugin still writes `sw.js` and a Workbox file into `dist/`; they are published under `/apps/<id>/` but never registered, so they do no harm. The plugin's `start_url` and `scope` are ignored. Left out, `theme_color` and `background_color` get the plugin's defaults (`#42b883` and `#ffffff`), so set your own. The usual setup lists a 192 px and a 512 px icon; the 512 px one becomes the app icon and the smaller one is skipped. Add the Apple touch icon as a link in `index.html` (`<link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png">`; Vite makes it relative).
 
 ## Blazor WebAssembly
 
 - Use the **standalone** template (`dotnet new blazorwasm`). The "Blazor Web App" template needs an ASP.NET server and has no `index.html`.
-- Put `app.json` and the icons in the project's `wwwroot/`, so `dotnet publish` copies them next to `index.html`.
+- Put `manifest.webmanifest` (with the `"housekey"` member) and the icons in the project's `wwwroot/`, so `dotnet publish` copies them next to `index.html`, and link the manifest in `index.html`: `<link href="manifest.webmanifest" rel="manifest" />`. The PWA template (`dotnet new blazorwasm --pwa`) already has the file, the link and the icons; add only the member, for example `"housekey": { "id": "my-app" }`. Its `"id": "./"` and `"start_url": "./"` are ignored, `icon-512.png` becomes the app icon and its `apple-touch-icon` links give the iPhone icon.
 - Keep the `<base href>` in `index.html`; the build rewrites it to `/apps/<id>/`.
-- Don't use the PWA template's service worker; the framework owns the service worker.
+- Don't use the PWA template's service worker; the framework owns the service worker. Delete the `<script>` line that calls `navigator.serviceWorker.register('service-worker.js'…)` from `index.html` (the build warns while it is there), and, so that no unused service worker files are published, delete `wwwroot/service-worker.js` and `wwwroot/service-worker.published.js` together with `<ServiceWorkerAssetsManifest>` and the `<ServiceWorker Include=…>` item in the project file.
 - Turn off Blazor's own cache of boot resources in the project file, so the framework's service worker is the only cache: `<BlazorCacheBootResources>false</BlazorCacheBootResources>`. Check that your .NET version still has this property; newer versions may already leave caching to the browser.
 - Optionally add `<CompressionEnabled>false</CompressionEnabled>`: Cloudflare compresses files itself and the build skips `.br`/`.gz` files anyway.
-- Publish to a folder outside `bin/` and `obj/`, which the usual .NET `.gitignore` excludes: `dotnet publish -c Release -o ../apps/myapp-publish`, then list `apps/myapp-publish/wwwroot` in `housekey.apps.json` and commit that folder. The Cloudflare build environment has no .NET SDK.
+- Publish to a folder outside `bin/` and `obj/`, which the usual .NET `.gitignore` excludes: `dotnet publish blazor/MyApp -c Release -o apps/myapp-publish` (run from the repository root), then list `apps/myapp-publish/wwwroot` in `housekey.apps.json` and commit that folder. The Cloudflare build environment has no .NET SDK.
 - Keep Git from changing the published files. The repository normalises line endings of text files, which changes the bytes of published `.js`, `.json` and `.css` files, and Blazor checks their integrity hashes, so the app then fails only after deploying. Add a line like `apps/myapp-publish/** -text` to `.gitattributes` before committing the folder (`git add --renormalize` fixes a folder committed earlier). Also check that the folder is not ignored: the root `.gitignore` ignores every folder named `dist`, so don't publish into one.
 - API URLs are root-absolute (`/api/...`), so give `HttpClient` the site origin, not the base href:
 
@@ -264,6 +343,8 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
   var origin = new Uri(new Uri(builder.HostEnvironment.BaseAddress).GetLeftPart(UriPartial.Authority));
   builder.Services.AddScoped(sp => new HttpClient(new HousekeyHandler(sp.GetRequiredService<IJSRuntime>())) { BaseAddress = origin });
   ```
+
+  Relative fetches of your own app files (such as the template's `sample-data/weather.json`) then resolve against the origin; build those URLs from `NavigationManager.BaseUri`, or register a second `HttpClient` with the default base address for app files.
 
 - `HttpClient` requests bypass the toolkit's handling of a revoked session. Add a `DelegatingHandler` that, on a 401, reads the JSON body and calls `handleStatus(status, body)` through JS interop, so the person gets the same no-access screen as with `api()`. A sketch to adapt:
 

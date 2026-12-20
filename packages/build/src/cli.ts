@@ -22,6 +22,7 @@ try {
     configFile,
     outDir,
     registryFile,
+    info: (message) => console.log(`housekey build: ${message}`),
     warn: (message) => {
       warnings++;
       console.warn(`housekey build: warning: ${message}`);

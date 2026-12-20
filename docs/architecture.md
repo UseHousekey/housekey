@@ -44,7 +44,7 @@ The core never imports a specific app or module. The instance passes them in.
 
 `npm run build` runs the build CLI (`packages/build`). For each app folder listed in `housekey.apps.json` it:
 
-1. validates `app.json` strictly and checks the icons;
+1. reads the app's web app manifest (the file `<link rel="manifest">` in `index.html` points to, else `manifest.webmanifest`, else `manifest.json`), validates Housekey's `"housekey"` member strictly and checks the icons;
 2. processes `index.html` with an HTML parser (base URL, manifest link, theme colour, Apple tags, runtime placeholder, boot script) and stores the result in the generated registry, together with the manifest fields and a version hash of the whole folder;
 3. copies every other file to `dist/assets/apps/<id>/` (skipping `*.br`/`*.gz` files that have an uncompressed copy; any file over 25 MiB or more than 20 000 asset files in total fail the build);
 4. writes `/_hk/theme/<id>.css` with the app's colours for the join page.

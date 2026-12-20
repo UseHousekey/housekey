@@ -21,7 +21,10 @@ export interface HousekeyAppEntry {
   version: string;
   name: string;
   shortName?: string;
+  /** Shown in the admin section, for example when choosing between several apps. */
   description?: string;
+  /** The standard manifest description, served in the per-app manifest. */
+  manifestDescription?: string;
   themeColor: string;
   backgroundColor: string;
   icon: HousekeyAppIcon;
@@ -146,7 +149,7 @@ export function buildManifest(entry: HousekeyAppEntry): AppManifest {
     display: 'standalone',
     name: entry.name,
     short_name: entry.shortName ?? entry.name,
-    ...(entry.description ? { description: entry.description } : {}),
+    ...(entry.manifestDescription ? { description: entry.manifestDescription } : {}),
     theme_color: entry.themeColor,
     background_color: entry.backgroundColor,
     icons,

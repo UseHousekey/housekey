@@ -1,0 +1,15 @@
+{
+  "name": "Notes",
+  "short_name": "Notes",
+  "description": "Example app: short personal notes, using the notes example module.",
+  "icons": [
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "theme_color": "#c2410c",
+  "background_color": "#fff8e7",
+  "housekey": {
+    "id": "notes",
+    "permissions": ["notes.read"]
+  }
+}
