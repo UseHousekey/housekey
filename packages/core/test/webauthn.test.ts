@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { hkChallenge, webauthn } from '@housekey/core/internal';
-import { joinAs, makeCore, ORIGIN } from '../../../test/support/helpers';
+import { joinAs, makeCore, ORIGIN } from '../../testing/src/helpers';
 
 describe('WebAuthn services', () => {
   it('derives the relying party from the request URL', () => {

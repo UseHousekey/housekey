@@ -296,7 +296,7 @@ Modules may return their own codes.
 
 ## Client toolkit
 
-Apps inside this repository's npm workspaces import `@housekey/client` and get it bundled. Apps built elsewhere load the same toolkit from the server at `/_hk/client.js`, an ES module.
+Apps with a bundler, such as the Vite apps in your npm workspaces, list `@housekey/client` in their `dependencies` as `"*"`, import it and get it bundled. The `"*"` makes them use the version in the instance's own `package.json`, which lists every `@housekey` package, so an update changes only that file. Apps built elsewhere load the same toolkit from the server at `/_hk/client.js`, an ES module.
 
 A plain script needs nothing else:
 
@@ -306,7 +306,7 @@ A plain script needs nothing else:
 </script>
 ```
 
-With TypeScript and Vite, copy `packages/client/client.d.ts` from the repository into your app as `src/housekey-client.d.ts`, map the URL to it in `tsconfig.json`, keep it out of the bundle, and import it statically:
+With TypeScript and Vite, copy `client.d.ts` from the `@housekey/client` package (`packages/client/client.d.ts` in the repository) into your app as `src/housekey-client.d.ts`, map the URL to it in `tsconfig.json`, keep it out of the bundle, and import it statically:
 
 ```jsonc
 // tsconfig.json
@@ -402,7 +402,7 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 
 - Set `base: './'` in `vite.config.ts`. With the default `'/'`, Vite writes `/assets/…` URLs, which the build warns about and which don't load at `/apps/<id>/`.
 - Put `manifest.webmanifest` and the icons in `public/`, so Vite copies them unchanged into `dist/`, and link the manifest with a relative URL in `index.html`: `<link rel="manifest" href="manifest.webmanifest">`.
-- Your apps go in `apps/<name>`, one npm workspace each (run `npm install` once so it is linked). Every workspace under `apps/` and `examples/apps/` with a `build` script is built by `npm run build` before the Housekey build; `dist/` is not committed.
+- Your apps go in `apps/<name>`, one npm workspace each (run `npm install` once so it is linked). Every npm workspace with a `build` script is built by `npm run build` before the Housekey build, in the order of the `workspaces` list in `package.json`; `dist/` is not committed.
 - List the build output, not the source folder: `"apps/myapp/dist"` in `housekey.apps.json`. An app built outside the workspaces must be built before `npm run build`, or the build stops with "app folder … not found".
 - A client-side router takes its base from the document, not from `import.meta.env.BASE_URL` (which is `./`): `new URL(document.baseURI).pathname` is `/apps/<id>/`.
 - References to `public/` files in your code must be relative too (`icons.svg`, not `/icons.svg`); the build only checks `index.html`.
@@ -494,8 +494,8 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 
 ## Development loop
 
-- `npm run build` builds the app workspaces (`apps/*` and `examples/apps/*`), validates and builds every app in `housekey.apps.json` and prints warnings; `npm run dev` builds and starts `wrangler dev` on `http://localhost:8787`. Re-run the build after changing an app (the entry page is built into the Worker).
-- `npm run seed:local` creates roles and people (with their settings) from a JSON file (default `scripts/seed.example.json`, which gives Alice and Bob read and write access to notes, and Grandma read access only with simple mode on; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. With several apps, an optional `app` per person picks an app id from `housekey.apps.json`; without it (or with an unknown id) the person gets the default app.
+- `npm run build` builds the app workspaces, validates and builds every app in `housekey.apps.json` and prints warnings; `npm run dev` builds and starts `wrangler dev` on `http://localhost:8787`. Re-run the build after changing an app (the entry page is built into the Worker).
+- `npm run seed:local` creates roles and people (with their settings) from a JSON file (the default is a built-in example, `packages/build/seed.example.json`, which gives Alice and Bob read and write access to notes, and Grandma read access only with simple mode on; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. With several apps, an optional `app` per person picks an app id from `housekey.apps.json`; without it (or with an unknown id) the person gets the default app.
 - For a faster loop, run your app's own dev server next to `npm run dev`. The notes example does this with `npm run dev -w examples/apps/notes`:
   - Open an invite link on `http://localhost:8787` first. Cookies don't depend on the port, so the session then also works on the dev server's port (Safari may not send the cookie to `http://localhost`; use Chrome or Firefox for this).
   - Proxy `/api`, `/_hk` and `/manifest` to `http://localhost:8787`. The framework checks the `Origin` header on every write (Vite's `changeOrigin` changes `Host`, not `Origin`), so rewrite it for the dev server's own requests only; any other site's Origin passes through and is still refused:

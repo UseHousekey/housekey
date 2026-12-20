@@ -1,0 +1,28 @@
+# @housekey/testing
+
+Test helpers for Housekey modules: a complete Housekey instance on an in-memory SQLite database, with people, sessions and an admin. Works with any test runner on Node.js 22.19 or later, such as Vitest or `node:test`.
+
+```ts
+import { cookieHeader, joinAs, makeCore, ORIGIN } from '@housekey/testing';
+import { notes } from '../src/index.ts';
+
+const core = await makeCore({ modules: [notes] });
+const alice = await joinAs(core, 'Alice', { permissions: ['notes.write'] });
+const response = await core.request('/api/notes', {
+  method: 'POST',
+  headers: { ...cookieHeader(alice.token), Origin: ORIGIN, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ body: 'Milk' }),
+});
+```
+
+- `makeCore({ modules, secrets, fetch, services, locale, … })` creates the instance, with setup done. Every call empties the database, so use one instance at a time.
+- `joinAs(core, name, { permissions, settings })` adds a person and signs them in.
+- `makeAdmin(core)` signs in an admin; `adminApi(core, admin, method, path, body)` calls the admin API as the admin page does.
+- `core.request(path, init, { clientIp })` sends a request, `core.db` is the database, `core.clock.advance(ms)` moves the time.
+- Requests that change something need `Origin: ORIGIN`, as from a browser.
+
+The test imports the module's TypeScript source. Vitest runs it as it is; `node --test` (Node 22.19 or later) needs the `.ts` extension in the import, as above, and a `tsconfig.json` with `allowImportingTsExtensions` for the type check.
+
+More in the [module contract](https://github.com/UseHousekey/housekey/blob/main/docs/module-contract.md#testing-a-module).
+
+Part of [Housekey](https://github.com/UseHousekey/housekey), a small self-hosted home for the web apps of your family. All `@housekey/*` packages are released together with one version number; use the same version of each.

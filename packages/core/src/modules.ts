@@ -1,13 +1,13 @@
 import type { Context } from 'hono';
-import { loggable, viewedPerson, type CoreDeps, type HkEnv, type HousekeyApp } from './app';
-import type { HkDb } from './db';
-import { readJsonBody, DEFAULT_MAX_BODY_BYTES } from './http/body';
-import { errorResponse, HkHttpError, jsonError } from './http/errors';
-import { lintModuleMigrationSql } from './migration-lint';
-import type { Migration } from './migrator';
-import { SingleAdminError, ValidationError } from './services/errors';
-import { checkRemote, type RemoteConfig } from './remote';
-import { PERMISSION_PATTERN } from './services/permissions';
+import { loggable, viewedPerson, type CoreDeps, type HkEnv, type HousekeyApp } from './app.js';
+import type { HkDb } from './db.js';
+import { readJsonBody, DEFAULT_MAX_BODY_BYTES } from './http/body.js';
+import { errorResponse, HkHttpError, jsonError } from './http/errors.js';
+import { lintModuleMigrationSql } from './migration-lint.js';
+import type { Migration } from './migrator.js';
+import { SingleAdminError, ValidationError } from './services/errors.js';
+import { checkRemote, type RemoteConfig } from './remote.js';
+import { PERMISSION_PATTERN } from './services/permissions.js';
 
 /** Text shown to the admin: one string, or one string per locale (`en` is required and the fallback). */
 export type LocalText = string | ({ en: string } & Record<string, string>);

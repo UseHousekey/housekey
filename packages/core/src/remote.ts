@@ -1,10 +1,10 @@
 import type { Context } from 'hono';
-import { viewedPerson, type CoreDeps, type HkEnv, type HousekeyApp } from './app';
-import { newId } from './crypto';
-import { readCappedBytes } from './http/body';
-import { errorResponse, HkHttpError } from './http/errors';
-import { ModuleError, SIGNED_IN, type HousekeyModule, type LocalText, type ModulePermission, type ModuleSecret, type ModuleSecrets, type RegisteredModule } from './modules';
-import type { TokenSigner } from './services/signing';
+import { viewedPerson, type CoreDeps, type HkEnv, type HousekeyApp } from './app.js';
+import { newId } from './crypto.js';
+import { readCappedBytes } from './http/body.js';
+import { errorResponse, HkHttpError } from './http/errors.js';
+import { ModuleError, SIGNED_IN, type HousekeyModule, type LocalText, type ModulePermission, type ModuleSecret, type ModuleSecrets, type RegisteredModule } from './modules.js';
+import type { TokenSigner } from './services/signing.js';
 
 /**
  * Where a remote module's service is:

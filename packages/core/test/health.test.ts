@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createHousekey, type HkDb } from '@housekey/core/internal';
-import { cookieHeader, emptyDb, makeCore, ORIGIN, queryRows } from '../../../test/support/helpers';
+import { cookieHeader, emptyDb, makeCore, ORIGIN, queryRows } from '../../testing/src/helpers';
 
 /** A database whose every use fails, as when the file or D1 is unreachable. */
 const unreachableDb: HkDb = new Proxy({} as HkDb, {

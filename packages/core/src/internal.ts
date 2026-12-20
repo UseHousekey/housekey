@@ -12,7 +12,7 @@ export {
   type MeResponse,
   type Platform,
   CLEAR_SITE_DATA,
-} from './app';
+} from './app.js';
 export {
   APP_ID_PATTERN,
   appFileUrl,
@@ -27,17 +27,17 @@ export {
   type HousekeyAppImage,
   type HousekeyPageOptions,
   type HousekeyPageTemplate,
-} from './apps';
-export type { HkBatchItems, HkDb, HkOrm } from './db';
-export { escapeAttr, escapeHtml, html, rawHtml, SafeHtml } from './escape';
-export { base64url, defaultRandom, newId, newToken, sha256Hex, type RandomBytes } from './crypto';
-export { ERROR_STATUS, errorResponse, HkHttpError, jsonError, type ErrorCode } from './http/errors';
-export { DEFAULT_MAX_BODY_BYTES, readFormField, readJsonBody } from './http/body';
-export { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, parseCookies } from './http/cookie';
-export { API_CSP, APP_CSP, PAGE_CSP } from './http/headers';
-export { isNavigation } from './http/navigation';
-export { isOriginAllowed } from './http/origin';
-export { catalogs, DEFAULT_LOCALE, resolveLocale, translator, type MessageKey } from './i18n';
+} from './apps.js';
+export type { HkBatchItems, HkDb, HkOrm } from './db.js';
+export { escapeAttr, escapeHtml, html, rawHtml, SafeHtml } from './escape.js';
+export { base64url, defaultRandom, newId, newToken, sha256Hex, type RandomBytes } from './crypto.js';
+export { ERROR_STATUS, errorResponse, HkHttpError, jsonError, type ErrorCode } from './http/errors.js';
+export { DEFAULT_MAX_BODY_BYTES, readFormField, readJsonBody } from './http/body.js';
+export { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, parseCookies } from './http/cookie.js';
+export { API_CSP, APP_CSP, PAGE_CSP } from './http/headers.js';
+export { isNavigation } from './http/navigation.js';
+export { isOriginAllowed } from './http/origin.js';
+export { catalogs, DEFAULT_LOCALE, resolveLocale, translator, type MessageKey } from './i18n/index.js';
 export {
   createMigrationGate,
   migrate,
@@ -45,9 +45,9 @@ export {
   MIGRATIONS_TABLE_DDL,
   splitStatements,
   type Migration,
-} from './migrator';
-export { coreMigrations } from './migrations.generated';
-export { lintCoreMigrationSql, lintModuleMigrationSql } from './migration-lint';
+} from './migrator.js';
+export { coreMigrations } from './migrations.generated.js';
+export { lintCoreMigrationSql, lintModuleMigrationSql } from './migration-lint.js';
 export {
   describeModules,
   localText,
@@ -75,8 +75,8 @@ export {
   type RegisteredModule,
   type RouteOptions,
   type SecretSource,
-} from './modules';
-export { isInAppBrowser, templateCsp, withoutName } from './pages';
+} from './modules.js';
+export { isInAppBrowser, templateCsp, withoutName } from './pages.js';
 export {
   DEFAULT_REMOTE_MAX_BODY_BYTES,
   DEFAULT_REMOTE_TIMEOUT_MS,
@@ -89,31 +89,31 @@ export {
   type RemoteTarget,
   type ServiceFetcher,
   type ServiceSource,
-} from './remote';
-export * from './schema';
-export * as audit from './services/audit';
-export { claimThenInsertSession, SESSION_LIFETIME_MS, type ClaimedSession, type ClaimOptions } from './services/claim';
-export { DAY_MS, type ServiceContext } from './services/context';
-export * as invites from './services/invites';
-export * as pairing from './services/pairing';
-export * as people from './services/people';
-export { ipBucket, RATE_WINDOW_MS } from './services/rate';
-export { instanceKey, type InstanceKey } from './services/secret';
-export { SIGNING_KEY_META, tokenSigner, type PublicJwk, type TokenSigner } from './services/signing';
-export { type Person } from './services/people';
-export { SingleAdminError, ValidationError } from './services/errors';
-export { ADMIN_PERMISSION, adminHolders, assertSingleAdmin, type AdminChange } from './services/admins';
-export * as housekeeping from './services/housekeeping';
-export * as passkeys from './services/passkeys';
-export * as setup from './services/setup';
-export * as stepup from './services/stepup';
-export { ADMIN_PAGE_HEADER, FRESH_ASSERTION_MS, STEPUP_CAP_MS, STEPUP_EXTEND_EVERY_MS, STEPUP_HEADER, STEPUP_WINDOW_MS } from './services/stepup';
-export * as viewAs from './services/viewas';
-export * as webauthn from './services/webauthn';
-export type { AdminPersonSummary } from './admin-routes';
-export * as permissions from './services/permissions';
-export { effectivePermissions, PERMISSION_PATTERN } from './services/permissions';
-export * as roles from './services/roles';
-export * as sessions from './services/sessions';
-export { readSetupCompleted, SETUP_CODE_MIN_LENGTH } from './services/setup';
-export { WORKER_FIRST_PATHS } from './worker-first';
+} from './remote.js';
+export * from './schema.js';
+export * as audit from './services/audit.js';
+export { claimThenInsertSession, SESSION_LIFETIME_MS, type ClaimedSession, type ClaimOptions } from './services/claim.js';
+export { DAY_MS, type ServiceContext } from './services/context.js';
+export * as invites from './services/invites.js';
+export * as pairing from './services/pairing.js';
+export * as people from './services/people.js';
+export { ipBucket, RATE_WINDOW_MS } from './services/rate.js';
+export { instanceKey, type InstanceKey } from './services/secret.js';
+export { SIGNING_KEY_META, tokenSigner, type PublicJwk, type TokenSigner } from './services/signing.js';
+export { type Person } from './services/people.js';
+export { SingleAdminError, ValidationError } from './services/errors.js';
+export { ADMIN_PERMISSION, adminHolders, assertSingleAdmin, type AdminChange } from './services/admins.js';
+export * as housekeeping from './services/housekeeping.js';
+export * as passkeys from './services/passkeys.js';
+export * as setup from './services/setup.js';
+export * as stepup from './services/stepup.js';
+export { ADMIN_PAGE_HEADER, FRESH_ASSERTION_MS, STEPUP_CAP_MS, STEPUP_EXTEND_EVERY_MS, STEPUP_HEADER, STEPUP_WINDOW_MS } from './services/stepup.js';
+export * as viewAs from './services/viewas.js';
+export * as webauthn from './services/webauthn.js';
+export type { AdminPersonSummary } from './admin-routes.js';
+export * as permissions from './services/permissions.js';
+export { effectivePermissions, PERMISSION_PATTERN } from './services/permissions.js';
+export * as roles from './services/roles.js';
+export * as sessions from './services/sessions.js';
+export { readSetupCompleted, SETUP_CODE_MIN_LENGTH } from './services/setup.js';
+export { WORKER_FIRST_PATHS } from './worker-first.js';

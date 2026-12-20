@@ -1,10 +1,10 @@
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
-import { newId } from '../crypto';
-import { hkInvite, hkPerson, hkSession } from '../schema';
-import { assertSingleAdmin } from './admins';
-import { auditInsert, auditInsertWhere } from './audit';
-import type { ServiceContext } from './context';
-import { ValidationError } from './errors';
+import { newId } from '../crypto.js';
+import { hkInvite, hkPerson, hkSession } from '../schema.js';
+import { assertSingleAdmin } from './admins.js';
+import { auditInsert, auditInsertWhere } from './audit.js';
+import type { ServiceContext } from './context.js';
+import { ValidationError } from './errors.js';
 
 export { ValidationError };
 

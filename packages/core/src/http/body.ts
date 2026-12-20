@@ -1,4 +1,4 @@
-import { HkHttpError } from './errors';
+import { HkHttpError } from './errors.js';
 
 export const DEFAULT_MAX_BODY_BYTES = 65536;
 

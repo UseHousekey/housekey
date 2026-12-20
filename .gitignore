@@ -25,3 +25,6 @@ Thumbs.db
 src/generated/
 
 test/generated/
+
+# written by scripts/build-packages.mjs
+packages/*/THIRD-PARTY-LICENSES.txt

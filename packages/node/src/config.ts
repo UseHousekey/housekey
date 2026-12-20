@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { resolve } from 'node:path';
-import { TrustedProxies } from './client-ip';
+import { TrustedProxies } from './client-ip.js';
 
 export type NodeEnv = Readonly<Record<string, string | undefined>>;
 

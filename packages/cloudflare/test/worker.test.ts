@@ -4,7 +4,7 @@ import { createWorker, d1Db, plainHttpResponse, type CloudflareEnv } from '@hous
 import { invites, people, remoteModule, roles } from '@housekey/core/internal';
 import { helloHandler } from '../../../examples/services/hello/src/app';
 import { jwksKeys } from '../../../examples/services/hello/src/verify';
-import { completeSetup, emptyDb, migratedDb, serviceContext } from '../../../test/support/helpers';
+import { completeSetup, emptyDb, migratedDb, serviceContext } from '../../testing/src/helpers';
 
 const ORIGIN = 'https://example.com';
 

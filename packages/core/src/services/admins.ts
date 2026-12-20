@@ -1,7 +1,7 @@
-import { hkPerson, hkPersonPermission, hkPersonRole, hkRole } from '../schema';
-import type { ServiceContext } from './context';
-import { SingleAdminError } from './errors';
-import { effectivePermissions, parsePermissionList, type PermissionEffect, type PermissionOverride } from './permissions';
+import { hkPerson, hkPersonPermission, hkPersonRole, hkRole } from '../schema.js';
+import type { ServiceContext } from './context.js';
+import { SingleAdminError } from './errors.js';
+import { effectivePermissions, parsePermissionList, type PermissionEffect, type PermissionOverride } from './permissions.js';
 
 /** The framework's own permission: access to the admin section and the admin API. */
 export const ADMIN_PERMISSION = 'admin';

@@ -1,6 +1,6 @@
 import { createHousekey, validateModules, type HkDb, type HousekeyApp, type HousekeyOptions, type ServiceFetcher } from '@housekey/core';
 import { schema } from '@housekey/core/internal';
-import { drizzle } from 'drizzle-orm/d1';
+import { d1Drizzle as drizzle } from '@housekey/core/drivers';
 
 /** The bindings and variables the Worker reads (see `wrangler.jsonc`). */
 export interface CloudflareEnv {

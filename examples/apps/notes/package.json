@@ -11,7 +11,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@housekey/client": "0.0.0"
+    "@housekey/client": "*"
   },
   "devDependencies": {
     "vite": "8.4.4"

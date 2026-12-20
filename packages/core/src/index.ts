@@ -7,11 +7,11 @@ export {
   type HousekeyOptions,
   type MeResponse,
   type Platform,
-} from './app';
-export type { HousekeyAppEntry, HousekeyAppIcon, HousekeyAppImage, HousekeyPageOptions, HousekeyPageTemplate } from './apps';
-export type { HkBatchItems, HkDb, HkOrm } from './db';
-export type { ErrorCode } from './http/errors';
-export { lintModuleMigrationSql } from './migration-lint';
+} from './app.js';
+export type { HousekeyAppEntry, HousekeyAppIcon, HousekeyAppImage, HousekeyPageOptions, HousekeyPageTemplate } from './apps.js';
+export type { HkBatchItems, HkDb, HkOrm } from './db.js';
+export type { ErrorCode } from './http/errors.js';
+export { lintModuleMigrationSql } from './migration-lint.js';
 export {
   ModuleError,
   RESERVED_MODULE_IDS,
@@ -30,7 +30,7 @@ export {
   type ModuleRouter,
   type RouteOptions,
   type SecretSource,
-} from './modules';
+} from './modules.js';
 export {
   remoteModule,
   type RemoteConfig,
@@ -38,11 +38,11 @@ export {
   type RemoteTarget,
   type ServiceFetcher,
   type ServiceSource,
-} from './remote';
+} from './remote.js';
 /**
  * The people table, for modules that show who did something (join on it inside your own queries).
  * Read-only: never write to it. Only `id`, `name` and `disabledAt` are stable; its other columns
  * and every other framework table are internal and may change in any release.
  */
-export { hkPerson } from './schema';
-export { WORKER_FIRST_PATHS } from './worker-first';
+export { hkPerson } from './schema.js';
+export { WORKER_FIRST_PATHS } from './worker-first.js';

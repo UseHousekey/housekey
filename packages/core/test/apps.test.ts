@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { AppRegistry, buildManifest, invites, people, RUNTIME_PLACEHOLDER, type HousekeyAppEntry } from '@housekey/core/internal';
 import { apps } from '../../../test/generated/registry';
-import { cookieHeader, joinAs, makeCore, type TestCore } from '../../../test/support/helpers';
+import { cookieHeader, joinAs, makeCore, type TestCore } from '../../testing/src/helpers';
 
 const NAVIGATE = { 'Sec-Fetch-Mode': 'navigate', Accept: 'text/html' };
 const hello = apps.find((a) => a.id === 'hello')!;

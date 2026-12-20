@@ -18,7 +18,7 @@ export const ONE_APP_PERSIST_DIR = join(STATE_ROOT, 'e2e-one-app');
 const NODE_SERVER = join(ROOT, 'dist/test/server/server.mjs');
 const NODE_SERVER_ONE_APP = join(ROOT, 'dist/test/server/server-one-app.mjs');
 const WRANGLER = join(ROOT, 'node_modules/wrangler/bin/wrangler.js');
-const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
+const HOUSEKEY_BUILD = join(ROOT, 'packages/build/bin/housekey-build.mjs');
 export const TEST_CONFIG = join(ROOT, 'test/wrangler.jsonc');
 /** Same as the test configuration, but the Worker serves only the notes app. */
 export const ONE_APP_CONFIG = join(ROOT, 'test/wrangler.one-app.jsonc');
@@ -45,14 +45,14 @@ export function freePort(): Promise<number> {
   });
 }
 
-/** The same steps as `npm run build:test`: admin section, app workspaces, test registry and assets; on Node also the server bundles. */
+/** The same steps as `npm run build:test`: the packages, app workspaces, test registry and assets; on Node also the server bundles. */
 function buildForTests(): void {
-  run([VITE, 'build', join(ROOT, 'packages/admin-ui'), '--logLevel', 'warn']);
-  run([join(ROOT, 'scripts/build-apps.mjs')]);
-  run([join(ROOT, 'packages/build/bin/housekey-build.mjs'), ...TEST_BUILD_ARGS]);
+  run([join(ROOT, 'scripts/build-packages.mjs')]);
+  run([HOUSEKEY_BUILD, 'apps']);
+  run([HOUSEKEY_BUILD, ...TEST_BUILD_ARGS]);
   if (TARGET === 'node') {
-    run([join(ROOT, 'scripts/build-server.mjs'), 'test/server.ts', 'dist/test/server/server.mjs']);
-    run([join(ROOT, 'scripts/build-server.mjs'), 'test/server-one-app.ts', 'dist/test/server/server-one-app.mjs']);
+    run([HOUSEKEY_BUILD, 'server', 'test/server.ts', 'dist/test/server/server.mjs']);
+    run([HOUSEKEY_BUILD, 'server', 'test/server-one-app.ts', 'dist/test/server/server-one-app.mjs']);
   }
 }
 
@@ -97,7 +97,7 @@ export function buildAndSeed(baseUrl: string): Record<string, string> {
   rmSync(PERSIST_DIR, { recursive: true, force: true });
   const out = join(PERSIST_DIR, 'links.json');
   const target = TARGET === 'node' ? ['--database', databaseFile(PERSIST_DIR)] : ['--persist-to', PERSIST_DIR, '--config', TEST_CONFIG];
-  run([join(ROOT, 'scripts/seed-local.mjs'), join(ROOT, 'e2e/seed.json'), ...target, '--base-url', baseUrl, '--out', out]);
+  run([HOUSEKEY_BUILD, 'seed', join(ROOT, 'e2e/seed.json'), ...target, '--base-url', baseUrl, '--out', out]);
   const links = JSON.parse(readFileSync(out, 'utf8')) as { name: string; url: string }[];
   return Object.fromEntries(links.map((l) => [l.name, l.url]));
 }

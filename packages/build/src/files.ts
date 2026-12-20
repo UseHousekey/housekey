@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { BuildError } from './errors';
+import { BuildError } from './errors.js';
 
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_ASSET_FILES = 20_000;

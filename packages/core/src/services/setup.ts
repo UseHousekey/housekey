@@ -1,13 +1,13 @@
 import { eq, sql } from 'drizzle-orm';
-import { constantTimeEqual, newId, newToken, sha256Hex } from '../crypto';
-import { hkAudit, hkInvite, hkPairCode, hkPasskey, hkPerson, hkPersonRole, hkRole, hkSession, hkSetup } from '../schema';
-import { ADMIN_PERMISSION, adminHolders } from './admins';
-import { SESSION_LIFETIME_MS } from './claim';
-import type { ServiceContext } from './context';
-import { claimRate, ipBucket, readRates, releaseRate } from './rate';
-import type { InstanceKey } from './secret';
-import { STEPUP_WINDOW_MS } from './stepup';
-import { passkeyInsertWhere, type NewPasskey } from './webauthn';
+import { constantTimeEqual, newId, newToken, sha256Hex } from '../crypto.js';
+import { hkAudit, hkInvite, hkPairCode, hkPasskey, hkPerson, hkPersonRole, hkRole, hkSession, hkSetup } from '../schema.js';
+import { ADMIN_PERMISSION, adminHolders } from './admins.js';
+import { SESSION_LIFETIME_MS } from './claim.js';
+import type { ServiceContext } from './context.js';
+import { claimRate, ipBucket, readRates, releaseRate } from './rate.js';
+import type { InstanceKey } from './secret.js';
+import { STEPUP_WINDOW_MS } from './stepup.js';
+import { passkeyInsertWhere, type NewPasskey } from './webauthn.js';
 
 export const SETUP_CODE_MIN_LENGTH = 12;
 export const SETUP_IP_FAILURE_LIMIT = 10;

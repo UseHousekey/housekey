@@ -7,12 +7,15 @@ This document describes how Housekey v1 works: its components, how a request is 
 | Package | Role |
 |---|---|
 | `packages/core` (`@housekey/core`) | The portable core (its public API is `@housekey/core`; `@housekey/core/internal` exposes services for adapters and tests, without stability promises): HTTP routing (Hono), database schema (Drizzle, SQLite dialect), migrations runner, services (people, roles, invites, sessions, passkeys, audit), server-rendered pages, translations. Uses only web-standard APIs: no Cloudflare or Node imports. |
-| `packages/cloudflare` | The Cloudflare adapter: turns the core into a Worker, connects D1 and the static assets binding. |
-| `packages/node` | The Node adapter: an HTTP server with a SQLite file (`node:sqlite`) and a static file server, bundled into one file for `npm run start:node` and the Docker image. |
+| `packages/cloudflare` (`@housekey/cloudflare`) | The Cloudflare adapter: turns the core into a Worker, connects D1 and the static assets binding. |
+| `packages/node` (`@housekey/node`) | The Node adapter: an HTTP server with a SQLite file (`node:sqlite`) and a static file server, bundled into one file for `npm run start:node` and the Docker image. |
 | `packages/client` (`@housekey/client`) | The browser toolkit for apps. Also served as `/_hk/client.js`. |
-| `packages/admin-ui` | The admin single-page app (Preact). |
-| `packages/build` | The build CLI (Node): validates apps, processes their entry pages, writes the generated app registry, assembles static assets, builds the service worker. |
+| `packages/admin-ui` (`@housekey/admin-ui`) | The admin single-page app (Preact), published as built static files. |
+| `packages/build` (`@housekey/build`) | The build CLI, `housekey-build`: validates apps, processes their entry pages, checks that modules are portable, writes the generated app registry and assembles static assets and the service worker. Also builds the app workspaces, bundles the Node server, checks the Worker size and seeds a local database. |
+| `packages/testing` (`@housekey/testing`) | Test helpers for modules: an in-memory instance on Node. |
 | `examples/` | An example module and an example app (notes). |
+
+Every package is published as plain ES modules with types (`dist/`), which Node can import directly. All of them share one version and depend on each other at exactly that version, and the build stops when an instance has installed different ones. Only the core depends on `drizzle-orm`, at one exact version, and passes it on: modules import `@housekey/core/drizzle`, the adapters take their database drivers from `@housekey/core/drivers`, so the framework and the modules always use the same copy. An instance's root `package.json` lists every Housekey package it uses: `@housekey/core` (its registry and modules import it), the adapter it runs on, `@housekey/client` for its apps and, as devDependencies, `@housekey/build` and, for module tests, `@housekey/testing`. Its apps and modules list them as `"*"`, so they take the root's copy and an update only changes the root.
 
 An instance (your deployment) consists of:
 
@@ -42,14 +45,14 @@ The core never imports a specific app or module. The instance passes them in.
 
 ## Build
 
-`npm run build` runs the build CLI (`packages/build`). For each app folder listed in `housekey.apps.json` it:
+`npm run build` first builds the packages (`scripts/build-packages.mjs`) and the app workspaces, then runs the build CLI (`packages/build`). For each app folder listed in `housekey.apps.json` it:
 
 1. reads the app's web app manifest (the file `<link rel="manifest">` in `index.html` points to, else `manifest.webmanifest`, else `manifest.json`), validates Housekey's `"housekey"` member strictly and checks the icons;
 2. processes `index.html` with an HTML parser (base URL, manifest link, theme colour, Apple tags, runtime placeholder, boot script) and stores the result in the generated registry, together with the manifest fields and a version hash of the whole folder; an optional `join.html` or `welcome.html` is checked with the same parser (no scripts, forms, frames or outside files) and stored there too;
 3. copies every other file (not `join.html` and `welcome.html`) to `dist/assets/apps/<id>/` (skipping `*.br`/`*.gz` files that have an uncompressed copy; any file over 25 MiB or more than 20 000 asset files in total fail the build);
 4. writes `/_hk/theme/<id>.css` with the app's colours for the join and welcome pages.
 
-It then adds the framework files under `/_hk/` (stylesheet, icon, `boot.js`, `client.js`, the offline page) and builds `/sw.js` with Workbox. `npm run build:registry` only writes the registry, which is enough for type checking.
+It then adds the framework files under `/_hk/` (stylesheet, icon, `boot.js`, `client.js`, the offline page) and writes the precache list into `/sw.js` with Workbox. The browser scripts and the service worker are bundled when the package is built, not in each instance. `npm run build:registry` only writes the registry, which is enough for type checking.
 
 ### Serving an app
 

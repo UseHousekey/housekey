@@ -1,6 +1,6 @@
 import type { BatchItem, BatchResponse } from 'drizzle-orm/batch';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
-import type { HkSchema } from './schema';
+import type { HkSchema } from './schema.js';
 
 export type HkOrm = BaseSQLiteDatabase<'async', unknown, HkSchema>;
 

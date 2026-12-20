@@ -1,12 +1,12 @@
 import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
-import { newId } from '../crypto';
-import { hkPairCode, hkSession } from '../schema';
-import { auditInsert } from './audit';
-import { claimThenInsertSession, type ClaimedSession } from './claim';
-import type { ServiceContext } from './context';
-import { claimRate, ipBucket, RATE_WINDOW_MS, releaseRate, retryAfterSeconds } from './rate';
-import type { InstanceKey } from './secret';
-import type { ActiveSession } from './sessions';
+import { newId } from '../crypto.js';
+import { hkPairCode, hkSession } from '../schema.js';
+import { auditInsert } from './audit.js';
+import { claimThenInsertSession, type ClaimedSession } from './claim.js';
+import type { ServiceContext } from './context.js';
+import { claimRate, ipBucket, RATE_WINDOW_MS, releaseRate, retryAfterSeconds } from './rate.js';
+import type { InstanceKey } from './secret.js';
+import type { ActiveSession } from './sessions.js';
 
 export const PAIR_CODE_TTL_MS = 10 * 60 * 1000;
 export const PAIR_CODE_LENGTH = 8;

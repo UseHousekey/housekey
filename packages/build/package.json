@@ -1,7 +1,7 @@
 {
   "name": "@housekey/build",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Build tool for a Housekey instance: checks apps and modules, assembles the static files and bundles the Node server.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -17,15 +17,42 @@
     "housekey-build": "./bin/housekey-build.mjs"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "seed.example.json",
+    "THIRD-PARTY-LICENSES.txt"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
-    "@housekey/client": "0.0.0",
-    "@housekey/core": "0.0.0",
+    "@housekey/admin-ui": "0.1.0",
+    "@housekey/core": "0.1.0",
     "esbuild": "0.28.2",
     "parse5": "8.1.1",
-    "tsx": "4.23.16",
-    "workbox-build": "7.4.1",
+    "semver": "7.8.6"
+  },
+  "peerDependencies": {
+    "wrangler": ">=4"
+  },
+  "peerDependenciesMeta": {
+    "wrangler": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@housekey/client": "0.1.0",
+    "@types/semver": "7.8.0",
     "workbox-core": "7.4.1",
     "workbox-expiration": "7.4.1",
     "workbox-precaching": "7.4.1",

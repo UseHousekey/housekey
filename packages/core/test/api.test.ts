@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { hkSetup } from '@housekey/core/internal';
-import { cookieHeader, execute, joinAs, makeCore, ORIGIN } from '../../../test/support/helpers';
+import { cookieHeader, execute, joinAs, makeCore, ORIGIN } from '../../testing/src/helpers';
 
 function expectApiHeaders(res: Response) {
   expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');

@@ -8,7 +8,47 @@ Modules are **trusted code** chosen by the deployer. They run inside the Worker 
 
 ## Dependencies
 
-A module is an npm package (a workspace in `modules/<name>`) that depends on `@housekey/core` and on exactly the `drizzle-orm` version the framework uses (`0.45.4` today). npm workspaces then share one copy; a second copy of Drizzle gives type errors and query objects the framework's database can't run.
+A module is an npm package: a workspace in `modules/<name>`, or a package installed from npm or a git repository. It names the core as a peer dependency, which means it uses the instance's copy instead of bringing its own.
+
+A module inside an instance (`modules/<name>`) takes whatever the instance has:
+
+```json
+{
+  "peerDependencies": {
+    "@housekey/core": "*"
+  },
+  "devDependencies": {
+    "@housekey/testing": "*"
+  }
+}
+```
+
+The instance's own `package.json` lists every `@housekey` package with its version, so an update changes that one file. A module published on npm lists the core versions it was made for, and adds a range when it has been tested with a new one (`"^0.1.0 || ^0.2.0"`):
+
+```json
+{
+  "peerDependencies": {
+    "@housekey/core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@housekey/build": "^0.1.0",
+    "@housekey/testing": "^0.1.0"
+  },
+  "scripts": {
+    "check": "housekey-build check-modules src/index.ts"
+  }
+}
+```
+
+Until 1.0, every minor version of Housekey (0.1, 0.2) may change what modules use. `housekey-build` stops when an installed module doesn't support the installed core, and names the module.
+
+Import Drizzle from the core: `@housekey/core/drizzle` (`eq`, `and`, `sql`, …) and `@housekey/core/drizzle/sqlite-core` (`sqliteTable`, `text`, …). The core depends on one exact `drizzle-orm` version, and these entry points give the module that same copy; a second copy gives type errors and query objects the framework's database can't run. So don't list `drizzle-orm` in the module or in the instance. A module that uses `drizzle-kit` to write its migrations lists it under `devDependencies`; drizzle-kit finds `drizzle-orm` through the core. Other npm packages the module needs go under `dependencies` as usual.
+
+Import nothing else from the core. Its other entry points, such as `@housekey/core/internal`, are for Housekey's own packages and may change in any release; `housekey-build` warns about them.
+
+### Runs on every platform
+
+A module must run on Cloudflare and on Node, so it uses web-standard APIs only (`fetch`, `crypto.subtle`, `URL`, `TextEncoder`, …). `housekey-build` checks this: it follows the imports of `src/worker.ts` and `src/server.ts`, and stops with the file and the import when a module, or an npm package it uses, imports `cloudflare:*`, `@cloudflare/*`, a Node built-in (`node:fs`, `path`), a platform's database driver (`drizzle-orm/d1`, `@housekey/core/drivers`) or one of Housekey's adapters. Type-only imports and tests don't count, and the two entry files themselves may import anything. In a repository that holds only a module, `npm run check` (the script above) checks the module's own files; there, an import that doesn't resolve also fails the check, because the rest of the module could not be checked.
 
 ## Interface
 
@@ -531,7 +571,7 @@ You can define tables with Drizzle's `sqliteTable` and let `drizzle-kit generate
 
 ## Testing a module
 
-Module tests run in the workers test project (`npm test`), from `modules/<name>/test/*.test.ts`. `@housekey/test-support` gives them an in-memory instance: `makeCore({ modules })`, `joinAs`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. It is a convenience for this repository's tests, without a stability promise. `examples/modules/notes/test` shows how.
+`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. `examples/modules/notes/test` shows how.
 
 ## Example: notes
 

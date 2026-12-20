@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -623,6 +624,7 @@ describe('buildInstance', () => {
     writeApp('alpha', {}, { 'main.js': 'console.log(1)' });
     writeApp('beta', { theme_color: '#445566' });
     mkdirSync(join(dir, 'out/admin'), { recursive: true });
+    mkdirSync(join(dir, 'out/_hk'), { recursive: true });
     writeFileSync(join(dir, 'out/admin/stale.js'), 'x');
     const result = await buildInstance(instance(['alpha', './beta']));
 
@@ -665,6 +667,9 @@ describe('buildInstance', () => {
     for (const script of adminScripts) expect(sw).not.toContain(script);
     expect(sw).toContain('"_hk/offline.html"');
     expect(sw).not.toContain('__WB_MANIFEST');
+    const hash = createHash('sha256').update(readFileSync(join(out, '_hk/theme/beta.css'))).digest('hex').slice(0, 32);
+    expect(sw).toContain(JSON.stringify({ url: '_hk/theme/beta.css', revision: hash }));
+    expect(warnings).toEqual(['modules were not checked: no src/worker.ts or src/server.ts']);
     const offline = readFileSync(join(out, '_hk/offline.html'), 'utf8');
     expect(offline).toContain('<script src="/_hk/offline.js" defer></script>');
     expect(readFileSync(join(out, '_hk/offline.js'), 'utf8')).toContain('Je bent offline');
@@ -707,8 +712,58 @@ describe('buildInstance', () => {
     await expect(buildInstance(instance(['nope']))).rejects.toThrow(/not found/);
   });
 
-  it('fails with a hint when the admin section was not built', async () => {
+  it('stops when a module the instance loads has a platform import, before touching the static files', async () => {
     writeApp('alpha');
-    await expect(buildInstance({ ...instance(['alpha']), adminDir: join(dir, 'no-admin') })).rejects.toThrow("npm run build -w @housekey/admin-ui");
+    mkdirSync(join(dir, 'src'));
+    mkdirSync(join(dir, 'modules'));
+    writeFileSync(join(dir, 'src/worker.ts'), "import { createWorker } from '@housekey/cloudflare';\nimport { lights } from '../modules/lights';\nexport default createWorker({ modules: [lights] });\n");
+    writeFileSync(join(dir, 'modules/lights.ts'), "import { readFileSync } from 'node:fs';\nexport const lights = readFileSync('x');\n");
+    await expect(buildInstance(instance(['alpha']))).rejects.toThrow('modules/lights.ts imports "node:fs"');
+    expect(existsSync(join(dir, 'out'))).toBe(false);
+  });
+
+  it('stops when the installed Housekey packages have different versions', async () => {
+    writeApp('alpha');
+    const adapter = join(dir, 'node_modules/@housekey/cloudflare');
+    mkdirSync(adapter, { recursive: true });
+    writeFileSync(join(adapter, 'package.json'), JSON.stringify({ name: '@housekey/cloudflare', version: '0.0.1' }));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { '@housekey/cloudflare': '^0.0.1' }, workspaces: ['modules/*'] }));
+    const nested = join(dir, 'modules/lights/node_modules/@housekey/testing');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(dir, 'modules/lights/package.json'), JSON.stringify({ name: 'lights' }));
+    writeFileSync(join(nested, 'package.json'), JSON.stringify({ name: '@housekey/testing', version: '0.0.1' }));
+    const failure = buildInstance({ ...instance(['alpha']), registryOnly: true });
+    await expect(failure).rejects.toThrow(/@housekey\/build is (\S+), but these installed Housekey packages have another version:\n  @housekey\/cloudflare 0\.0\.1 in node_modules\/@housekey\/cloudflare\n  @housekey\/testing 0\.0\.1 in modules\/lights\/node_modules\/@housekey\/testing\n.*npm install @housekey\/cloudflare@\1\nWorkspaces should list @housekey packages as "\*"/);
+  });
+
+  it('stops when a module is made for another version of the core', async () => {
+    writeApp('alpha');
+    const own = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')).version as string;
+    const write = (rel: string, data: unknown) => {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), JSON.stringify(data));
+    };
+    write('package.json', { dependencies: { '@ext/mod': '1.0.0' }, workspaces: ['modules/*'] });
+    write('node_modules/@housekey/core/package.json', { name: '@housekey/core', version: own });
+    write('modules/notes/package.json', { name: 'notes', peerDependencies: { '@housekey/core': '*' } });
+    write('node_modules/@ext/mod/package.json', { name: '@ext/mod', version: '1.0.0', peerDependencies: { '@housekey/core': `^${own}` } });
+    await expect(buildInstance({ ...instance(['alpha']), registryOnly: true })).resolves.toBeDefined();
+    write('node_modules/@ext/mod/package.json', { name: '@ext/mod', version: '1.0.0', peerDependencies: { '@housekey/core': '^0.0.1' } });
+    await expect(buildInstance({ ...instance(['alpha']), registryOnly: true })).rejects.toThrow(
+      `@ext/mod 1.0.0 supports @housekey/core ^0.0.1, but ${own} is installed: update it (npm install @ext/mod@latest) or remove it`,
+    );
+  });
+
+  it('refuses an output folder that holds the instance or something else', async () => {
+    writeApp('alpha');
+    for (const out of [dir, join(dir, 'gen'), dirname(dir), join(dir, 'alpha')]) {
+      await expect(buildInstance({ ...instance(['alpha']), outDir: out })).rejects.toThrow(/which the build would delete/);
+    }
+    mkdirSync(join(dir, 'other'));
+    writeFileSync(join(dir, 'other/notes.txt'), 'keep me');
+    await expect(buildInstance({ ...instance(['alpha']), outDir: join(dir, 'other') })).rejects.toThrow(/is not empty and doesn't look like an earlier build/);
+    expect(readFileSync(join(dir, 'other/notes.txt'), 'utf8')).toBe('keep me');
+    await buildInstance(instance(['alpha']));
+    await expect(buildInstance(instance(['alpha']))).resolves.toBeDefined();
   });
 });

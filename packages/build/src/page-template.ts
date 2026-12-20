@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { HousekeyPageTemplate } from '@housekey/core';
 import { parse, serializeOuter, type DefaultTreeAdapterTypes } from 'parse5';
-import { resolveAppPath } from './app-manifest';
-import { BuildError, type Warn } from './errors';
+import { resolveAppPath } from './app-manifest.js';
+import { BuildError, type Warn } from './errors.js';
 
 type Node = DefaultTreeAdapterTypes.Node;
 type Element = DefaultTreeAdapterTypes.Element;

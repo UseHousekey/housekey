@@ -1,5 +1,5 @@
-import { escapeAttr } from './escape';
-import type { LocalText } from './modules';
+import { escapeAttr } from './escape.js';
+import type { LocalText } from './modules.js';
 
 export const APP_ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
 export const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;

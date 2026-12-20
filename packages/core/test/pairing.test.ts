@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { hkAudit, hkPairCode, hkRate, hkSession, instanceKey, invites, ipBucket, pairing, people, sessions, type ServiceContext } from '@housekey/core/internal';
-import { cookieHeader, joinAs, makeCore, ORIGIN, postJoin, sessionTokenFrom, type TestCore } from '../../../test/support/helpers';
+import { cookieHeader, joinAs, makeCore, ORIGIN, postJoin, sessionTokenFrom, type TestCore } from '../../testing/src/helpers';
 
 let core: TestCore;
 

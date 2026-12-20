@@ -1,12 +1,12 @@
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
-import { newId } from '../crypto';
-import type { HkBatchItems } from '../db';
-import { hkPersonRole, hkRole } from '../schema';
-import { assertSingleAdmin } from './admins';
-import { auditInsert, auditInsertWhere } from './audit';
-import type { ServiceContext } from './context';
-import { ValidationError } from './errors';
-import { assertPermissionString, parsePermissionList } from './permissions';
+import { newId } from '../crypto.js';
+import type { HkBatchItems } from '../db.js';
+import { hkPersonRole, hkRole } from '../schema.js';
+import { assertSingleAdmin } from './admins.js';
+import { auditInsert, auditInsertWhere } from './audit.js';
+import type { ServiceContext } from './context.js';
+import { ValidationError } from './errors.js';
+import { assertPermissionString, parsePermissionList } from './permissions.js';
 
 export interface Role {
   id: string;

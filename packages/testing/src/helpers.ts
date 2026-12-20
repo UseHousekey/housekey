@@ -5,6 +5,7 @@ import {
   invites,
   migrate,
   people,
+  roles,
   SESSION_COOKIE,
   type HkDb,
   type HousekeyAppEntry,
@@ -13,13 +14,15 @@ import {
   type ServiceContext,
   type ServiceFetcher,
 } from '@housekey/core/internal';
-import { emptyDb } from '@housekey/test-db';
+import { emptyDb } from '#database';
 
-/** Database access for tests: D1 in the Workers runtime, node:sqlite on Node (chosen by the Vitest project). */
-export { emptyDb, execute, queryRows } from '@housekey/test-db';
+// node:sqlite, or D1 when the framework's own tests run inside the Workers runtime and swap this module.
+export { emptyDb, execute, queryRows } from '#database';
 
+/** The instance's address; requests that change something send it as their `Origin` header. */
 export const ORIGIN = 'https://hk.test';
 
+/** The instance's clock: stands still until a test moves it. */
 export interface TestClock {
   (): number;
   now: number;
@@ -49,16 +52,20 @@ export async function completeSetup(svc: ServiceContext): Promise<void> {
   await svc.db.orm.update(hkSetup).set({ completedAt: svc.clock(), generatedCode: null });
 }
 
+/** A Housekey instance under test. */
 export interface TestCore {
   app: HousekeyApp;
+  /** The instance's database, for checking what a module stored. */
+  db: HkDb;
+  /** The framework's internal service context; may change in any release. */
   svc: ServiceContext;
   clock: TestClock;
   /** Sends a request; the client IP is `203.0.113.7` unless `platform.clientIp` says otherwise (`null`: unknown). */
   request(path: string, init?: RequestInit, platform?: { clientIp?: string | null }): Promise<Response>;
 }
 
-/** A migrated, set-up database plus a core instance with a controllable clock. */
 export interface MakeCoreOptions {
+  /** False leaves the instance as freshly installed, waiting for its setup. */
   setupComplete?: boolean;
   locale?: string;
   apps?: readonly HousekeyAppEntry[];
@@ -77,6 +84,11 @@ export interface MakeCoreOptions {
   shared?: Pick<TestCore, 'svc' | 'clock'>;
 }
 
+/**
+ * Creates an instance with the given modules, on a migrated database, with setup done and a clock the
+ * test controls. All instances of a test process share one in-memory database, and every call
+ * empties it: use one instance at a time (or `shared`).
+ */
 export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore> {
   const clock = options.shared?.clock ?? makeClock();
   const svc = options.shared?.svc ?? serviceContext(await migratedDb(), clock);
@@ -104,6 +116,7 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
   });
   return {
     app,
+    db,
     svc,
     clock,
     request: async (path, init, platform) =>
@@ -113,6 +126,7 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
   };
 }
 
+/** The `Cookie` header of a signed-in person. */
 export function cookieHeader(token: string): Record<string, string> {
   return { Cookie: `${SESSION_COOKIE}=${token}` };
 }
@@ -128,9 +142,26 @@ export function sessionTokenFrom(response: Response): string {
   return match[1]!;
 }
 
-/** Creates a person with an invite and joins, returning the session token. */
-export async function joinAs(core: TestCore, name: string): Promise<{ personId: string; token: string }> {
-  const person = await people.createPerson(core.svc, { name });
+export interface TestPerson {
+  personId: string;
+  /** Session token, for `cookieHeader`. */
+  token: string;
+}
+
+export interface JoinOptions {
+  /** Permissions the person gets, such as `notes.read`; none by default. */
+  permissions?: readonly string[];
+  /** The person's settings, as modules and apps see them. */
+  settings?: Record<string, unknown>;
+}
+
+/** Creates a person, invites them and joins as them, returning their session token. */
+export async function joinAs(core: TestCore, name: string, options: JoinOptions = {}): Promise<TestPerson> {
+  const person = await people.createPerson(core.svc, { name, ...(options.settings ? { settings: options.settings } : {}) });
+  if (options.permissions?.length) {
+    const role = await roles.createRole(core.svc, { name: `test ${person.id}`, permissions: options.permissions });
+    await roles.assignRole(core.svc, person.id, role.id);
+  }
   const invite = await invites.createInvite(core.svc, person.id);
   const res = await postJoin(core, invite.token);
   if (res.status !== 303) throw new Error(`join failed with ${res.status}`);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hkChallenge, webauthn } from '@housekey/core/internal';
-import { registerPasskey } from '../../../test/support/admin';
-import { joinAs, makeCore, ORIGIN } from '../../../test/support/helpers';
+import { registerPasskey } from '../../testing/src/admin';
+import { joinAs, makeCore, ORIGIN } from '../../testing/src/helpers';
 
 describe('WebAuthn on Workers', () => {
   // Workers bill CPU time, and the free plan allows 10 ms per request. Date.now() only advances

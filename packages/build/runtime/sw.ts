@@ -1,4 +1,4 @@
-// Framework service worker (/sw.js, scope /). Built by the Housekey build with workbox-build injectManifest.
+// Framework service worker (/sw.js, scope /). The Housekey build fills in self.__WB_MANIFEST with the files under /_hk/ and their content hashes.
 import { clientsClaim, type WorkboxPlugin } from 'workbox-core';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { matchPrecache, precacheAndRoute } from 'workbox-precaching';

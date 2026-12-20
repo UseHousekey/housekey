@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
-import { hkAudit, hkChallenge, hkInvite, hkPairCode, hkRate, hkSession } from '../schema';
-import { DAY_MS, type ServiceContext } from './context';
-import { RATE_WINDOW_MS } from './rate';
+import { hkAudit, hkChallenge, hkInvite, hkPairCode, hkRate, hkSession } from '../schema.js';
+import { DAY_MS, type ServiceContext } from './context.js';
+import { RATE_WINDOW_MS } from './rate.js';
 
 export const ENDED_RETENTION_MS = 30 * DAY_MS;
 export const AUDIT_KEEP_ROWS = 10_000;

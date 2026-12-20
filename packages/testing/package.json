@@ -1,0 +1,42 @@
+{
+  "name": "@housekey/testing",
+  "version": "0.1.0",
+  "description": "Test helpers for Housekey modules: an in-memory instance with people, sessions and an admin.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/UseHousekey/housekey.git",
+    "directory": "packages/testing"
+  },
+  "homepage": "https://github.com/UseHousekey/housekey#readme",
+  "bugs": {
+    "url": "https://github.com/UseHousekey/housekey/issues"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "imports": {
+    "#database": {
+      "types": "./dist/database.d.ts",
+      "default": "./dist/database.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@housekey/core": "0.1.0",
+    "@housekey/node": "0.1.0"
+  }
+}

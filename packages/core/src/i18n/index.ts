@@ -1,5 +1,5 @@
-import { en, type MessageKey } from './en';
-import { nl } from './nl';
+import { en, type MessageKey } from './en.js';
+import { nl } from './nl.js';
 
 export type { MessageKey };
 

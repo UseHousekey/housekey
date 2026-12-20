@@ -3,7 +3,7 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { describe, expect, it } from 'vitest';
 import { createWorker, type CloudflareEnv } from '@housekey/cloudflare';
 import { coreMigrations } from '@housekey/core/internal';
-import { emptyDb, queryRows } from '../../../test/support/helpers';
+import { emptyDb, queryRows } from '../../testing/src/helpers';
 
 async function tableNames(): Promise<string[]> {
   return (await queryRows<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")).map((r) => r.name);

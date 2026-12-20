@@ -1,22 +1,24 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { HousekeyAppEntry, HousekeyPageOptions } from '@housekey/core';
 import { catalogs } from '@housekey/core/i18n';
 import { STATIC_ASSET_HEADERS } from '@housekey/core/shared';
-import { build as esbuild } from 'esbuild';
-import { getManifest, injectManifest } from 'workbox-build';
-import { APP_ID_PATTERN, HOUSEKEY_MEMBER, pickAppleTouchIcon, resolveAppPath, validateAppManifest, type PageConfig } from './app-manifest';
-import { BuildError, type Warn } from './errors';
-import { assetFiles, checkFileSizes, folderVersion, listFiles, MAX_ASSET_FILES, publishableFiles, readText } from './files';
-import { processHead, readHeadLinks } from './head';
-import { PAGE_TEMPLATES, processPageTemplate, type TemplatePage } from './page-template';
-import { renderRegistry } from './registry';
-import { themeCss } from './theme';
+import { APP_ID_PATTERN, HOUSEKEY_MEMBER, pickAppleTouchIcon, resolveAppPath, validateAppManifest, type PageConfig } from './app-manifest.js';
+import { BuildError, type Warn } from './errors.js';
+import { assetFiles, checkFileSizes, folderVersion, listFiles, MAX_ASSET_FILES, publishableFiles, readText } from './files.js';
+import { processHead, readHeadLinks } from './head.js';
+import { PAGE_TEMPLATES, processPageTemplate, type TemplatePage } from './page-template.js';
+import { checkModules, instanceEntryFiles } from './portability.js';
+import { renderRegistry } from './registry.js';
+import { themeCss } from './theme.js';
+import { checkModuleCompatibility, checkVersions } from './versions.js';
 
 const en = catalogs.en!;
-const PACKAGES = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const require = createRequire(import.meta.url);
+/** The toolkit, boot, setup and offline scripts and the service worker, bundled when this package was built. */
+const BROWSER_SCRIPTS = join(import.meta.dirname, '../dist/browser');
 
 export interface BuildOptions {
   /** Instance root (where `housekey.apps.json` lives). */
@@ -26,8 +28,6 @@ export interface BuildOptions {
   registryFile?: string;
   /** Only write the registry (enough for typecheck); skip assets and the service worker. */
   registryOnly?: boolean;
-  /** The built admin section (Vite output of `@housekey/admin-ui`), copied to `/admin/`. */
-  adminDir?: string;
   warn?: Warn;
   /** Progress lines, such as which manifest each app was read from. */
   info?: (message: string) => void;
@@ -63,6 +63,7 @@ export function readAppsConfig(configFile: string): string[] {
  * paths relative to the file.
  */
 export function readAppsConfigFile(configFile: string): AppsConfig {
+  if (!existsSync(configFile)) throw new BuildError(`${basename(configFile)} not found in ${dirname(resolve(configFile))}; run this in your instance's folder or pass --root`);
   let data: unknown;
   try {
     data = JSON.parse(readText(configFile));
@@ -272,21 +273,27 @@ function offlineHtml(): string {
 `;
 }
 
-async function bundleBrowserScripts(outDir: string, swSrc: string): Promise<void> {
-  const common = { bundle: true, minify: true, target: 'es2022', platform: 'browser', legalComments: 'none', logLevel: 'silent' } as const;
-  await Promise.all([
-    esbuild({ ...common, entryPoints: [join(PACKAGES, 'client/src/index.ts')], format: 'esm', outfile: join(outDir, '_hk/client.js') }),
-    esbuild({ ...common, entryPoints: [join(PACKAGES, 'client/src/boot.ts')], format: 'iife', outfile: join(outDir, '_hk/boot.js') }),
-    esbuild({ ...common, entryPoints: [join(PACKAGES, 'build/runtime/offline.ts')], format: 'iife', outfile: join(outDir, '_hk/offline.js') }),
-    esbuild({ ...common, entryPoints: [join(PACKAGES, 'admin-ui/src/setup.ts')], format: 'iife', outfile: join(outDir, '_hk/setup.js') }),
-    esbuild({
-      ...common,
-      entryPoints: [join(PACKAGES, 'build/runtime/sw.ts')],
-      format: 'iife',
-      outfile: swSrc,
-      define: { 'process.env.NODE_ENV': '"production"' },
-    }),
-  ]);
+/** Where the service worker expects its precache list, as Workbox's own build tool names it. */
+const PRECACHE_PLACEHOLDER = 'self.__WB_MANIFEST';
+
+const inside = (folder: string, path: string) => {
+  const rel = relative(folder, path);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+};
+
+/**
+ * The output folder is deleted and written anew, so it must not be a folder that holds anything
+ * else: the instance, its sources or an app. An existing folder must look like an earlier build.
+ */
+export function assertSafeOutDir(outDir: string, keep: readonly string[]): void {
+  const out = resolve(outDir);
+  const [root] = keep;
+  for (const path of [...keep, join(root!, 'package.json')]) {
+    if (inside(out, resolve(path))) throw new BuildError(`the output folder ${outDir} contains ${path}, which the build would delete; choose another folder`);
+  }
+  if (existsSync(out) && readdirSync(out).length > 0 && !existsSync(join(out, '_hk'))) {
+    throw new BuildError(`the output folder ${outDir} is not empty and doesn't look like an earlier build; choose an empty folder`);
+  }
 }
 
 /** Throws if the precache list contains anything under `admin/` (the admin bundle is only served after a server-side check). */
@@ -302,7 +309,8 @@ function countFiles(dir: string): number {
 /**
  * Builds an instance: validates and processes every app listed in `housekey.apps.json`, writes the
  * generated registry and assembles the static asset directory (framework files, app folders minus
- * `index.html`, theme CSS, toolkit, boot script, offline page and the Workbox service worker).
+ * `index.html`, theme CSS, toolkit, boot script, offline page and the Workbox service worker). Stops
+ * when a module the instance loads imports Cloudflare or Node APIs.
  */
 export async function buildInstance(options: BuildOptions): Promise<BuildResult> {
   const warn = options.warn ?? ((m: string) => console.warn(`warning: ${m}`));
@@ -310,6 +318,8 @@ export async function buildInstance(options: BuildOptions): Promise<BuildResult>
   const configFile = options.configFile ?? join(options.root, 'housekey.apps.json');
   const outDir = options.outDir ?? join(options.root, 'dist/assets');
   const registryFile = options.registryFile ?? join(options.root, 'src/generated/registry.ts');
+  checkVersions(options.root);
+  checkModuleCompatibility(options.root);
 
   const config = readAppsConfigFile(configFile);
   const sources = config.folders.map((folder) => loadApp(folder, warn, info));
@@ -328,13 +338,18 @@ export async function buildInstance(options: BuildOptions): Promise<BuildResult>
   writeIfChanged(registryFile, renderRegistry(apps));
   if (options.registryOnly) return { apps, precache: [], assetFileCount: 0 };
 
-  const adminDir = options.adminDir ?? join(PACKAGES, 'admin-ui/dist');
-  if (!existsSync(join(adminDir, 'index.html'))) {
-    throw new BuildError(`the admin section is not built (${adminDir}); run npm run build -w @housekey/admin-ui first`);
-  }
+  const entries = instanceEntryFiles(options.root);
+  if (entries.length === 0) warn('modules were not checked: no src/worker.ts or src/server.ts');
+  const modules = await checkModules(options.root, entries, true);
+  for (const message of modules.warnings) warn(message);
+  if (modules.errors.length > 0) throw new BuildError(modules.errors.join('\n'));
+  assertSafeOutDir(outDir, [options.root, configFile, registryFile, ...config.folders]);
+
+  const adminDir = dirname(require.resolve('@housekey/admin-ui/index.html'));
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
-  cpSync(join(PACKAGES, 'core/assets'), outDir, { recursive: true });
+  cpSync(dirname(require.resolve('@housekey/core/assets/_hk/hk.css')), join(outDir, '_hk'), { recursive: true });
+  for (const script of ['client.js', 'boot.js', 'offline.js', 'setup.js']) cpSync(join(BROWSER_SCRIPTS, script), join(outDir, '_hk', script));
   cpSync(adminDir, join(outDir, 'admin'), { recursive: true });
   for (const { entry, assets } of sources) {
     for (const file of assets) {
@@ -347,24 +362,17 @@ export async function buildInstance(options: BuildOptions): Promise<BuildResult>
   writeFileSync(join(outDir, '_hk/offline.html'), offlineHtml());
   writeFileSync(join(outDir, '_headers'), staticHeadersFile());
 
-  const tmp = mkdtempSync(join(tmpdir(), 'housekey-sw-'));
-  try {
-    const swSrc = join(tmp, 'sw.js');
-    await bundleBrowserScripts(outDir, swSrc);
-    const swConfig = {
-      globDirectory: outDir,
-      globPatterns: ['_hk/**/*'],
-      globIgnores: ['admin/**'],
-    };
-    const { manifestEntries } = await getManifest(swConfig);
-    const precache = (manifestEntries ?? []).map((e) => e.url);
-    assertNoAdminInPrecache(precache);
-    await injectManifest({ ...swConfig, swSrc, swDest: join(outDir, 'sw.js') });
+  const entriesToPrecache = listFiles(join(outDir, '_hk')).map((file) => ({
+    url: `_hk/${file.rel}`,
+    revision: createHash('sha256').update(readFileSync(file.abs)).digest('hex').slice(0, 32),
+  }));
+  const precache = entriesToPrecache.map((e) => e.url);
+  assertNoAdminInPrecache(precache);
+  const sw = readFileSync(join(BROWSER_SCRIPTS, 'sw.js'), 'utf8');
+  if (sw.split(PRECACHE_PLACEHOLDER).length !== 2) throw new Error(`the bundled service worker must contain ${PRECACHE_PLACEHOLDER} once`);
+  writeFileSync(join(outDir, 'sw.js'), sw.replace(PRECACHE_PLACEHOLDER, () => JSON.stringify(entriesToPrecache)));
 
-    const assetFileCount = countFiles(outDir);
-    if (assetFileCount > MAX_ASSET_FILES) throw new BuildError(`${assetFileCount} asset files; the limit is ${MAX_ASSET_FILES}`);
-    return { apps, precache, assetFileCount };
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
+  const assetFileCount = countFiles(outDir);
+  if (assetFileCount > MAX_ASSET_FILES) throw new BuildError(`${assetFileCount} asset files; the limit is ${MAX_ASSET_FILES}`);
+  return { apps, precache, assetFileCount };
 }

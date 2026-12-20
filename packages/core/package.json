@@ -1,7 +1,7 @@
 {
   "name": "@housekey/core",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "The portable core of Housekey: sign-in by invite, permissions, the admin API and the module interface.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,11 +13,48 @@
     "url": "https://github.com/UseHousekey/housekey/issues"
   },
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./internal": "./src/internal.ts",
-    "./i18n": "./src/i18n/index.ts",
-    "./shared": "./src/shared.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "default": "./dist/internal.js"
+    },
+    "./i18n": {
+      "types": "./dist/i18n/index.d.ts",
+      "default": "./dist/i18n/index.js"
+    },
+    "./shared": {
+      "types": "./dist/shared.d.ts",
+      "default": "./dist/shared.js"
+    },
+    "./drizzle": {
+      "types": "./dist/drizzle.d.ts",
+      "default": "./dist/drizzle.js"
+    },
+    "./drizzle/sqlite-core": {
+      "types": "./dist/drizzle-sqlite-core.d.ts",
+      "default": "./dist/drizzle-sqlite-core.js"
+    },
+    "./drivers": {
+      "types": "./dist/drivers.d.ts",
+      "default": "./dist/drivers.js"
+    },
+    "./assets/*": "./assets/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "assets"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.2.1",

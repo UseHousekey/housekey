@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { HkDb } from '@housekey/core/internal';
 import { openDatabase, sqliteDb } from '@housekey/node';
 
-// One in-memory database per test file, like the Workers project's D1 database.
+// One in-memory database per process, which for Vitest and node:test means per test file.
 const database: DatabaseSync = openDatabase(':memory:');
 
 /** Drops every framework and module table so a test starts from an empty database. */

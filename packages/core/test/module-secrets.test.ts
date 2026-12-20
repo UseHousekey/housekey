@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { createHousekey, ModuleError, roles, validateModules, type HousekeyModule, type ModuleContext } from '@housekey/core/internal';
-import { adminApi, makeAdmin } from '../../../test/support/admin';
-import { cookieHeader, joinAs, makeCore, migratedDb, ORIGIN, type TestCore } from '../../../test/support/helpers';
+import { adminApi, makeAdmin } from '../../testing/src/admin';
+import { cookieHeader, joinAs, makeCore, migratedDb, ORIGIN, type TestCore } from '../../testing/src/helpers';
 
 const TOKEN = 'ha-token-7f3a9c1e5b';
 const OTHER = 'weather-key-2d8e4b6a';

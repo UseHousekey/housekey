@@ -13,7 +13,7 @@ import {
   sha256Hex,
 } from '@housekey/core/internal';
 import { sql } from 'drizzle-orm';
-import { cookieHeader, joinAs, makeCore, postJoin, sessionTokenFrom, type TestCore } from '../../../test/support/helpers';
+import { cookieHeader, joinAs, makeCore, postJoin, sessionTokenFrom, type TestCore } from '../../testing/src/helpers';
 
 let core: TestCore;
 

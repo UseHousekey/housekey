@@ -1,7 +1,7 @@
 {
   "name": "@housekey/cloudflare",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Runs Housekey on Cloudflare Workers with D1 and static assets.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,11 +13,32 @@
     "url": "https://github.com/UseHousekey/housekey/issues"
   },
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
-    "@housekey/core": "0.0.0",
-    "drizzle-orm": "0.45.4"
+    "@housekey/core": "0.1.0"
+  },
+  "peerDependencies": {
+    "@cloudflare/workers-types": ">=5"
+  },
+  "peerDependenciesMeta": {
+    "@cloudflare/workers-types": {
+      "optional": true
+    }
   }
 }

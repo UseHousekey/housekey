@@ -3,10 +3,9 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import type { HkDb } from '@housekey/core';
 import { schema } from '@housekey/core/internal';
-import { is } from 'drizzle-orm';
-import { SQLiteRaw } from 'drizzle-orm/sqlite-core/query-builders/raw';
-import { drizzle } from 'drizzle-orm/sqlite-proxy';
-import { ConfigError } from './config';
+import { is } from '@housekey/core/drizzle';
+import { proxyDrizzle as drizzle, SQLiteRaw } from '@housekey/core/drivers';
+import { ConfigError } from './config.js';
 
 type Method = 'run' | 'all' | 'values' | 'get';
 

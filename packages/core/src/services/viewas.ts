@@ -1,12 +1,12 @@
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
-import { newId } from '../crypto';
-import { hkAudit, hkPerson, hkPersonPermission, hkPersonRole, hkRole, hkSession } from '../schema';
-import { auditInsertWhere } from './audit';
-import type { ServiceContext } from './context';
-import { ValidationError } from './errors';
-import { parseSettings } from './people';
-import { effectivePermissions, parsePermissionList } from './permissions';
-import type { ActiveSession, SessionPerson } from './sessions';
+import { newId } from '../crypto.js';
+import { hkAudit, hkPerson, hkPersonPermission, hkPersonRole, hkRole, hkSession } from '../schema.js';
+import { auditInsertWhere } from './audit.js';
+import type { ServiceContext } from './context.js';
+import { ValidationError } from './errors.js';
+import { parseSettings } from './people.js';
+import { effectivePermissions, parsePermissionList } from './permissions.js';
+import type { ActiveSession, SessionPerson } from './sessions.js';
 
 export interface ViewAsTarget {
   person: SessionPerson;

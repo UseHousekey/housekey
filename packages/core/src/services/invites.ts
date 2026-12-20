@@ -1,10 +1,10 @@
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
-import { newId, newToken, sha256Hex } from '../crypto';
-import { hkInvite, hkPerson, hkSession } from '../schema';
-import { auditInsert, auditInsertWhere } from './audit';
-import { claimThenInsertSession, type ClaimedSession } from './claim';
-import { DAY_MS, type ServiceContext } from './context';
-import { ValidationError } from './errors';
+import { newId, newToken, sha256Hex } from '../crypto.js';
+import { hkInvite, hkPerson, hkSession } from '../schema.js';
+import { auditInsert, auditInsertWhere } from './audit.js';
+import { claimThenInsertSession, type ClaimedSession } from './claim.js';
+import { DAY_MS, type ServiceContext } from './context.js';
+import { ValidationError } from './errors.js';
 
 export const DEFAULT_INVITE_DAYS = 7;
 export const MIN_INVITE_DAYS = 1;

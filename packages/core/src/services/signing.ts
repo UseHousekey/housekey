@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
-import { base64url } from '../crypto';
-import { hkMeta } from '../schema';
-import type { ServiceContext } from './context';
+import { base64url } from '../crypto.js';
+import { hkMeta } from '../schema.js';
+import type { ServiceContext } from './context.js';
 
 /** The `hk_meta` row that holds the ES256 key remote-module tokens are signed with. */
 export const SIGNING_KEY_META = 'remote_signing_key';

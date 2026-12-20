@@ -1,4 +1,4 @@
-import { splitStatements } from './migrator';
+import { splitStatements } from './migrator.js';
 
 const TOKENS = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g;
 

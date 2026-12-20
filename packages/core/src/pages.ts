@@ -1,9 +1,9 @@
-import { appFileUrl, templateParts, type HousekeyAppEntry, type HousekeyPageTemplate } from './apps';
-import { escapeHtml, html, rawHtml, type SafeHtml } from './escape';
-import { pageHeaders, type PageHeaderOptions } from './http/headers';
-import type { Translate } from './i18n';
-import { setupOutputTexts } from './i18n/setup-output';
-import type { LocalText } from './modules';
+import { appFileUrl, templateParts, type HousekeyAppEntry, type HousekeyPageTemplate } from './apps.js';
+import { escapeHtml, html, rawHtml, type SafeHtml } from './escape.js';
+import { pageHeaders, type PageHeaderOptions } from './http/headers.js';
+import type { Translate } from './i18n/index.js';
+import { setupOutputTexts } from './i18n/setup-output.js';
+import type { LocalText } from './modules.js';
 
 export const FRAMEWORK_CSS = '/_hk/hk.css';
 // An explicit icon keeps browsers from requesting /favicon.ico with a join URL as Referer.

@@ -1,7 +1,7 @@
 {
   "name": "@housekey/node",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Runs Housekey on Node.js with a SQLite file, for Docker and your own server.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,12 +13,34 @@
     "url": "https://github.com/UseHousekey/housekey/issues"
   },
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
     "@hono/node-server": "2.1.13",
-    "@housekey/core": "0.0.0",
-    "drizzle-orm": "0.45.4"
+    "@housekey/core": "0.1.0",
+    "hono": "5.0.3"
+  },
+  "peerDependencies": {
+    "@types/node": ">=22.19"
+  },
+  "peerDependenciesMeta": {
+    "@types/node": {
+      "optional": true
+    }
   }
 }

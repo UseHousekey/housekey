@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { catalogs } from '@housekey/core/i18n';
-import { BuildError, type Warn } from './errors';
-import { pngSize } from './png';
+import { BuildError, type Warn } from './errors.js';
+import { pngSize } from './png.js';
 
 export const APP_ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
 const COLOR_PATTERN = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;

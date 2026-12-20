@@ -1,11 +1,11 @@
 import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
-import { sha256Hex } from '../crypto';
-import { hkPerson, hkPersonPermission, hkPersonRole, hkRole, hkSession } from '../schema';
-import { auditInsertWhere } from './audit';
-import { SESSION_LIFETIME_MS } from './claim';
-import { DAY_MS, type ServiceContext } from './context';
-import { parseSettings } from './people';
-import { effectivePermissions, parsePermissionList } from './permissions';
+import { sha256Hex } from '../crypto.js';
+import { hkPerson, hkPersonPermission, hkPersonRole, hkRole, hkSession } from '../schema.js';
+import { auditInsertWhere } from './audit.js';
+import { SESSION_LIFETIME_MS } from './claim.js';
+import { DAY_MS, type ServiceContext } from './context.js';
+import { parseSettings } from './people.js';
+import { effectivePermissions, parsePermissionList } from './permissions.js';
 
 export const RENEW_AFTER_MS = DAY_MS;
 

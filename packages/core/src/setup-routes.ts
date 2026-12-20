@@ -1,11 +1,11 @@
 import type { Context } from 'hono';
-import type { CoreDeps, HousekeyApp, HkEnv } from './app';
-import { newId, sha256Hex } from './crypto';
-import { readJsonBody } from './http/body';
-import { readSessionToken, sessionCookie } from './http/cookie';
-import { errorResponse } from './http/errors';
-import { notFoundPage, setupPage } from './pages';
-import { normalizeName } from './services/people';
+import type { CoreDeps, HousekeyApp, HkEnv } from './app.js';
+import { newId, sha256Hex } from './crypto.js';
+import { readJsonBody } from './http/body.js';
+import { readSessionToken, sessionCookie } from './http/cookie.js';
+import { errorResponse } from './http/errors.js';
+import { notFoundPage, setupPage } from './pages.js';
+import { normalizeName } from './services/people.js';
 import {
   checkSetupCode,
   completeSetup,
@@ -16,8 +16,8 @@ import {
   setupMode,
   type SetupCodeCheck,
   type SetupMode,
-} from './services/setup';
-import { consumeChallenge, passkeyName, registrationOptions, relyingParty, storeChallenge, verifyRegistration } from './services/webauthn';
+} from './services/setup.js';
+import { consumeChallenge, passkeyName, registrationOptions, relyingParty, storeChallenge, verifyRegistration } from './services/webauthn.js';
 
 type Body = Record<string, unknown>;
 

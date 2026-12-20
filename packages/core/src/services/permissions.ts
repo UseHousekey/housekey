@@ -1,9 +1,9 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { hkPerson, hkPersonPermission, hkPersonRole, hkRole } from '../schema';
-import { assertSingleAdmin } from './admins';
-import { auditInsert, auditInsertWhere } from './audit';
-import type { ServiceContext } from './context';
-import { ValidationError } from './errors';
+import { hkPerson, hkPersonPermission, hkPersonRole, hkRole } from '../schema.js';
+import { assertSingleAdmin } from './admins.js';
+import { auditInsert, auditInsertWhere } from './audit.js';
+import type { ServiceContext } from './context.js';
+import { ValidationError } from './errors.js';
 
 export const PERMISSION_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 

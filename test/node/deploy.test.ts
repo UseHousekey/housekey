@@ -2,8 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-// @ts-expect-error plain .mjs script without type declarations
-import { FAIL_BYTES, judgeBundle, measureBundle, WARN_BYTES } from '../../scripts/check-bundle-size.mjs';
+import { FAIL_BYTES, judgeBundle, measureBundle, WARN_BYTES } from '../../packages/build/src/bundle-size';
 
 const root = join(import.meta.dirname, '../..');
 
@@ -40,7 +39,7 @@ describe('bundle size check', () => {
     writeFileSync(join(dir, 'chunks/lib.wasm'), Buffer.from([0, 97, 115, 109]));
     writeFileSync(join(dir, 'worker.js.map'), 'x'.repeat(100_000));
     writeFileSync(join(dir, 'README.md'), 'notes');
-    const result = measureBundle(dir) as { files: { name: string }[]; totalBytes: number; totalGzipBytes: number };
+    const result = measureBundle(dir);
     expect(result.files.map((f) => f.name).sort()).toEqual(['chunks/lib.wasm', 'worker.js']);
     expect(result.totalBytes).toBe(100_004);
     expect(result.totalGzipBytes).toBeLessThan(1000);
@@ -50,7 +49,7 @@ describe('bundle size check', () => {
 describe('deploy scripts', () => {
   it('always builds before deploying, and the build ends with the size check', () => {
     expect(pkg.scripts.deploy).toBe('npm run build && wrangler deploy');
-    expect(pkg.scripts.build).toMatch(/node scripts\/check-bundle-size\.mjs$/);
+    expect(pkg.scripts.build).toMatch(/housekey-build check-size$/);
     expect(pkg.scripts.dev).toMatch(/^npm run build && wrangler dev/);
   });
 

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { createHousekey, hkMeta, ModuleError, remoteModule, roles, SIGNING_KEY_META, upstreamUrl, validateModules, type HousekeyModule, type RemoteModuleOptions } from '@housekey/core/internal';
-import { adminApi, makeAdmin } from '../../../test/support/admin';
-import { cookieHeader, joinAs, makeCore, migratedDb, ORIGIN, type MakeCoreOptions, type TestCore } from '../../../test/support/helpers';
+import { adminApi, makeAdmin } from '../../testing/src/admin';
+import { cookieHeader, joinAs, makeCore, migratedDb, ORIGIN, type MakeCoreOptions, type TestCore } from '../../testing/src/helpers';
 import { jwksKeys, TokenError, verifyToken, type HousekeyClaims } from '../../../examples/services/hello/src/verify';
 
 const TARGET = 'https://lights.example.net/hk';

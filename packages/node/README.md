@@ -1,0 +1,14 @@
+# @housekey/node
+
+Runs Housekey on Node.js 22.19 or later, with one SQLite file as the database. For Docker and your own server, behind a reverse proxy that handles HTTPS.
+
+```ts
+import { startNodeServer } from '@housekey/node';
+import { apps } from './generated/registry';
+
+await startNodeServer({ apps, modules: [] });
+```
+
+[`@housekey/build`](https://www.npmjs.com/package/@housekey/build) writes `generated/registry.ts` and the static files, and `housekey-build server` bundles this entry into one file. The settings, such as `PUBLIC_ORIGIN` and `DATABASE_PATH`, are environment variables; see the [Housekey documentation](https://github.com/UseHousekey/housekey#readme).
+
+Part of [Housekey](https://github.com/UseHousekey/housekey), a small self-hosted home for the web apps of your family. All `@housekey/*` packages are released together with one version number; use the same version of each.

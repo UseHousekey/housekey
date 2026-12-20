@@ -1,6 +1,6 @@
 import { inArray, sql } from 'drizzle-orm';
-import { hkRate } from '../schema';
-import type { ServiceContext } from './context';
+import { hkRate } from '../schema.js';
+import type { ServiceContext } from './context.js';
 
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
 

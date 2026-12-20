@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import type { HkDb } from './db';
-import { coreMigrations } from './migrations.generated';
+import type { HkDb } from './db.js';
+import { coreMigrations } from './migrations.generated.js';
 
 export interface Migration {
   /** Unique id, e.g. `hk/0000_init` or `notes/0001_init`. */

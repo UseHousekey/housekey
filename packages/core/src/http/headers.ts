@@ -1,4 +1,4 @@
-import { APP_CSP } from '../shared';
+import { APP_CSP } from '../shared.js';
 
 export { APP_CSP };
 

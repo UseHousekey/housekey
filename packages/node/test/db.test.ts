@@ -1,9 +1,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { coreMigrations, hkMeta, migrate } from '@housekey/core/internal';
@@ -12,7 +10,6 @@ import { openDatabase, sqliteDb } from '../src/db';
 import { counterMigration } from './fixtures/migrations';
 
 const FIXTURE = join(import.meta.dirname, 'fixtures/db-process.ts');
-const TSX = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
 
 let dir: string;
 beforeEach(() => {
@@ -22,7 +19,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /** Starts the fixture in its own Node process; resolves with its output once it printed `waitFor` (or exited). */
 function runProcess(args: string[], waitFor?: string): { output: Promise<string>; exited: Promise<number | null> } {
-  const child = spawn(process.execPath, ['--import', TSX, FIXTURE, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [FIXTURE, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   let err = '';
   const exited = new Promise<number | null>((resolve) => child.on('exit', resolve));

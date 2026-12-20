@@ -1,13 +1,13 @@
 import { and, eq, isNull, lte, sql } from 'drizzle-orm';
 import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/server';
-import { constantTimeEqual, newToken, sha256Hex } from '../crypto';
-import { hkPasskey, hkSession } from '../schema';
-import { ADMIN_PERMISSION } from './admins';
-import { auditInsertWhere, writeAudit } from './audit';
-import type { ServiceContext } from './context';
-import { getEffectivePermissions } from './permissions';
-import type { InstanceKey } from './secret';
-import type { ActiveSession } from './sessions';
+import { constantTimeEqual, newToken, sha256Hex } from '../crypto.js';
+import { hkPasskey, hkSession } from '../schema.js';
+import { ADMIN_PERMISSION } from './admins.js';
+import { auditInsertWhere, writeAudit } from './audit.js';
+import type { ServiceContext } from './context.js';
+import { getEffectivePermissions } from './permissions.js';
+import type { InstanceKey } from './secret.js';
+import type { ActiveSession } from './sessions.js';
 import {
   assertionCredentialId,
   authenticationOptions,
@@ -16,7 +16,7 @@ import {
   storeChallenge,
   verifyAssertion,
   type RelyingParty,
-} from './webauthn';
+} from './webauthn.js';
 
 /** Idle window of a step-up; admin API use extends it. */
 export const STEPUP_WINDOW_MS = 15 * 60 * 1000;

@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
-import { newId, newToken, sha256Hex } from '../crypto';
-import { hkAudit, hkInvite, hkPairCode, hkPerson, hkSession } from '../schema';
-import { DAY_MS, type ServiceContext } from './context';
+import { newId, newToken, sha256Hex } from '../crypto.js';
+import { hkAudit, hkInvite, hkPairCode, hkPerson, hkSession } from '../schema.js';
+import { DAY_MS, type ServiceContext } from './context.js';
 
 export const SESSION_LIFETIME_MS = 400 * DAY_MS;
 

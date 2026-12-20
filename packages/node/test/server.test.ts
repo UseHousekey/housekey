@@ -509,7 +509,10 @@ describe('module secrets and the client IP on Node', () => {
 describe('remote modules on Node', () => {
   let services: HttpServer[] = [];
   afterEach(async () => {
-    for (const s of services) await new Promise((resolve) => s.close(resolve));
+    for (const s of services) {
+      s.closeAllConnections();
+      await new Promise((resolve) => s.close(resolve));
+    }
     services = [];
   });
 

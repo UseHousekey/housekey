@@ -15,7 +15,7 @@ import {
   roles,
   translator,
 } from '@housekey/core/internal';
-import { makeCore } from '../../../test/support/helpers';
+import { makeCore } from '../../testing/src/helpers';
 
 function streamOf(totalBytes: number, chunkSize = 4096): ReadableStream<Uint8Array> {
   let sent = 0;

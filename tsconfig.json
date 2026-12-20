@@ -10,11 +10,38 @@
       "node"
     ],
     "paths": {
-      "@housekey/test-support": [
-        "./test/support/module-testing.ts"
+      "@housekey/core": [
+        "./packages/core/src/index.ts"
       ],
-      "@housekey/test-db": [
-        "./test/support/db-d1.ts"
+      "@housekey/core/internal": [
+        "./packages/core/src/internal.ts"
+      ],
+      "@housekey/core/i18n": [
+        "./packages/core/src/i18n/index.ts"
+      ],
+      "@housekey/core/shared": [
+        "./packages/core/src/shared.ts"
+      ],
+      "@housekey/cloudflare": [
+        "./packages/cloudflare/src/index.ts"
+      ],
+      "@housekey/node": [
+        "./packages/node/src/index.ts"
+      ],
+      "@housekey/testing": [
+        "./packages/testing/src/index.ts"
+      ],
+      "#database": [
+        "./packages/testing/src/database.ts"
+      ],
+      "@housekey/core/drizzle": [
+        "./packages/core/src/drizzle.ts"
+      ],
+      "@housekey/core/drizzle/sqlite-core": [
+        "./packages/core/src/drizzle-sqlite-core.ts"
+      ],
+      "@housekey/core/drivers": [
+        "./packages/core/src/drivers.ts"
       ]
     }
   },
@@ -24,6 +51,7 @@
     "packages/core/test",
     "packages/cloudflare/test",
     "packages/node/test",
+    "packages/testing/test",
     "examples/modules/*/test",
     "modules/*/test",
     "vitest.config.ts",

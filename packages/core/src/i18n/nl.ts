@@ -1,4 +1,4 @@
-import type { MessageKey } from './en';
+import type { MessageKey } from './en.js';
 
 export const nl: Partial<Record<MessageKey, string>> = {
   'welcome.title': 'Welkom',

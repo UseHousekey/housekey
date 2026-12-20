@@ -3,10 +3,10 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { createAdaptorServer, type HttpBindings } from '@hono/node-server';
 import { announceSetup, createHousekey, ModuleError, validateModules, type HousekeyOptions } from '@housekey/core';
-import { staticAssets } from './assets';
-import { clientIp, normalizeIp } from './client-ip';
-import { ConfigError, readConfig, type NodeConfig, type NodeEnv } from './config';
-import { openDatabase, sqliteDb } from './db';
+import { staticAssets } from './assets.js';
+import { clientIp, normalizeIp } from './client-ip.js';
+import { ConfigError, readConfig, type NodeConfig, type NodeEnv } from './config.js';
+import { openDatabase, sqliteDb } from './db.js';
 
 /** Core options other than the ones the adapter builds from the environment; passed through as is. */
 export interface CreateNodeServerOptions extends Omit<HousekeyOptions, 'db' | 'assets' | 'config'> {

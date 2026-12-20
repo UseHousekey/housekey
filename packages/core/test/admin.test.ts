@@ -23,8 +23,8 @@ import {
   STEPUP_EXTEND_EVERY_MS,
   STEPUP_WINDOW_MS,
 } from '@housekey/core/internal';
-import { adminApi, adminHeaders, adminPageNonceFor, ceremonyHeaders, makeAdmin, postJson, registerPasskey, stepUp, stepUpResponse, type TestAdmin } from '../../../test/support/admin';
-import { cookieHeader, joinAs, makeCore, ORIGIN, type TestCore } from '../../../test/support/helpers';
+import { adminApi, adminHeaders, adminPageNonceFor, ceremonyHeaders, makeAdmin, postJson, registerPasskey, stepUp, stepUpResponse, type TestAdmin } from '../../testing/src/admin';
+import { cookieHeader, joinAs, makeCore, ORIGIN, type TestCore } from '../../testing/src/helpers';
 
 let core: TestCore;
 let admin: TestAdmin;
@@ -465,7 +465,7 @@ describe('passkeys', () => {
     };
     expect(options.excludeCredentials.map((c) => c.id)).toEqual([admin.passkey.id]);
     expect(options.attestation).toBe('none');
-    const { softPasskey } = await import('../../../test/support/webauthn');
+    const { softPasskey } = await import('../../testing/src/webauthn');
     const laptop = await softPasskey(ORIGIN);
     const added = await adminApi(core, admin, 'POST', '/passkeys', { challengeId, response: await laptop.register(options), name: 'Laptop' });
     expect(added.status).toBe(201);

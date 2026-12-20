@@ -10,7 +10,7 @@ import {
   type HkDb,
   type Migration,
 } from '@housekey/core/internal';
-import { emptyDb, execute, queryRows } from '../../../test/support/helpers';
+import { emptyDb, execute, queryRows } from '../../testing/src/helpers';
 
 const testMigration: Migration = {
   id: 'test/0001_counter',

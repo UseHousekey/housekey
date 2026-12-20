@@ -10,9 +10,9 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { base64url, newId } from '../crypto';
-import { hkChallenge, hkPasskey } from '../schema';
-import type { ServiceContext } from './context';
+import { base64url, newId } from '../crypto.js';
+import { hkChallenge, hkPasskey } from '../schema.js';
+import type { ServiceContext } from './context.js';
 
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const CEREMONY_TIMEOUT_MS = 2 * 60 * 1000;

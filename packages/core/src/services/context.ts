@@ -1,5 +1,5 @@
-import type { RandomBytes } from '../crypto';
-import type { HkDb } from '../db';
+import type { RandomBytes } from '../crypto.js';
+import type { HkDb } from '../db.js';
 
 /** What every service function needs: the database port, a clock and a random source. */
 export interface ServiceContext {

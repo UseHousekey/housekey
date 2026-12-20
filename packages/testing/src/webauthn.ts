@@ -1,4 +1,4 @@
-// A software passkey authenticator (ES256, "none" attestation) for tests in the Workers runtime.
+// A software passkey authenticator (ES256, "none" attestation) for tests.
 
 type CborValue = number | string | Uint8Array | CborValue[] | Map<CborValue, CborValue> | { [key: string]: CborValue };
 
@@ -28,12 +28,12 @@ export function b64url(bytes: Uint8Array | ArrayBuffer): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function fromB64url(value: string): Uint8Array {
+function fromB64url(value: string): Uint8Array<ArrayBuffer> {
   const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
   return Uint8Array.from(binary, (c) => c.charCodeAt(0));
 }
 
-function concat(...parts: (Uint8Array | number[])[]): Uint8Array {
+function concat(...parts: (Uint8Array | number[])[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let offset = 0;
   for (const part of parts) {
@@ -43,7 +43,7 @@ function concat(...parts: (Uint8Array | number[])[]): Uint8Array {
   return out;
 }
 
-async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
+async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 }
 

@@ -13,8 +13,8 @@ import {
   type HousekeyModule,
   type ModuleContext,
 } from '@housekey/core/internal';
-import { adminApi, makeAdmin } from '../../../test/support/admin';
-import { cookieHeader, emptyDb, execute, joinAs, makeCore, ORIGIN, queryRows, type TestCore } from '../../../test/support/helpers';
+import { adminApi, makeAdmin } from '../../testing/src/admin';
+import { cookieHeader, emptyDb, execute, joinAs, makeCore, ORIGIN, queryRows, type TestCore } from '../../testing/src/helpers';
 
 type Spy = ReturnType<typeof vi.fn<(c: ModuleContext) => Response | Promise<Response>>>;
 

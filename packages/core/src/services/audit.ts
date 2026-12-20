@@ -1,7 +1,7 @@
 import { desc, sql, type SQL } from 'drizzle-orm';
-import { newId } from '../crypto';
-import { hkAudit } from '../schema';
-import type { ServiceContext } from './context';
+import { newId } from '../crypto.js';
+import { hkAudit } from '../schema.js';
+import type { ServiceContext } from './context.js';
 
 export interface AuditEntry {
   actorPersonId: string | null;

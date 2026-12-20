@@ -1,8 +1,8 @@
 // EXAMPLE module: short text notes, each person sees and edits only their own.
 // Copy it as a starting point for your own module.
 import type { HousekeyModule, ModuleContext } from '@housekey/core';
-import { and, desc, eq, sql } from 'drizzle-orm';
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { and, desc, eq, sql } from '@housekey/core/drizzle';
+import { integer, sqliteTable, text } from '@housekey/core/drizzle/sqlite-core';
 
 /** Longest note body, counted in UTF-8 bytes. */
 export const MAX_NOTE_BYTES = 4096;

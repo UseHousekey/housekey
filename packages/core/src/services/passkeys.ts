@@ -1,9 +1,9 @@
 import { and, eq, sql } from 'drizzle-orm';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/server';
-import { hkPasskey } from '../schema';
-import { auditInsertWhere } from './audit';
-import type { ServiceContext } from './context';
-import type { ActiveSession } from './sessions';
+import { hkPasskey } from '../schema.js';
+import { auditInsertWhere } from './audit.js';
+import type { ServiceContext } from './context.js';
+import type { ActiveSession } from './sessions.js';
 import {
   consumeChallenge,
   listPasskeys,
@@ -13,7 +13,7 @@ import {
   verifyRegistration,
   type RelyingParty,
   type StoredPasskey,
-} from './webauthn';
+} from './webauthn.js';
 
 /** Registration options for another passkey of the session's person; their existing passkeys are excluded. */
 export async function beginPasskeyRegistration(

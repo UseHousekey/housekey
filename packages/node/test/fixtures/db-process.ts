@@ -1,9 +1,9 @@
-// Runs in a separate process, so the database tests can use a file from several processes at once.
+// Runs in a separate process on the built packages, so the database tests can use a file from several processes at once.
 //   migrate <file> <startAt>: waits until the wall clock reaches startAt, then migrates.
 //   hold-lock <file> <ms>: takes the write lock, prints "locked", keeps it for ms, then commits.
 import { coreMigrations, migrate } from '@housekey/core/internal';
-import { openDatabase, sqliteDb } from '../../src/db';
-import { counterMigration } from './migrations';
+import { openDatabase, sqliteDb } from '@housekey/node';
+import { counterMigration } from './migrations.ts';
 
 const [mode, file, arg] = process.argv.slice(2) as [string, string, string];
 const database = openDatabase(file);

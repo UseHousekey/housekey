@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { AppRegistry, invites, people } from '@housekey/core/internal';
 import { apps } from '../../../test/generated/registry';
-import { adminApi, makeAdmin } from '../../../test/support/admin';
-import { cookieHeader, joinAs, makeCore, postJoin, sessionTokenFrom, type TestCore } from '../../../test/support/helpers';
+import { adminApi, makeAdmin } from '../../testing/src/admin';
+import { cookieHeader, joinAs, makeCore, postJoin, sessionTokenFrom, type TestCore } from '../../testing/src/helpers';
 
 const NAVIGATE = { 'Sec-Fetch-Mode': 'navigate', Accept: 'text/html' };
 const hello = apps.find((a) => a.id === 'hello')!;

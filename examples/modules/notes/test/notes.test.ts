@@ -1,23 +1,18 @@
-// Tests for the EXAMPLE notes module, run inside the Workers runtime with the framework's test helpers.
+// Tests for the EXAMPLE notes module, against an in-memory Housekey instance.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { adminApi, cookieHeader, joinAs, makeAdmin, makeCore, ORIGIN, roles, type TestCore } from '@housekey/test-support';
+import { adminApi, cookieHeader, joinAs, makeAdmin, makeCore, ORIGIN, type TestCore, type TestPerson } from '@housekey/testing';
 import { notes, MAX_NOTE_BYTES, type Note } from '../src/index';
 
 let core: TestCore;
-let alice: { personId: string; token: string };
-let bob: { personId: string; token: string };
-let grandma: { personId: string; token: string };
+let alice: TestPerson;
+let bob: TestPerson;
+let grandma: TestPerson;
 
 beforeEach(async () => {
   core = await makeCore({ modules: [notes] });
-  const writers = await roles.createRole(core.svc, { name: 'family', permissions: ['notes.read', 'notes.write'] });
-  const readers = await roles.createRole(core.svc, { name: 'readers', permissions: ['notes.read'] });
-  alice = await joinAs(core, 'Alice');
-  bob = await joinAs(core, 'Bob');
-  grandma = await joinAs(core, 'Grandma');
-  await roles.assignRole(core.svc, alice.personId, writers.id);
-  await roles.assignRole(core.svc, bob.personId, writers.id);
-  await roles.assignRole(core.svc, grandma.personId, readers.id);
+  alice = await joinAs(core, 'Alice', { permissions: ['notes.read', 'notes.write'] });
+  bob = await joinAs(core, 'Bob', { permissions: ['notes.read', 'notes.write'] });
+  grandma = await joinAs(core, 'Grandma', { permissions: ['notes.read'] });
 });
 
 function call(token: string, method: string, path = '', body?: unknown): Promise<Response> {

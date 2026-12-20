@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { hkInvite, invites, people, templateCsp, withoutName, type HousekeyAppEntry } from '@housekey/core/internal';
 import { eq } from 'drizzle-orm';
 import { apps } from '../../../test/generated/registry';
-import { cookieHeader, joinAs, makeCore, ORIGIN, postJoin, type MakeCoreOptions, type TestCore } from '../../../test/support/helpers';
+import { cookieHeader, joinAs, makeCore, ORIGIN, postJoin, type MakeCoreOptions, type TestCore } from '../../testing/src/helpers';
 
 const hello = apps.find((a) => a.id === 'hello')!;
 const second = apps.find((a) => a.id === 'second')!;

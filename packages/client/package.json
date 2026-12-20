@@ -1,7 +1,7 @@
 {
   "name": "@housekey/client",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Browser toolkit for Housekey apps: who is signed in, what they may do, and calls to module APIs.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,10 +13,25 @@
     "url": "https://github.com/UseHousekey/housekey/issues"
   },
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "client.d.ts"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
-    "@housekey/core": "0.0.0"
+    "@housekey/core": "0.1.0"
   }
 }

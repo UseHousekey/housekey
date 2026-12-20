@@ -1,17 +1,17 @@
 import { Hono, type Context } from 'hono';
 import { DrizzleQueryError } from 'drizzle-orm';
-import { registerAdminRoutes } from './admin-routes';
-import { AppRegistry, isAppId, type HousekeyAppEntry } from './apps';
-import { defaultRandom, sha256Hex, type RandomBytes } from './crypto';
-import type { HkDb } from './db';
-import { readFormField } from './http/body';
-import { errorResponse, HkHttpError, jsonError } from './http/errors';
-import { clearSessionCookie, readSessionToken, sessionCookie } from './http/cookie';
-import { appDocumentHeaders, applyApiHeaders, rewrap } from './http/headers';
-import { isNavigation } from './http/navigation';
-import { isOriginAllowed } from './http/origin';
-import { createMigrationGate, migrate, MigrationError } from './migrator';
-import { coreMigrations } from './migrations.generated';
+import { registerAdminRoutes } from './admin-routes.js';
+import { AppRegistry, isAppId, type HousekeyAppEntry } from './apps.js';
+import { defaultRandom, sha256Hex, type RandomBytes } from './crypto.js';
+import type { HkDb } from './db.js';
+import { readFormField } from './http/body.js';
+import { errorResponse, HkHttpError, jsonError } from './http/errors.js';
+import { clearSessionCookie, readSessionToken, sessionCookie } from './http/cookie.js';
+import { appDocumentHeaders, applyApiHeaders, rewrap } from './http/headers.js';
+import { isNavigation } from './http/navigation.js';
+import { isOriginAllowed } from './http/origin.js';
+import { createMigrationGate, migrate, MigrationError } from './migrator.js';
+import { coreMigrations } from './migrations.generated.js';
 import {
   describeModules,
   logMissingSecrets,
@@ -22,22 +22,22 @@ import {
   type HousekeyModule,
   type ModuleSummary,
   type SecretSource,
-} from './modules';
-import { resolveLocale, translator, type Translate } from './i18n';
-import { registerRemoteRoutes, resolveRemotes, type ServiceSource } from './remote';
-import { errorPage, gonePage, isInAppBrowser, joinPage, noAppPage, welcomePage } from './pages';
-import { openSetup, registerSetupRoutes } from './setup-routes';
-import type { ServiceContext } from './services/context';
-import { SingleAdminError, ValidationError } from './services/errors';
-import { findValidInvite, redeemInvite } from './services/invites';
-import { createPairCode, redeemPairCode } from './services/pairing';
-import { instanceKey, type InstanceKey } from './services/secret';
-import { tokenSigner } from './services/signing';
-import { lookupSession, renewSessionIfDue, revokeSession, type SessionLookup, type SessionPerson } from './services/sessions';
-import { configuredSetupCode, SetupState } from './services/setup';
-import { ADMIN_PERMISSION } from './services/admins';
-import { ADMIN_PAGE_HEADER, checkStepUp, fromAdminPage, STEPUP_HEADER } from './services/stepup';
-import { exitViewAs, loadViewAsTarget, type ViewAsTarget } from './services/viewas';
+} from './modules.js';
+import { resolveLocale, translator, type Translate } from './i18n/index.js';
+import { registerRemoteRoutes, resolveRemotes, type ServiceSource } from './remote.js';
+import { errorPage, gonePage, isInAppBrowser, joinPage, noAppPage, welcomePage } from './pages.js';
+import { openSetup, registerSetupRoutes } from './setup-routes.js';
+import type { ServiceContext } from './services/context.js';
+import { SingleAdminError, ValidationError } from './services/errors.js';
+import { findValidInvite, redeemInvite } from './services/invites.js';
+import { createPairCode, redeemPairCode } from './services/pairing.js';
+import { instanceKey, type InstanceKey } from './services/secret.js';
+import { tokenSigner } from './services/signing.js';
+import { lookupSession, renewSessionIfDue, revokeSession, type SessionLookup, type SessionPerson } from './services/sessions.js';
+import { configuredSetupCode, SetupState } from './services/setup.js';
+import { ADMIN_PERMISSION } from './services/admins.js';
+import { ADMIN_PAGE_HEADER, checkStepUp, fromAdminPage, STEPUP_HEADER } from './services/stepup.js';
+import { exitViewAs, loadViewAsTarget, type ViewAsTarget } from './services/viewas.js';
 
 /** Per-request details supplied by the adapter. */
 export interface Platform {

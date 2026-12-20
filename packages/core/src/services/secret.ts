@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
-import { hex } from '../crypto';
-import { hkMeta } from '../schema';
-import type { ServiceContext } from './context';
+import { hex } from '../crypto.js';
+import { hkMeta } from '../schema.js';
+import type { ServiceContext } from './context.js';
 
 /** Keyed hashing with the per-instance secret from `hk_meta` (created by the first migration). */
 export interface InstanceKey {
