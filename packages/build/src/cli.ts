@@ -6,6 +6,8 @@ import { BuildError } from './errors.js';
 import { checkModules, instanceEntryFiles } from './portability.js';
 import { bundleServer } from './server-bundle.js';
 import { checkModuleCompatibility, checkVersions } from './versions.js';
+import { updateHousekey } from './update.js';
+import { checkWorkerFirst } from './worker-first.js';
 import { buildWorkspaces } from './workspaces.js';
 
 const HELP = `housekey-build [command] [options], run in the folder of your Housekey instance
@@ -19,8 +21,9 @@ const HELP = `housekey-build [command] [options], run in the folder of your Hous
   apps           Runs the "build" script of every npm workspace that has one.
   server         Bundles the Node server into one file.
                    [entry] [outfile]  (src/server.ts dist/server/server.mjs)
-  check-size     Checks the size of the Cloudflare Worker.
-                   --config <file>    Wrangler configuration
+  check-size     Checks the Cloudflare Worker: that assets.run_worker_first lists every path this
+                 Housekey version needs, and the Worker's size.
+                   --config <file>    Wrangler configuration (wrangler.jsonc)
   check-modules  Checks that modules have no Cloudflare or Node imports.
                    [file...]          entry files or package folders of modules; default: the
                                       modules src/worker.ts and src/server.ts load
@@ -33,6 +36,9 @@ const HELP = `housekey-build [command] [options], run in the folder of your Hous
                    --persist-to <folder>, --config <file>  as for wrangler dev
                    --out <file>       also write the links as JSON
                    --force            also seed a database where someone already set up a passkey
+  update         Updates every @housekey package in package.json together, within its version range, and
+                 says when a newer version with breaking changes exists. Undone when a module doesn't fit.
+                   --latest           take the newest version, also when it has breaking changes
 
 Every command takes --root <folder>, the instance's folder (default: the current folder).
 housekey-build --version prints the version.`;
@@ -108,6 +114,7 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
 
   'check-size'(args) {
     const options = parse(args, { config: string }, 0);
+    checkWorkerFirst(options.root, options.path('config'), sayWarning);
     if (options.text('config') === undefined && !existsSync(join(options.root, 'dist/assets'))) throw new BuildError('dist/assets not found; run housekey-build first');
     const { level, message } = checkBundleSize(options.root, options.path('config'));
     (level === 'warn' ? sayWarning : say)(message);
@@ -150,6 +157,11 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     console.log(`Invite links (valid ${days} days, single use):\n`);
     for (const link of links) console.log(`  ${link.name.padEnd(12)} ${link.url}`);
     console.log(database ? '\nStart the Node server with this DATABASE_PATH and open a link to join.' : '\nStart the dev server with `npm run dev` and open a link to join.');
+  },
+
+  update(args) {
+    const options = parse(args, { latest: { type: 'boolean' } }, 0);
+    updateHousekey({ root: options.root, latest: options.flag('latest'), info: say, warn: sayWarning });
   },
 };
 

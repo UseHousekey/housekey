@@ -48,7 +48,7 @@ export class TrustedProxies {
       const prefixOk = prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) <= max);
       if (version === 0 || extra !== undefined || !prefixOk) {
         throw new Error(
-          `TRUSTED_PROXIES: "${entry}" is not an IP address or CIDR range. List the reverse proxy's own address; with Docker, give the proxy a fixed address (see compose.example.yaml) and list exactly that`,
+          `TRUSTED_PROXIES: "${entry}" is not an IP address or CIDR range. List the reverse proxy's own address; with Docker, give the proxy a fixed address (see compose.example.yaml in the starter repository) and list exactly that`,
         );
       }
       // Its prefix would be applied to the bare IPv4 address: ::ffff:10.0.0.0/8 would silently mean 10.0.0.0/8.

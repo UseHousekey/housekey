@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, globSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { BuildError } from './errors.js';
 import { readText } from './files.js';
+import { runNpm } from './npm.js';
 
 export function readManifest(file: string): Record<string, unknown> {
   if (!existsSync(file)) throw new BuildError(`${basename(file)} not found in ${dirname(file)}; run this in your instance's folder or pass --root`);
@@ -50,12 +50,9 @@ export function workspacesToBuild(root: string): string[] {
  * folder is still empty.
  */
 export function buildWorkspaces(root: string, info: (message: string) => void = () => {}): void {
-  // npm_execpath is set when this runs from an npm script; otherwise fall back to npm on PATH.
-  const npm = /npm-cli\.[cm]?js$/.test(process.env.npm_execpath ?? '') ? process.env.npm_execpath : undefined;
   for (const workspace of workspacesToBuild(root)) {
     info(`building ${workspace}`);
-    const options = { cwd: join(root, workspace), stdio: 'inherit' } as const;
-    const result = npm ? spawnSync(process.execPath, [npm, 'run', 'build'], options) : spawnSync('npm run build', { ...options, shell: true });
+    const result = runNpm(['run', 'build'], { cwd: join(root, workspace), inherit: true });
     if (result.status !== 0) throw new BuildError(`building ${workspace} failed`);
   }
 }

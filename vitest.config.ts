@@ -15,7 +15,7 @@ const sources = (database: string) => [
   { find: /^#database$/, replacement: file(database) },
 ];
 const onSqlite = { alias: sources('packages/testing/src/database.ts') };
-const portableTests = ['packages/core/test/**/*.test.ts', 'examples/modules/*/test/**/*.test.ts', 'modules/*/test/**/*.test.ts'];
+const portableTests = ['packages/core/test/**/*.test.ts', 'examples/modules/*/test/**/*.test.ts'];
 
 export default defineConfig({
   test: {

@@ -10,7 +10,6 @@ interface RootPackage {
   scripts: Record<string, string>;
   engines: { node: string };
   dependencies?: Record<string, string>;
-  cloudflare?: { bindings?: Record<string, { description?: string }> };
 }
 
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as RootPackage;
@@ -47,16 +46,9 @@ describe('bundle size check', () => {
 });
 
 describe('deploy scripts', () => {
-  it('always builds before deploying, and the build ends with the size check', () => {
-    expect(pkg.scripts.deploy).toBe('npm run build && wrangler deploy');
+  it('builds before wrangler dev, and the build ends with the Worker check', () => {
     expect(pkg.scripts.build).toMatch(/housekey-build check-size$/);
     expect(pkg.scripts.dev).toMatch(/^npm run build && wrangler dev/);
-  });
-
-  it('describes SETUP_CODE for the Deploy to Cloudflare form', () => {
-    expect(pkg.cloudflare?.bindings?.SETUP_CODE?.description).toMatch(/random code of 16 or more characters/);
-    expect(pkg.cloudflare?.bindings?.SETUP_CODE?.description).toMatch(/shorter than 12 characters/);
-    expect(readFileSync(join(root, '.dev.vars.example'), 'utf8')).toMatch(/random code of 16 or more characters/);
   });
 
   it('takes the instance entry dependencies from this repository, never from the npm registry', () => {

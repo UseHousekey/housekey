@@ -64,6 +64,8 @@ function collector(root: string, exempt: ReadonlySet<string>, result: Portabilit
         if (args.kind === 'entry-point' || args.pluginData === RESOLVING) return undefined;
         const external = { path: args.path, external: true };
         const exempted = exempt.has(args.importer);
+        // The build writes this registry; it is not module code, and it doesn't exist before the first build.
+        if (exempted && /^\.\/generated\//.test(args.path)) return external;
         let platform = PLATFORM_IMPORT.test(args.path);
         if (!platform && /^@housekey\/core(?:\/|$)/.test(args.path)) {
           // The framework's own packages use the other entry points; they are not the module's code.

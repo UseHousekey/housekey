@@ -7,7 +7,7 @@ import { readManifest, workspaceFolders } from './workspaces.js';
 
 const SIBLINGS = ['core', 'cloudflare', 'node', 'client', 'testing'].map((name) => `@housekey/${name}`);
 
-interface Installed {
+export interface Installed {
   name: string;
   version: string;
   /** The package's folder. */
@@ -16,7 +16,7 @@ interface Installed {
 }
 
 /** The copy of a package that code in `from` gets, found the way Node looks for it. */
-function installed(name: string, from: string): Installed | null {
+export function installed(name: string, from: string): Installed | null {
   for (const modules of createRequire(join(from, 'package.json')).resolve.paths(name) ?? []) {
     const file = join(modules, name, 'package.json');
     if (!existsSync(file)) continue;

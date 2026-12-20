@@ -1,7 +1,7 @@
 // EXAMPLE app: lists, creates, edits and deletes the signed-in person's notes through the notes
-// example module. One app serves the whole household and adapts to the person from me() (see "One app
-// for everyone" in docs/app-contract.md). All person and module data is rendered with textContent,
-// never as HTML.
+// example module. One app serves the whole household and adapts to the person from me(), see
+// https://github.com/UseHousekey/housekey/blob/main/docs/app-contract.md#one-app-for-everyone
+// All person and module data is rendered with textContent, never as HTML.
 import { api, can, HousekeyError, install, me, onAppChange, pairing, signOut, type Me } from '@housekey/client';
 import { formatDate, setLocale, t, type Key } from './i18n';
 import './style.css';

@@ -17,15 +17,15 @@ This document describes how Housekey v1 works: its components, how a request is 
 
 Every package is published as plain ES modules with types (`dist/`), which Node can import directly. All of them share one version and depend on each other at exactly that version, and the build stops when an instance has installed different ones. Only the core depends on `drizzle-orm`, at one exact version, and passes it on: modules import `@housekey/core/drizzle`, the adapters take their database drivers from `@housekey/core/drivers`, so the framework and the modules always use the same copy. An instance's root `package.json` lists every Housekey package it uses: `@housekey/core` (its registry and modules import it), the adapter it runs on, `@housekey/client` for its apps and, as devDependencies, `@housekey/build` and, for module tests, `@housekey/testing`. Its apps and modules list them as `"*"`, so they take the root's copy and an update only changes the root.
 
-An instance (your deployment) consists of:
+An instance (your deployment) starts as a copy of the [starter](https://github.com/UseHousekey/housekey-starter) and consists of:
 
-- `housekey.apps.json`: which app folders to include (data only), for example `{ "apps": ["examples/apps/notes/dist"] }`, usually one; with several, an optional `"defaultApp"` names the app for people without an assigned app. The build reads it and generates `src/generated/registry.ts` (not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it).
-- `src/worker.ts`: the Worker entry, which lists the modules to load; `src/server.ts` is the Node entry with the same list (a test keeps them in step).
-- `apps/<name>` and `modules/<name>`: the instance's own apps and modules, as npm workspaces.
+- `housekey.apps.json`: which app folders to include (data only), for example `{ "apps": ["apps/notes/dist"] }`, usually one; with several, an optional `"defaultApp"` names the app for people without an assigned app. The build reads it and generates `src/generated/registry.ts` (not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it).
+- `src/modules.ts`: the modules to load; `src/worker.ts` (the Worker entry) and `src/server.ts` (the Node entry) both load this list.
+- `apps/<name>` and `modules/<name>`: the instance's own apps and modules, as npm workspaces; the starter comes with the notes app and module.
 - `.dev.vars`: local settings (not committed).
-- `wrangler.jsonc`: Cloudflare configuration (D1 database, static assets); `Dockerfile` and `compose.example.yaml` for Docker.
+- `wrangler.jsonc`: Cloudflare configuration (D1 database, static assets); in the starter also `Dockerfile` and `compose.example.yaml` for Docker.
 
-The framework's tests use their own entry (`test/worker.ts`, `test/wrangler.jsonc`, `test/housekey.apps.json`; `test/worker-one-app.ts` serves only the notes app for the single-app end-to-end test) and build into `dist/test/assets`, so they don't depend on, or overwrite, the instance's choices.
+This repository is a development instance of its own: `src/`, `wrangler.jsonc` and `housekey.apps.json` load the notes example from `examples/` for `npm run dev`. The framework's tests use their own entry (`test/worker.ts`, `test/wrangler.jsonc`, `test/housekey.apps.json`; `test/worker-one-app.ts` serves only the notes app for the single-app end-to-end test) and build into `dist/test/assets`, so they don't depend on, or overwrite, the instance's choices.
 
 The core never imports a specific app or module. The instance passes them in.
 
@@ -155,7 +155,7 @@ What this promises when updating:
 The core takes a small set of ports: a database (Drizzle plus a batch function), a static-asset fetcher, and per-request platform details (client IP, a way to run work after the response).
 
 - **Cloudflare** (v1): Workers, static assets and D1, within the free plan. One batched database read per signed-in request.
-- **Node / Docker**: `packages/node` runs the same core in one Node process (22.19 or later), bundled with esbuild into `dist/server/server.mjs`, which needs no `node_modules` at runtime. The `Dockerfile` builds an image with only that bundle and `dist/assets`, running as a non-root user.
+- **Node / Docker**: `packages/node` runs the same core in one Node process (22.19 or later), bundled with esbuild into `dist/server/server.mjs`, which needs no `node_modules` at runtime. The starter's `Dockerfile` builds an image with only that bundle and `dist/assets`, running as a non-root user.
   - **Database:** one SQLite file through `node:sqlite` (`DATABASE_PATH`, `/data/housekey.db` in the image), in WAL mode with foreign keys on, a 10-second busy timeout, and batches in `BEGIN IMMEDIATE` transactions, so they are atomic as on D1. New files and folders are readable by the server's user only. Two processes starting on one file both migrate safely, but serving from two at once is not supported: one container per database file.
   - **Static files:** a small server that mirrors Cloudflare's asset rules (exact files only, `_headers` applied, strong ETags, `must-revalidate`, no directory or 404 pages). It is the core's assets port, so every request, static files included, passes through the core: before setup, static files outside `/_hk/` answer 503 like every other path.
   - **Public address:** `PUBLIC_ORIGIN` (an `https://` origin) is required. The server rebuilds every request URL from it and never from `Host` or `X-Forwarded-*` headers, so the Origin check, cookies and passkeys work behind a TLS proxy that speaks plain HTTP to Housekey. `HOUSEKEY_INSECURE_LOCAL=1` is a development mode on `http://localhost` only.

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WORKER_FIRST_PATHS } from '../../packages/core/src/worker-first';
-import { parseJsonc } from './jsonc';
+import { parseJsonc } from '../../packages/build/src/jsonc';
 
 const root = join(import.meta.dirname, '../..');
 

@@ -6,10 +6,11 @@ Build tool for a Housekey instance. Run in the instance's folder:
 |---|---|
 | `housekey-build apps` | Runs the `build` script of every npm workspace that has one, such as a Vite app. |
 | `housekey-build` | Checks the apps in `housekey.apps.json` and the modules your entry files load, and writes `dist/assets` and `src/generated/registry.ts`. |
-| `housekey-build check-size` | Checks the size of the Cloudflare Worker (needs `wrangler`). |
+| `housekey-build check-size` | Checks that `assets.run_worker_first` in `wrangler.jsonc` lists every path this Housekey version needs, and the size of the Cloudflare Worker (needs `wrangler`). |
 | `housekey-build server` | Bundles `src/server.ts` into `dist/server/server.mjs`, which runs without `node_modules`. |
 | `housekey-build check-modules [file...]` | Checks that modules have no Cloudflare or Node imports, also in a repository that holds only a module. |
 | `housekey-build seed [file]` | Puts example people in the local development database and prints their invite links. |
+| `housekey-build update [--latest]` | Updates every `@housekey/*` package in the root `package.json` together (npm ignores `npm update @housekey/*`). Without `--latest` it stays within the version ranges and says when a newer version with breaking changes exists. If a module doesn't fit the new version, `package.json` and `package-lock.json` are put back. |
 
 `housekey-build --help` lists the options.
 

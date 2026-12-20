@@ -82,8 +82,13 @@ describe('findPlatformImports', () => {
   it('fails a module repository on anything it could not check, but only warns for an instance before its first build', async () => {
     write({ 'broken.ts': 'export const = 1;', 'needs.ts': "import { x } from 'not-installed';\nexport const y = x;" });
     for (const file of ['broken.ts', 'needs.ts']) expect((await checkModules(root, [file], false)).errors[0]).toMatch(/^could not check the modules:\n  [\w.]+:1: /);
-    write({ 'src/worker.ts': "import { apps } from './generated/registry';\nexport default apps;" });
-    expect(await checkModules(root, ['src/worker.ts'], true)).toEqual({ errors: [], warnings: [expect.stringContaining('src/worker.ts:1: Could not resolve "./generated/registry"')] });
+    write({ 'src/worker.ts': "import { apps } from './generated/registry';\nimport { modules } from './modules';\nexport default { apps, modules };", 'src/modules.ts': "import { notes } from './missing';\nexport const modules = [notes];" });
+    expect(await checkModules(root, ['src/worker.ts'], true)).toEqual({ errors: [], warnings: [expect.stringContaining('src/modules.ts:1: Could not resolve "./missing"')] });
+  });
+
+  it('skips the generated registry of an instance, which is not module code and missing before the first build', async () => {
+    write({ 'src/worker.ts': "import { apps } from './generated/registry';\nimport { modules } from './modules';\nexport default { apps, modules };", 'src/modules.ts': "import { readFileSync } from 'node:fs';\nexport const modules = [readFileSync];" });
+    expect(await checkModules(root, ['src/worker.ts'], true)).toEqual({ errors: [expect.stringContaining('src/modules.ts imports "node:fs"')], warnings: [] });
   });
 
   it('fails also for an instance when a module imports a file no bundler can load', async () => {

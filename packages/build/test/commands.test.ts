@@ -105,6 +105,14 @@ describe('housekey-build', { timeout: 30_000 }, () => {
     expect(run('check-modules', 'src/index.ts').status).toBe(0);
   });
 
+  it('checks run_worker_first before the size, then needs the build output and wrangler', () => {
+    write('wrangler.jsonc', { assets: { run_worker_first: ['/'] } });
+    expect(run('check-size').stderr).toContain('"/join/*"');
+    write('wrangler.jsonc', { assets: { run_worker_first: true } });
+    expect(run('check-size').stderr).toContain('dist/assets not found; run housekey-build first');
+    expect(run('check-size', '--config', 'wrangler.jsonc').stderr).toContain('wrangler is not installed');
+  });
+
   it('prints its version and help', () => {
     const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string };
     expect(run('--version').stdout.trim()).toBe(version);
@@ -115,8 +123,8 @@ describe('housekey-build', { timeout: 30_000 }, () => {
     for (const [args, message] of [
       [['bild'], 'unknown command "bild"'],
       [['--confg', 'x'], 'unknown option "--confg" (see housekey-build --help)'],
-      [['check-size'], 'dist/assets not found; run housekey-build first'],
-      [['check-size', '--config', 'x.jsonc'], 'wrangler is not installed'],
+      [['check-size'], 'no wrangler.jsonc found'],
+      [['check-size', '--config', 'x.jsonc'], 'x.jsonc not found'],
       [['server'], 'src/generated/registry.ts not found; run housekey-build first'],
       [['apps'], "package.json not found in "],
       [[], 'housekey.apps.json not found in '],

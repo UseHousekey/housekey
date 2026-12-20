@@ -2,7 +2,7 @@
 // output must be relative: base './'. The web app manifest and the icons live in public/ and are copied as is.
 import { defineConfig } from 'vite';
 
-// Optional faster loop: `npm run dev -w examples/apps/notes` next to `npm run dev` (wrangler on
+// Optional faster loop: `npm run dev` in this folder next to `npm run dev` in the root (wrangler on
 // :8787). Join through an invite link on :8787 first; the session cookie then also works here.
 const target = 'http://localhost:8787';
 const port = 5173;
