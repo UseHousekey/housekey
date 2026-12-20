@@ -35,6 +35,7 @@ beforeEach(async () => {
       '/admin/index.html': '<!doctype html><meta name="hk-admin-page" content=""><title>admin spa</title>',
       '/admin/icon-192.png': 'png-192',
       '/admin/icon-512.png': 'png-512',
+      '/admin/icon-maskable-512.png': 'png-maskable-512',
       '/admin/app.js': 'console.log("admin")',
       '/admin/manifest.webmanifest': '{"id":"/admin/"}',
     },
@@ -673,9 +674,10 @@ describe('admin page and its nonce', () => {
     expect(script.status).toBe(200);
   });
 
-  it('serves the manifest and both icons without a session', async () => {
+  it('serves the manifest and the icons without a session', async () => {
     expect(await (await core.request('/admin/icon-192.png')).text()).toBe('png-192');
     expect(await (await core.request('/admin/icon-512.png')).text()).toBe('png-512');
+    expect(await (await core.request('/admin/icon-maskable-512.png')).text()).toBe('png-maskable-512');
     expect((await core.request('/admin/icon-100.png')).status).toBe(404);
   });
 });

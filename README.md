@@ -34,7 +34,7 @@ https://your-domain/admin/               admin section (admin only)
 
 You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and a GitHub or GitLab account. You don't need to install anything.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/DevJasperNL/housekey)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/UseHousekey/housekey)
 
 1. **Click "Deploy to Cloudflare".** Cloudflare copies Housekey into a new repository in your GitHub or GitLab account and sets up the build. In the form:
    - keep the suggested database name (Cloudflare creates the database for you);
@@ -82,7 +82,7 @@ The deploy button created your own copy of the repository. Every push to its mai
 Taking in a newer Housekey needs git on your computer. In a clone of your copy:
 
 ```sh
-git remote add upstream https://github.com/DevJasperNL/housekey
+git remote add upstream https://github.com/UseHousekey/housekey
 git fetch upstream
 git merge upstream/main     # the first time may need --allow-unrelated-histories
 git push
@@ -104,7 +104,7 @@ Housekey only works over HTTPS with a certificate every phone trusts; passkeys a
 
 1. **Get the code** and create your settings:
    ```sh
-   git clone https://github.com/DevJasperNL/housekey
+   git clone https://github.com/UseHousekey/housekey
    cd housekey
    cp compose.example.yaml compose.yaml
    ```

@@ -2,6 +2,14 @@
   "name": "housekey",
   "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/UseHousekey/housekey.git"
+  },
+  "homepage": "https://github.com/UseHousekey/housekey#readme",
+  "bugs": {
+    "url": "https://github.com/UseHousekey/housekey/issues"
+  },
   "type": "module",
   "workspaces": [
     "packages/*",

@@ -39,7 +39,7 @@ function optionalString(body: Body, key: string): string | undefined {
 
 const ADMIN_FILE = /\/[^/]*\.[^/]+$/;
 // Browsers fetch manifests (and install icons) without cookies; these files reveal nothing.
-const ADMIN_UNGATED = new Set(['/admin/manifest.webmanifest', '/admin/icon-192.png', '/admin/icon-512.png']);
+const ADMIN_UNGATED = new Set(['/admin/manifest.webmanifest', '/admin/icon-192.png', '/admin/icon-512.png', '/admin/icon-maskable-512.png']);
 const ADMIN_PAGE_PLACEHOLDER = '<meta name="hk-admin-page" content="">';
 
 /**

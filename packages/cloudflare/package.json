@@ -3,6 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/UseHousekey/housekey.git",
+    "directory": "packages/cloudflare"
+  },
+  "homepage": "https://github.com/UseHousekey/housekey#readme",
+  "bugs": {
+    "url": "https://github.com/UseHousekey/housekey/issues"
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
