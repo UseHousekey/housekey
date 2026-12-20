@@ -12,7 +12,17 @@ import { isNavigation } from './http/navigation';
 import { isOriginAllowed } from './http/origin';
 import { createMigrationGate, migrate, MigrationError } from './migrator';
 import { coreMigrations } from './migrations.generated';
-import { moduleMigrations, registerModuleRoutes, validateModules, type HousekeyModule, type ModuleSummary, describeModules } from './modules';
+import {
+  describeModules,
+  logMissingSecrets,
+  moduleMigrations,
+  readModuleSecrets,
+  registerModuleRoutes,
+  validateModules,
+  type HousekeyModule,
+  type ModuleSummary,
+  type SecretSource,
+} from './modules';
 import { resolveLocale, translator, type Translate } from './i18n';
 import { errorPage, gonePage, isInAppBrowser, joinPage, noAppPage, welcomePage } from './pages';
 import { openSetup, registerSetupRoutes } from './setup-routes';
@@ -48,6 +58,12 @@ export interface HousekeyConfig {
   setupCode?: string;
   /** Where the setup page tells the owner to find a generated setup code; `cloudflare` by default. */
   setupCodeSource?: 'cloudflare' | 'server-output';
+  /**
+   * Reads the environment variable named by a module secret id (Cloudflare: the Worker's `env`; Node:
+   * the process environment). Called once per declared secret when the core is created; the core
+   * gives each module a frozen copy of only its own secrets.
+   */
+  secrets?: SecretSource;
 }
 
 export interface HousekeyOptions {
@@ -167,7 +183,7 @@ function replaceResponse(c: Context<HkEnv>, res: Response): void {
 }
 
 /** Drizzle's query errors carry the bound parameters in their message; log only the driver's cause. */
-function loggable(err: unknown): unknown {
+export function loggable(err: unknown): unknown {
   return err instanceof DrizzleQueryError ? (err.cause ?? 'database query failed') : err;
 }
 
@@ -193,6 +209,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   const registry = new AppRegistry(options.apps ?? []);
   const key = instanceKey(svc);
   const modules = validateModules(options.modules ?? []);
+  const moduleSecrets = readModuleSecrets(modules, options.config?.secrets);
+  logMissingSecrets(moduleSecrets);
   const migrations = [...coreMigrations, ...moduleMigrations(modules)];
   let migrationsFailed = false;
   const runMigrations = createMigrationGate(() =>
@@ -242,7 +260,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     setupCodeTooShort: (options.config?.setupCode?.trim() ?? '') !== '' && configuredSetupCode(options.config?.setupCode) === null,
     setupCodeSource: options.config?.setupCodeSource ?? 'cloudflare',
     assets: options.assets,
-    modules: describeModules(modules, locale),
+    modules: describeModules(modules, locale, moduleSecrets),
     auth,
   };
 
@@ -473,7 +491,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     });
   });
 
-  registerModuleRoutes(app, deps, modules);
+  registerModuleRoutes(app, deps, modules, moduleSecrets);
 
   app.all('/api/*', () => errorResponse('not_found'));
   app.all('/api', () => errorResponse('not_found'));

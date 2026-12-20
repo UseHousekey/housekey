@@ -8,6 +8,7 @@ import { defaultRandom, hkSetup, invites, people, SESSION_COOKIE, type HousekeyM
 import { createNodeServer, type NodeServer } from '../src/server';
 import { ConfigError } from '../src/config';
 import { openDatabase, sqliteDb } from '../src/db';
+import { probe, unconfigured } from '../../../test/probe-modules';
 
 const ORIGIN = 'https://home.example.com';
 
@@ -171,7 +172,7 @@ describe('warnings for a likely misconfiguration', () => {
 
   it('warns about a catch-all TRUSTED_PROXIES entry', () => {
     server({ TRUSTED_PROXIES: '0.0.0.0/0' });
-    expect(warnings().some((w) => w.includes('TRUSTED_PROXIES contains 0.0.0.0/0, which trusts every address'))).toBe(true);
+    expect(warnings().some((w) => w.includes('TRUSTED_PROXIES contains 0.0.0.0/0, which trusts every address') && w.includes('client IP'))).toBe(true);
   });
 
   it('warns once per peer that sends X-Forwarded-For without being trusted, for at most five peers', async () => {
@@ -424,5 +425,58 @@ describe('the listening server', () => {
     const check = openDatabase(s.config.databasePath);
     expect(check.prepare('SELECT count(*) AS n FROM slow_done').get()).toEqual({ n: 1 });
     check.close();
+  });
+});
+
+describe('module secrets and the client IP on Node', () => {
+  const modules = [probe, unconfigured];
+
+  /** Joins as a new person through `handle`, returning the session cookie. */
+  async function handleSignIn(s: NodeServer): Promise<string> {
+    await completeSetup(s);
+    const database = openDatabase(s.config.databasePath);
+    const svc = { db: sqliteDb(database), clock: Date.now, random: defaultRandom };
+    const person = await people.createPerson(svc, { name: 'Bob' });
+    const invite = await invites.createInvite(svc, person.id);
+    database.close();
+    const joined = await s.handle(new Request(`http://housekey:8787/join/${invite.token}`, { method: 'POST', headers: { Origin: ORIGIN }, redirect: 'manual' }), '203.0.113.7');
+    expect(joined.status).toBe(303);
+    return joined.headers.get('Set-Cookie')!.split(';')[0]!;
+  }
+
+  async function probeIp(s: NodeServer, cookie: string, peer: string, headers: Record<string, string> = {}): Promise<unknown> {
+    const res = await s.handle(new Request('http://housekey:8787/api/probe', { headers: { Cookie: cookie, ...headers } }), peer);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { clientIp: unknown }).clientIp;
+  }
+
+  it('gives modules the socket peer, or the forwarded address only from a trusted proxy', async () => {
+    const direct = server({ PROBE_TOKEN: 'node-probe-token' }, modules);
+    const cookie = await handleSignIn(direct);
+    expect(await probeIp(direct, cookie, '::ffff:198.51.100.23')).toBe('198.51.100.23');
+    expect(await probeIp(direct, cookie, '198.51.100.23', { 'X-Forwarded-For': '192.0.2.99' })).toBe('198.51.100.23');
+
+    const proxied = server({ PROBE_TOKEN: 'node-probe-token', TRUSTED_PROXIES: '10.83.47.2', DATABASE_PATH: join(dir, 'data/proxied.db') }, modules);
+    const proxiedCookie = await handleSignIn(proxied);
+    expect(await probeIp(proxied, proxiedCookie, '10.83.47.2', { 'X-Forwarded-For': '2001:db8:7::1' })).toBe('2001:db8:7::1');
+    expect(await probeIp(proxied, proxiedCookie, '10.83.47.9', { 'X-Forwarded-For': '2001:db8:7::1' })).toBe('10.83.47.9');
+  });
+
+  it('reads module secrets from its own env properties once: missing, empty or inherited answers 503 for that module only', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const s = server({ PROBE_TOKEN: 'node-probe-token', UNCONFIGURED_TOKEN: '' }, modules);
+    const inherited = createNodeServer({ modules, env: Object.assign(Object.create({ UNCONFIGURED_TOKEN: 'inherited' }) as Record<string, string>, { PUBLIC_ORIGIN: ORIGIN, DATABASE_PATH: join(dir, 'data/inherited.db'), ASSETS_DIR: assetsDir, PORT: '0', PROBE_TOKEN: 'x' }) });
+    servers.push(inherited);
+    expect(errors.mock.calls.map((args) => args.join(' '))).toEqual([
+      'housekey: module "unconfigured" is not configured: secret UNCONFIGURED_TOKEN is not set (or empty), so its routes answer 503 module_unconfigured; set it as a Worker secret or environment variable and restart or redeploy (the admin section lists them under Roles)',
+      'housekey: module "unconfigured" is not configured: secret UNCONFIGURED_TOKEN is not set (or empty), so its routes answer 503 module_unconfigured; set it as a Worker secret or environment variable and restart or redeploy (the admin section lists them under Roles)',
+    ]);
+    errors.mockRestore();
+    const cookie = await handleSignIn(s);
+    const probed = await s.handle(new Request('http://housekey:8787/api/probe', { headers: { Cookie: cookie } }), '203.0.113.7');
+    expect(await probed.json()).toEqual({ clientIp: '203.0.113.7', secrets: ['PROBE_TOKEN'] });
+    const missing = await s.handle(new Request('http://housekey:8787/api/unconfigured', { headers: { Cookie: cookie } }), '203.0.113.7');
+    expect(missing.status).toBe(503);
+    expect(await missing.json()).toEqual({ error: 'module_unconfigured' });
   });
 });

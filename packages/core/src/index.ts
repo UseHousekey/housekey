@@ -15,6 +15,8 @@ export { lintModuleMigrationSql } from './migration-lint';
 export {
   ModuleError,
   RESERVED_MODULE_IDS,
+  RESERVED_SECRET_IDS,
+  RESERVED_SECRET_PREFIXES,
   SIGNED_IN,
   validateModules,
   type HousekeyModule,
@@ -24,8 +26,10 @@ export {
   type ModuleMigration,
   type ModulePermission,
   type ModulePerson,
+  type ModuleSecret,
   type ModuleRouter,
   type RouteOptions,
+  type SecretSource,
 } from './modules';
 /**
  * The people table, for modules that show who did something (join on it inside your own queries).

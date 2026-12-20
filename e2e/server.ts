@@ -22,6 +22,8 @@ const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
 export const TEST_CONFIG = join(ROOT, 'test/wrangler.jsonc');
 /** Same as the test configuration, but the Worker serves only the notes app. */
 export const ONE_APP_CONFIG = join(ROOT, 'test/wrangler.one-app.jsonc');
+/** The secret of the test module `probe` (test/probe-modules.ts); `unconfigured` gets none. */
+export const PROBE_TOKEN = 'probe-token-for-e2e';
 const TEST_BUILD_ARGS = ['--config', 'test/housekey.apps.json', '--out', 'dist/test/assets', '--registry', 'test/generated/registry.ts'];
 
 function run(args: string[]): string {
@@ -78,7 +80,7 @@ export async function startServer(port: number, persistTo = PERSIST_DIR, options
   }
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', options.oneApp ? NODE_SERVER_ONE_APP : NODE_SERVER], {
     cwd: ROOT,
-    env: { ...process.env, HOUSEKEY_INSECURE_LOCAL: '1', PUBLIC_ORIGIN: '', PORT: String(port), DATABASE_PATH: databaseFile(persistTo), LOCALE: 'en', SETUP_CODE: '' },
+    env: { ...process.env, HOUSEKEY_INSECURE_LOCAL: '1', PUBLIC_ORIGIN: '', PORT: String(port), DATABASE_PATH: databaseFile(persistTo), LOCALE: 'en', SETUP_CODE: '', PROBE_TOKEN: PROBE_TOKEN },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));
@@ -90,7 +92,7 @@ function startWrangler(port: number, persistTo: string, inspectorPort: number | 
   const inspector = inspectorPort === undefined ? [] : ['--inspector-port', String(inspectorPort)];
   const child = spawn(
     process.execPath,
-    [WRANGLER, 'dev', '--config', config, '--port', String(port), '--persist-to', persistTo, ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
+    [WRANGLER, 'dev', '--config', config, '--port', String(port), '--persist-to', persistTo, '--var', `PROBE_TOKEN:${PROBE_TOKEN}`, ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
     { cwd: ROOT, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));

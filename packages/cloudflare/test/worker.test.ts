@@ -1,5 +1,5 @@
 import { env, exports } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { d1Db, plainHttpResponse } from '@housekey/cloudflare';
 import { invites, people } from '@housekey/core/internal';
 import { completeSetup, emptyDb, migratedDb, serviceContext } from '../../../test/support/helpers';
@@ -110,5 +110,43 @@ describe('app serving through the Worker with a generated registry', () => {
       const res = await env.ASSETS.fetch(`https://example.com${path}`);
       expect(res.status, path).toBe(200);
     }
+  });
+});
+
+describe('module secrets and the client IP through the Worker', () => {
+  async function signedIn(): Promise<string> {
+    const svc = serviceContext(await migratedDb());
+    await completeSetup(svc);
+    const person = await people.createPerson(svc, { name: 'Bob' });
+    const invite = await invites.createInvite(svc, person.id);
+    const joined = await fetchWorker(`/join/${invite.token}`, { method: 'POST', headers: { Origin: ORIGIN }, redirect: 'manual' });
+    return joined.headers.get('Set-Cookie')!.split(';')[0]!;
+  }
+
+  it('passes CF-Connecting-IP as the client IP, and null without the header', async () => {
+    const cookie = await signedIn();
+    const withIp = await fetchWorker('/api/probe', { headers: { Cookie: cookie, 'CF-Connecting-IP': '2001:db8:5:6::9' } });
+    expect(await withIp.json()).toEqual({ clientIp: '2001:db8:5:6::9', secrets: ['PROBE_TOKEN'] });
+    const without = await fetchWorker('/api/probe', { headers: { Cookie: cookie } });
+    expect(await without.json()).toEqual({ clientIp: null, secrets: ['PROBE_TOKEN'] });
+  });
+
+  it('reads module secrets from the Worker environment: a missing one makes only that module answer 503', async () => {
+    const cookie = await signedIn();
+    const missing = await fetchWorker('/api/unconfigured', { headers: { Cookie: cookie } });
+    expect(missing.status).toBe(503);
+    expect(await missing.json()).toEqual({ error: 'module_unconfigured' });
+    expect((await fetchWorker('/api/probe', { headers: { Cookie: cookie } })).status).toBe(200);
+  });
+
+  it('keeps a secret value out of the 500 a throwing handler causes', async () => {
+    const cookie = await signedIn();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await fetchWorker('/api/probe/fail', { headers: { Cookie: cookie } });
+    errors.mockRestore();
+    expect(res.status).toBe(500);
+    const body = await res.text();
+    expect(JSON.parse(body)).toEqual({ error: 'internal' });
+    expect(body).not.toContain(String((env as unknown as Record<string, unknown>).PROBE_TOKEN));
   });
 });

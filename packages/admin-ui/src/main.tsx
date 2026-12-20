@@ -28,6 +28,18 @@ function usePath(): [string, (path: string) => void] {
   return [path, navigate];
 }
 
+/**
+ * A plain same-origin navigation to the person's app: an installed app in standalone mode has no
+ * browser back button, so this is the way back from the admin section.
+ */
+function BackToApp() {
+  return (
+    <a class="back-to-app" href="/">
+      {t('nav.backToApp')}
+    </a>
+  );
+}
+
 function StepUpScreen({ onDone }: { onDone: () => void }) {
   const action = useAction();
   const [blocked, setBlocked] = useState<'view_as' | 'forbidden' | null>(null);
@@ -45,6 +57,7 @@ function StepUpScreen({ onDone }: { onDone: () => void }) {
     });
   return (
     <main class="stepup">
+      <BackToApp />
       <section class="panel">
         <h1>{t('stepup.heading')}</h1>
         <p>{t('stepup.body')}</p>
@@ -136,6 +149,7 @@ function Admin({ state, reloadState }: { state: AdminState; reloadState: () => P
     <div class="layout">
       <header class="sidebar">
         <p class="brand">{t('app.title')}</p>
+        <BackToApp />
         <nav aria-label={t('nav.menu')}>
           {NAV.map((item) => (
             <Link href={item.href} navigate={navigate} current={isActive(item.href, path)}>
@@ -197,7 +211,16 @@ function App() {
 
   if (!ready) return null;
   if (needStepUp) return <StepUpScreen onDone={() => setNeedStepUp(false)} />;
-  if (!state) return error ? <main class="stepup"><Notice error={error} /></main> : <p class="loading">{t('common.loading')}</p>;
+  if (!state) {
+    return error ? (
+      <main class="stepup">
+        <BackToApp />
+        <Notice error={error} />
+      </main>
+    ) : (
+      <p class="loading">{t('common.loading')}</p>
+    );
+  }
   return <Admin state={state} reloadState={reloadState} />;
 }
 

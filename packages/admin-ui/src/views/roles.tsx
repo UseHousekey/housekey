@@ -13,17 +13,17 @@ interface PermissionGroup {
 }
 
 /**
- * Framework permissions first, then one group per installed module, then everything else that is in
- * use: permissions apps expect, those of other roles, and those this role had or has (left over from
- * a removed module, or typed by hand). Only those that no module declares and no app expects are
- * tagged as undeclared.
+ * Framework permissions first, then one group per installed module that declares permissions, then
+ * everything else that is in use: permissions apps expect, those of other roles, and those this role
+ * had or has (left over from a removed module, or typed by hand). Only those that no module declares
+ * and no app expects are tagged as undeclared.
  */
 function permissionGroups(state: AdminState, seen: Iterable<string>): PermissionGroup[] {
   const modules = state.modules;
   const declared = new Set(['admin', ...modules.flatMap((m) => m.permissions.map((p) => p.id))]);
   const groups: PermissionGroup[] = [
     { id: 'hk', name: t('roles.core'), permissions: [{ id: 'admin', label: null, description: t('roles.coreAdmin'), unknown: false }] },
-    ...modules.map((m) => ({
+    ...modules.filter((m) => m.permissions.length > 0).map((m) => ({
       id: m.id,
       name: m.name,
       permissions: m.permissions.map((p) => ({ id: p.id, label: p.label === p.id ? null : p.label, description: p.description, unknown: false })),
@@ -129,6 +129,30 @@ function RoleEditor({ role, state, onSaved }: { role: Role; state: AdminState; o
   );
 }
 
+/** Whether each module secret is set; the server never sends the values. Hidden when no module declares one. */
+function ModuleSecrets({ state }: { state: AdminState }) {
+  const modules = state.modules.filter((m) => m.secrets.length > 0);
+  if (modules.length === 0) return null;
+  return (
+    <Section title={t('roles.secrets')} hint={t('roles.secretsHint')}>
+      {modules.map((m) => (
+        <div class="permission-group" data-module={m.id}>
+          <h3>{m.name}</h3>
+          <ul class="secrets">
+            {m.secrets.map((s) => (
+              <li data-secret={s.id}>
+                <code>{s.id}</code>
+                <span class={s.set ? 'tag' : 'tag warn'}>{s.set ? t('roles.secretSet') : t('roles.secretNotSet')}</span>
+                <span class="muted small description">{s.description}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </Section>
+  );
+}
+
 export function RolesView({ state, reloadState }: { state: AdminState; reloadState: () => Promise<void> }) {
   const roles = useLoad(() => api.get<{ roles: Role[] }>('/roles'));
   const [name, setName] = useState('');
@@ -150,6 +174,7 @@ export function RolesView({ state, reloadState }: { state: AdminState; reloadSta
     <>
       <h1>{t('roles.heading')}</h1>
       <p class="muted">{t('roles.hint')}</p>
+      <ModuleSecrets state={state} />
       <Notice error={roles.error} />
       {roles.data?.roles.length === 0 ? <p class="muted">{t('roles.empty')}</p> : null}
       {roles.data?.roles.map((role) => <RoleEditor key={role.id} role={role} state={state} onSaved={() => void refresh()} />)}

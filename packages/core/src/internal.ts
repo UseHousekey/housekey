@@ -52,7 +52,10 @@ export {
   MODULE_MIGRATION_ID_PATTERN,
   ModuleError,
   moduleMigrations,
+  readModuleSecrets,
   RESERVED_MODULE_IDS,
+  RESERVED_SECRET_IDS,
+  RESERVED_SECRET_PREFIXES,
   SIGNED_IN,
   validateModules,
   type HousekeyModule,
@@ -63,9 +66,12 @@ export {
   type ModulePermission,
   type ModulePerson,
   type ModuleRouter,
+  type ModuleSecret,
+  type ModuleSecrets,
   type ModuleSummary,
   type RegisteredModule,
   type RouteOptions,
+  type SecretSource,
 } from './modules';
 export { isInAppBrowser } from './pages';
 export * from './schema';

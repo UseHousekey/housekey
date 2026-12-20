@@ -2,5 +2,6 @@
 import { startNodeServer } from '@housekey/node';
 import { notes } from '@housekey/example-notes-module';
 import { apps } from './generated/registry';
+import { probe, unconfigured } from './probe-modules';
 
-await startNodeServer({ apps, modules: [notes] });
+await startNodeServer({ apps, modules: [notes, probe, unconfigured] });

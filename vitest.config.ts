@@ -19,7 +19,8 @@ export default defineConfig({
         },
       },
       {
-        plugins: [cloudflareTest({ wrangler: { configPath: './test/wrangler.jsonc' } })],
+        // test/wrangler.jsonc must equal the deploy configuration, so the test module's secret is set here.
+        plugins: [cloudflareTest({ wrangler: { configPath: './test/wrangler.jsonc' }, miniflare: { bindings: { PROBE_TOKEN: 'probe-token-for-tests' } } })],
         resolve: { alias: { ...testSupport, ...testDb('db-d1.ts') } },
         test: {
           name: 'workers',

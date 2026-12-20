@@ -477,6 +477,7 @@ describe('module routes', () => {
           { id: 'test.read', label: 'Read', description: 'Read things' },
           { id: 'test.write', label: 'test.write', description: 'Write things' },
         ],
+        secrets: [],
       },
     ]);
     expect(state.permissions).toEqual(expect.arrayContaining(['admin', 'test.read', 'test.write']));

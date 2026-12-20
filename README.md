@@ -122,7 +122,7 @@ Good to know:
 - **Your data** is in the Docker volume `housekey_housekey-data` (the file `housekey.db`). Keep it on the machine's own disk: a named volume, as in the example, not a network share (NFS, SMB), where SQLite's locking is unreliable.
 - **One container per database.** Don't run two Housekey containers on the same volume.
 - **Housekey's port stays private.** The example doesn't publish port 8787; only Caddy can reach it. Don't add a `ports:` entry for `housekey`: Housekey doesn't check the `Host` header and trusts Caddy to handle HTTPS.
-- **`TRUSTED_PROXIES`** tells Housekey which address may report a visitor's real address (rate limits count per visitor). The example gives Caddy the fixed address `10.83.47.2` on a small network of its own and trusts exactly that. If `docker compose up` says the address pool overlaps with another network, set `HOUSEKEY_NETWORK` in `.env` to three other numbers, without a trailing dot or `/29`, for example `HOUSEKEY_NETWORK=10.201.7`. Never trust a whole range such as `172.16.0.0/12`: it includes Docker's own gateway, and any process on the machine could then pretend to be any visitor.
+- **`TRUSTED_PROXIES`** tells Housekey which address may report a visitor's real address (rate limits count per visitor, and modules see it as the client IP). The example gives Caddy the fixed address `10.83.47.2` on a small network of its own and trusts exactly that. If `docker compose up` says the address pool overlaps with another network, set `HOUSEKEY_NETWORK` in `.env` to three other numbers, without a trailing dot or `/29`, for example `HOUSEKEY_NETWORK=10.201.7`. Never trust a whole range such as `172.16.0.0/12`: it includes Docker's own gateway, and any process on the machine could then pretend to be any visitor.
 - **Docker Desktop** (Windows, macOS) hides visitors' addresses from Caddy, so there everyone shares one rate-limit counter. On Linux each visitor is counted separately, except visitors who connect over IPv6: they share one counter.
 - **Works outside, not at home?** Many routers can't reach their own public address from inside the home network. Turn on NAT loopback (hairpin NAT) in the router, or add a local DNS entry that points the domain at the machine's LAN address.
 - **Health check:** the image checks `GET /api/hk/health` every 30 seconds, and `docker compose ps` shows `healthy`. It answers 503 when the database can't be prepared, for example after a failed update. Uptime monitors can use the same address; it reveals nothing about your household.
@@ -165,7 +165,7 @@ Database changes are applied automatically when the new container starts. The tw
 | Variable | Meaning |
 |---|---|
 | `PUBLIC_ORIGIN` | Required. The address people open, such as `https://family.example.com`. Housekey builds every URL from it, whatever the proxy sends. |
-| `TRUSTED_PROXIES` | The proxy's address (or a small range), for example `127.0.0.1` when the proxy runs on the same machine. Only requests from there have their `X-Forwarded-For` header read. Without it, every visitor shares one rate-limit counter; with too broad a range, anyone who can reach Housekey directly can pretend to be any visitor. |
+| `TRUSTED_PROXIES` | The proxy's address (or a small range), for example `127.0.0.1` when the proxy runs on the same machine. Only requests from there have their `X-Forwarded-For` header read. Without it, every visitor shares one rate-limit counter; with too broad a range, anyone who can reach Housekey directly can pretend to be any visitor, for rate limits and modules' client IP. |
 | `HOST` | The address to listen on. Default: every interface. Use `127.0.0.1` when the proxy runs on the same machine, so Housekey isn't reachable from the network directly. |
 | `PORT` | Default `8787`. |
 | `DATABASE_PATH` | Default `/data/housekey.db` (the Docker location); set your own path outside Docker. The folder is created if missing. One running server per file. |
@@ -233,6 +233,8 @@ These files and folders belong to your instance; everything else is the framewor
 - `apps/<name>`: your apps, one npm workspace each (every workspace there with a `build` script is built by `npm run build`);
 - `modules/<name>`: your modules, one npm workspace each, with tests in `modules/<name>/test`;
 - `.dev.vars`: local settings such as `SETUP_CODE` (not committed).
+
+Modules that need an access token or another secret value declare it, and you set it as a Worker secret (`npx wrangler secret put LIGHT_HA_TOKEN`) or, with Docker or Node, as an environment variable; the admin section shows which ones are set. See [Secrets](docs/module-contract.md#secrets) in the module contract.
 
 Run `npm install` after adding a workspace, and commit the updated `package-lock.json`: the deploy build installs exactly what the lockfile lists. Out of the box the instance runs the example notes app and module. To drop them, remove `notes` from `src/worker.ts` and `src/server.ts` and its entry from `housekey.apps.json` (and `@housekey/example-notes-module` from `dependencies` in `package.json`); keep the `examples/` folder, because the framework's own tests use it. See the [app contract](docs/app-contract.md) and the [module contract](docs/module-contract.md).
 

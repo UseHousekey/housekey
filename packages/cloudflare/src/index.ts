@@ -53,11 +53,18 @@ export function plainHttpResponse(request: Request): Response | null {
   return new Response(null, { status: 308, headers: { Location: url.href, 'Cache-Control': 'no-store' } });
 }
 
+/** A variable or secret of the Worker's environment; bindings (objects) don't count. */
+function stringVar(env: CloudflareEnv, name: string): string | undefined {
+  const value: unknown = (env as unknown as Record<string, unknown>)[name];
+  return Object.hasOwn(env, name) && typeof value === 'string' ? value : undefined;
+}
+
 /**
  * Creates the Worker entry. Modules are checked right away, so a broken module stops the Worker
  * at startup. The core instance is built lazily on the first request of an isolate (the core then
- * runs pending migrations itself). Plain HTTP is redirected to HTTPS first. Per request it passes the client IP from `CF-Connecting-IP` and
- * `ctx.waitUntil`.
+ * runs pending migrations itself), with module secrets read from the Worker's environment (secrets and
+ * variables are fixed per deployment). Plain HTTP is redirected to HTTPS first. Per request it passes the
+ * client IP from `CF-Connecting-IP` and `ctx.waitUntil`.
  */
 export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler<CloudflareEnv> {
   validateModules(options.modules ?? []);
@@ -71,7 +78,7 @@ export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler
         ...options,
         db: d1Db(env.DB),
         assets: { fetch: (req) => env.ASSETS.fetch(req) },
-        config: { locale: env.LOCALE, setupCode: env.SETUP_CODE },
+        config: { locale: env.LOCALE, setupCode: env.SETUP_CODE, secrets: (id) => stringVar(env, id) },
       });
       return app.fetch(request, {
         platform: {

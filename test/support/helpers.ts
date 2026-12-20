@@ -52,6 +52,7 @@ export interface TestCore {
   app: HousekeyApp;
   svc: ServiceContext;
   clock: TestClock;
+  /** Sends a request; the client IP is `203.0.113.7` unless `platform.clientIp` says otherwise (`null`: unknown). */
   request(path: string, init?: RequestInit, platform?: { clientIp?: string | null }): Promise<Response>;
 }
 
@@ -65,6 +66,8 @@ export interface MakeCoreOptions {
   setupCode?: string;
   setupCodeSource?: 'cloudflare' | 'server-output';
   modules?: readonly HousekeyModule[];
+  /** The environment module secrets are read from, by variable name; nothing is set by default. */
+  secrets?: Record<string, string>;
   /** Reuse a database (and clock) instead of a fresh one, e.g. to model a second isolate. */
   shared?: Pick<TestCore, 'svc' | 'clock'>;
 }
@@ -83,7 +86,12 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
         return body === undefined ? new Response('asset-fallback', { status: 404 }) : new Response(body, { status: 200 });
       },
     },
-    config: { locale: options.locale ?? 'en', setupCode: options.setupCode, setupCodeSource: options.setupCodeSource },
+    config: {
+      locale: options.locale ?? 'en',
+      setupCode: options.setupCode,
+      setupCodeSource: options.setupCodeSource,
+      secrets: (id) => (options.secrets && Object.hasOwn(options.secrets, id) ? options.secrets[id] : undefined),
+    },
     apps: options.apps ?? [],
     modules: options.modules ?? [],
   });

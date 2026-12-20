@@ -215,6 +215,7 @@ export interface ModuleSummary {
   id: string;
   name: string;
   permissions: { id: string; label: string; description: string }[];
+  secrets: { id: string; description: string; set: boolean }[];
 }
 
 export interface PersonSummary {

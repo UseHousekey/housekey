@@ -10,7 +10,7 @@ import { openDatabase, sqliteDb } from './db';
 
 /** Core options other than the ones the adapter builds from the environment; passed through as is. */
 export interface CreateNodeServerOptions extends Omit<HousekeyOptions, 'db' | 'assets' | 'config'> {
-  /** Where the configuration is read from; defaults to `process.env`. */
+  /** Where the configuration and module secrets are read from; defaults to `process.env`. */
   env?: NodeEnv;
 }
 
@@ -63,7 +63,8 @@ function warnOncePer(limit: number): (key: string, message: string) => void {
 /**
  * Creates the Node server. Reads and checks the configuration (see `readConfig`), opens the
  * database and reads the static files' `_headers` right away, so a bad setting stops the process
- * at startup with an explanation. The core runs its pending migrations before the first request.
+ * at startup with an explanation. Module secrets are read from the environment once, here, so a
+ * changed value needs a restart. The core runs its pending migrations before the first request.
  * Every request URL is rebuilt from `PUBLIC_ORIGIN`; the client address is the socket peer, or the
  * forwarded address when the peer is a trusted proxy.
  */
@@ -77,17 +78,17 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
     ...coreOptions,
     db: sqliteDb(database),
     assets,
-    config: { locale: config.locale, setupCode: config.setupCode, setupCodeSource: 'server-output' },
+    config: { locale: config.locale, setupCode: config.setupCode, setupCodeSource: 'server-output', secrets: (id) => (Object.hasOwn(env, id) ? env[id] : undefined) },
   });
 
   if (!config.insecureLocal && !config.trustedProxies) {
     console.warn(
-      'housekey: TRUSTED_PROXIES is not set, so rate limits treat every visitor as the address of your reverse proxy; set it to your reverse proxy\'s address',
+      'housekey: TRUSTED_PROXIES is not set, so rate limits and modules\' client IP treat every visitor as the address of your reverse proxy; set it to your reverse proxy\'s address',
     );
   }
   for (const entry of config.trustedProxies?.catchAll ?? []) {
     console.warn(
-      `housekey: TRUSTED_PROXIES contains ${entry}, which trusts every address; anyone who reaches this port directly can choose their own address for rate limits`,
+      `housekey: TRUSTED_PROXIES contains ${entry}, which trusts every address; anyone who reaches this port directly can choose their own address for rate limits and modules' client IP`,
     );
   }
   const warnForwarded = warnOncePer(WARN_LIMIT);

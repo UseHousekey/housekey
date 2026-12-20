@@ -12,6 +12,7 @@ export type ErrorCode =
   | 'rate_limited'
   | 'single_admin'
   | 'setup_required'
+  | 'module_unconfigured'
   | 'internal';
 
 export const ERROR_STATUS: Record<ErrorCode, number> = {
@@ -28,6 +29,7 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   rate_limited: 429,
   single_admin: 409,
   setup_required: 503,
+  module_unconfigured: 503,
   internal: 500,
 };
 

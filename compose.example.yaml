@@ -18,6 +18,9 @@ services:
       # Optional: a random code of 16 or more letters and digits (Compose changes a `$` in .env
       # values). Empty: Housekey generates one and prints it in `docker compose logs housekey`.
       SETUP_CODE: ${SETUP_CODE:-}
+      # Secrets your modules declare (see Secrets in docs/module-contract.md): add a line like the one
+      # below and put the value in .env in single quotes, LIGHT_HA_TOKEN='…', so Compose leaves a $ in it alone.
+      # LIGHT_HA_TOKEN: ${LIGHT_HA_TOKEN}
     volumes:
       - housekey-data:/data
     # Housekey writes only to /data; SQLite may use /tmp for temporary files.

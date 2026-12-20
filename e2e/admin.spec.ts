@@ -2,7 +2,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { ADMIN_PERSIST_DIR, freePort, querySql, startServer, stopProcessTree, waitForServer } from './server';
+import { ADMIN_PERSIST_DIR, freePort, PROBE_TOKEN, querySql, startServer, stopProcessTree, waitForServer } from './server';
 
 // This flow starts from an empty database, so it runs against its own server instance.
 let server: ChildProcess | null = null;
@@ -96,7 +96,31 @@ test('fresh install: setup, admin, invite, join, view-as and revoke', async ({ b
   await admin.getByRole('button', { name: 'Confirm with passkey' }).click();
   await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
 
+  // An installed app has no browser back button: the admin section links back to the app, on a phone too.
+  const backToApp = admin.getByRole('link', { name: 'Back to app' });
+  await admin.setViewportSize({ width: 390, height: 844 });
+  await expect(backToApp).toBeInViewport();
+  expect((await backToApp.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+  await admin.setViewportSize({ width: 1280, height: 720 });
+  await expect(backToApp).toBeInViewport();
+  await backToApp.click();
+  await expect(admin.locator('#greeting')).toHaveText('Hello Alice');
+  await expect(admin).toHaveURL(`${baseUrl}/apps/hello/`);
+  await admin.goto(`${baseUrl}/admin/`);
+  // The step-up screen offers the way back as well.
+  await expect(backToApp).toBeVisible();
+  await admin.getByRole('button', { name: 'Confirm with passkey' }).click();
+  await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+
+  // A module whose secret is set answers; one whose secret is missing answers 503, and the admin sees which.
+  const statuses = await admin.evaluate(async () => [(await fetch('/api/probe')).status, (await fetch('/api/unconfigured')).status]);
+  expect(statuses).toEqual([200, 503]);
+
   await admin.getByRole('link', { name: 'Roles' }).click();
+  const secrets = section(admin, 'Module secrets');
+  await expect(secrets.locator('[data-secret="PROBE_TOKEN"] .tag')).toHaveText('set');
+  await expect(secrets.locator('[data-secret="UNCONFIGURED_TOKEN"] .tag')).toHaveText('not set');
+  expect(await secrets.textContent()).not.toContain(PROBE_TOKEN);
   // A route change moves focus to the new heading and updates the title and the current link.
   await expect(admin).toHaveTitle('Roles · Housekey admin');
   await expect(admin.getByRole('link', { name: 'Roles' })).toHaveAttribute('aria-current', 'page');

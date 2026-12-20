@@ -131,6 +131,7 @@ All API errors are JSON: `{ "error": "<code>", "reason"?: "<detail code>", "mess
 | `invalid_body` | 400 | Malformed JSON or an invalid value (see `message`) |
 | `rate_limited` | 429 | Too many attempts; see `Retry-After` |
 | `setup_required` | 503 | The instance isn't set up yet |
+| `module_unconfigured` | 503 | The module behind this API is missing a secret on the server; the admin section shows which under Roles. Other APIs keep working |
 | `internal` | 500 | Server error |
 
 Modules may return their own codes.

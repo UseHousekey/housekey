@@ -101,6 +101,17 @@ code {
   font-weight: 700;
 }
 
+.back-to-app {
+  display: inline-block;
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0;
+}
+
+.back-to-app::before {
+  content: '\2190\00a0';
+  content: '\2190\00a0' / '';
+}
+
 .sidebar nav {
   display: flex;
   flex-wrap: wrap;
@@ -445,6 +456,20 @@ label.permission .description {
   display: block;
 }
 
+.secrets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.secrets li + li {
+  margin-top: 0.5rem;
+}
+
+.secrets .description {
+  display: block;
+}
+
 .tag {
   margin-left: 0.5rem;
   padding: 0 0.4rem;
@@ -475,6 +500,10 @@ label.permission .description {
 
   .brand {
     margin: 0;
+  }
+
+  .sidebar .back-to-app {
+    margin: 0 0 0 auto;
   }
 
   .sidebar .signed-in {
