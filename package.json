@@ -39,7 +39,8 @@
     "e2e:cloudflare": "playwright test",
     "e2e:node": "playwright test --config playwright.node.config.ts",
     "db:generate": "drizzle-kit generate --config packages/core/drizzle.config.ts && node scripts/bundle-migrations.mjs",
-    "seed:local": "housekey-build seed"
+    "seed:local": "housekey-build seed",
+    "release:version": "node scripts/release.mjs version"
   },
   "dependencies": {
     "@housekey/client": "file:packages/client",

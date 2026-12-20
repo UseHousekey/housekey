@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to the Housekey packages (`@housekey/*` on npm) are listed here. All packages share one version number and are released together, so this file covers all of them.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a new minor version (0.x.0) may contain breaking changes; a patch version (0.x.y) never does. A version that needs something from you, beyond installing it, says so under **What you need to do**.
+
+## [Unreleased]
+
+The first release.
+
+### Added
+
+- **One app for the whole household.** An instance serves an app on your own domain, and the app adapts to the person who is signed in: their name, their permissions and their own settings. An instance can also serve several apps, with the admin choosing who gets which.
+- **Sign-in without passwords.** Family members join with a single-use invite link and stay signed in on that device for 400 days, renewed while in use. On iPhone, a short pairing code moves the sign-in into the installed home-screen app.
+- **Admin section** with passkeys: people, invites, devices, roles and permissions, per-person settings, an audit log and "view as" to see the app as someone else, read-only. Every admin action needs a recent passkey confirmation.
+- **Apps** are folders of static files (plain HTML, Vite, Blazor WebAssembly, ...) with a standard web app manifest, so they install to the home screen with their own name, icon and colours. They can bring their own invite and welcome pages.
+- **Modules** add API routes, database tables, permissions and secrets in TypeScript. Their database migrations are checked by the build and applied automatically after an update. A module can also run as its own service in any language (a remote module), reached through a signed, short-lived token.
+- **Works offline**: a service worker keeps apps available without a connection.
+- **Two ways to run it**: on the Cloudflare free plan (Workers, static assets and D1) or on your own machine with Node and a SQLite file, for example with Docker. The same core runs on both.
+- **English and Dutch** interface texts.
+- **Packages**:
+  - `@housekey/core`: the framework, independent of where it runs.
+  - `@housekey/cloudflare` and `@housekey/node`: run the core on Cloudflare Workers or on Node.
+  - `@housekey/build`: the `housekey-build` command, which checks apps and modules, assembles the static files and bundles the Node server.
+  - `@housekey/client`: the JavaScript toolkit for apps.
+  - `@housekey/admin-ui`: the admin section.
+  - `@housekey/testing`: helpers for testing a module on Node with an in-memory SQLite database.
+
+[unreleased]: https://github.com/UseHousekey/housekey/commits/main

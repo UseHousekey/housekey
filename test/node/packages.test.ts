@@ -120,14 +120,14 @@ describe('published packages', () => {
     it('has the same version as the others, and depends on them at exactly that version', () => {
       const { version } = manifest('core');
       expect(pkg.version).toBe(version);
-      expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
       for (const dependencies of [pkg.dependencies, pkg.devDependencies, pkg.peerDependencies]) {
         for (const [name, range] of Object.entries(dependencies ?? {})) if (name.startsWith('@housekey/')) expect(range, name).toBe(version);
       }
     });
 
-    it('pins its dependencies, at one version across all packages', () => {
-      for (const [name, range] of Object.entries(pkg.dependencies ?? {})) {
+    it('pins its other dependencies, at one version across all packages', () => {
+      for (const [name, range] of Object.entries(pkg.dependencies ?? {}).filter(([dep]) => !dep.startsWith('@housekey/'))) {
         expect(range, name).toMatch(/^\d+\.\d+\.\d+$/);
         for (const other of PACKAGES.map(manifest)) expect([undefined, range], `${name} in ${other.name}`).toContain(other.dependencies?.[name]);
       }

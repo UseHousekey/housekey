@@ -563,7 +563,8 @@ For household-wide data (a shared shopping list), drop the `person_id` filter an
 - Not checked: what a statement reads (sub-selects on other modules' tables), the statements inside a trigger body, and anything the module does through `db` at runtime.
 - Migrations run automatically after the framework's own, each atomically, recorded as `<id>/<migration id>` (for example `notes/0001_init`). They are forward-only: never edit or remove an applied migration.
 - **A failing migration stops the instance**: every request answers 500 until a fixed release is deployed. Migrations that depend on existing data (copying, converting, adding a `UNIQUE` index) can fail on real data that your test data doesn't have: test them against a copy (`wrangler d1 export` gives you one).
-- **Stay compatible with the previous release.** During a deploy, old and new code briefly run against the same database. Add columns and tables first; drop or rename only in a later release, once no running code uses them.
+- **Stay compatible with the previous release.** During a deploy, old and new code briefly run against the same database. Add columns and tables first; drop or rename only in a later release, once no running code uses them, and make new columns nullable or give them a default. Make every change to existing rows in a migration, not in code that fixes them later. Add no new constraints, unique indexes, triggers or restricting foreign keys on data your previous release writes, and let new code handle rows without the new values: the previous release, or an owner who goes back to it, keeps writing such rows. Then owners can skip versions of your module and go back one version, as described for the framework under [Migrations](architecture.md#migrations).
+- Removing a module from an instance leaves its tables and its recorded migrations in place; adding it again continues where it was.
 
 ### Writing migrations with drizzle-kit
 

@@ -10,7 +10,7 @@ import {
   type HkDb,
   type Migration,
 } from '@housekey/core/internal';
-import { emptyDb, execute, queryRows } from '../../testing/src/helpers';
+import { cookieHeader, emptyDb, execute, joinAs, makeCore, queryRows } from '../../testing/src/helpers';
 
 const testMigration: Migration = {
   id: 'test/0001_counter',
@@ -154,6 +154,79 @@ describe('migrate', () => {
     expect((error as MigrationError).migrationId).toBe('test/0002_broken');
     expect(await appliedIds()).toEqual(coreMigrations.map((m) => m.id));
     expect(await tableNames()).not.toContain('test_half');
+  });
+});
+
+/**
+ * An instance's database across releases. The framework's migrations come first, then each module's,
+ * all recorded by id, so it never matters which release, or which module version, added one.
+ */
+describe('migrations across releases', () => {
+  const nextRelease: Migration = { id: 'test/0002_next', sql: 'ALTER TABLE test_counter ADD extra TEXT;' };
+  const releaseAfter: Migration = {
+    id: 'test/0003_after',
+    sql: 'CREATE TABLE test_other (id INTEGER PRIMARY KEY);\n--> statement-breakpoint\nUPDATE test_counter SET extra = \'filled\';',
+  };
+  const history = [...coreMigrations, testMigration, nextRelease, releaseAfter];
+
+  it('upgrade from any earlier release in one run, also when releases are skipped', async () => {
+    for (let installed = 1; installed < history.length; installed++) {
+      const db = await emptyDb();
+      await migrate(db, history.slice(0, installed));
+      await migrate(db, history);
+      expect(await appliedIds(), `from ${installed} migrations`).toEqual(history.map((m) => m.id).sort());
+      expect(await queryRows('SELECT note, extra FROM test_counter')).toEqual([{ note: 'applied', extra: 'filled' }]);
+    }
+  });
+
+  it('leave a newer database as it is when an older release starts, and do not repeat anything when the newer one returns', async () => {
+    const db = await emptyDb();
+    await migrate(db, history);
+    await execute('INSERT INTO test_other (id) VALUES (7)');
+
+    await expect(migrate(db, history.slice(0, -2))).resolves.toBeUndefined();
+    expect(await appliedIds()).toEqual(history.map((m) => m.id).sort());
+    expect(await tableNames()).toContain('test_other');
+
+    await migrate(db, history);
+    expect(await queryRows('SELECT note, extra FROM test_counter')).toEqual([{ note: 'applied', extra: 'filled' }]);
+    expect(await queryRows('SELECT id FROM test_other')).toEqual([{ id: 7 }]);
+  });
+
+  it('track module migrations per module, whatever the framework release', async () => {
+    const notes1: Migration = { id: 'notes/0001_init', sql: 'CREATE TABLE notes_note (id INTEGER PRIMARY KEY, text TEXT NOT NULL);' };
+    const notes2: Migration = { id: 'notes/0002_pinned', sql: 'ALTER TABLE notes_note ADD pinned INTEGER;' };
+    const lists1: Migration = { id: 'lists/0001_init', sql: 'CREATE TABLE lists_list (id INTEGER PRIMARY KEY);' };
+    const frameworkLater: Migration = { id: 'hk/9999_later', sql: 'CREATE TABLE hk_later_test (id INTEGER PRIMARY KEY);' };
+    const db = await emptyDb();
+    await migrate(db, [...coreMigrations, notes1]);
+    await execute("INSERT INTO notes_note (text) VALUES ('milk')");
+
+    await migrate(db, [...coreMigrations, frameworkLater, notes1, notes2, lists1]);
+    expect(await appliedIds()).toEqual([...coreMigrations.map((m) => m.id), frameworkLater.id, notes1.id, notes2.id, lists1.id].sort());
+
+    await migrate(db, [...coreMigrations, frameworkLater, lists1]);
+    await migrate(db, [...coreMigrations, frameworkLater, notes1, notes2, lists1]);
+    expect(await queryRows('SELECT text, pinned FROM notes_note')).toEqual([{ text: 'milk', pinned: null }]);
+  });
+
+  it('let the current release run on a database one release ahead that only added tables and nullable columns', async () => {
+    const core = await makeCore();
+    const ahead: Migration = {
+      id: 'hk/9999_ahead',
+      sql: [
+        'ALTER TABLE hk_person ADD nickname TEXT;',
+        'ALTER TABLE hk_session ADD device_note TEXT;',
+        'CREATE TABLE hk_ahead_test (id TEXT PRIMARY KEY NOT NULL, person_id TEXT REFERENCES hk_person(id));',
+      ].join('\n--> statement-breakpoint\n'),
+    };
+    await migrate(core.db, [...coreMigrations, ahead]);
+
+    const alice = await joinAs(core, 'Alice');
+    const me = await core.request('/api/me', { headers: cookieHeader(alice.token) });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ person: { name: 'Alice' } });
+    expect(await appliedIds()).toContain(ahead.id);
   });
 });
 

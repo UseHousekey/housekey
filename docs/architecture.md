@@ -139,7 +139,16 @@ Migrations run automatically on the first request in each Worker instance, and o
 
 - Framework migrations are generated from the schema and shipped inside the Worker. Module migrations follow.
 - Each migration is applied atomically together with its record in `hk_migrations`. If two instances race, one wins and the other moves on.
-- Migrations are forward-only and must stay compatible with the previous release, because old and new code briefly run side by side during a deploy (add first, remove in a later release).
+- Migrations are forward-only and must stay compatible with the previous release, because old and new code briefly run side by side during a deploy (add first, remove in a later release; new columns are nullable or have a default).
+- Framework migrations ship in `@housekey/core`. All `@housekey` packages share one version and require each other at exactly that version, so an instance's framework schema always belongs to one release.
+- Every change to existing data is made by a migration, never by code that fixes rows later. So whatever path an instance takes through the releases, it ends up with the same schema. Migrations add no new constraints, unique indexes, triggers or restricting foreign keys on data the previous release writes, and new code handles rows without the new values.
+
+What this promises when updating:
+
+- **Skipping releases** (from 0.1 straight to 0.4) is supported. All migrations that are not recorded yet run in order on the first start. Compatibility during the deploy itself is only promised with the previous release: on Cloudflare, where old and new Workers overlap for a few seconds, requests that the old code still serves in that time can fail if a release in between removed something it uses. The Node server is replaced, not overlapped, so there this doesn't arise. A release that must not be skipped says so in `CHANGELOG.md` under **What you need to do**.
+- **Going back one release** (reverting an update, starting an older image) is supported. The older code ignores migrations it doesn't know: they stay applied and recorded, nothing is undone, and when the newer release comes back nothing runs twice. Because each release is compatible with the one before, the older code works on the newer schema. Data that the newer release keeps in its new columns or tables is left alone by the older code, so it can be out of date when you update again. Going back past a release that fixed a security problem (a `Security` entry in `CHANGELOG.md`) brings that problem back, and protections that the newer release keeps in new columns or tables are not enforced by the older code.
+- **Going back more than one release** is not supported: a newer migration may have removed something the older code needs. Restore the backup made before the update instead (on Cloudflare, D1 Time Travel restores the database to a point in time).
+- **Modules** keep their own versions. Their migrations are recorded per module (`notes/0001_init`), so it doesn't matter which Housekey release was running when a module added one, and a module that is removed and added again continues where it was. The same rules apply to each module's own releases: forward-only, compatible with the module's previous release. The framework tables a module may use (`hk_person`'s `id`, `name` and `disabledAt`) stay stable across releases.
 
 ## Adapters
 
