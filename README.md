@@ -100,7 +100,7 @@ You need:
 
 - a machine that is always on, with [Docker](https://docs.docker.com/get-docker/) and Docker Compose 2.23 or later (check with `docker compose version`), and git;
 - a domain name, for example `family.example.com`, whose DNS points at your public IPv4 address. If that address changes now and then, use a dynamic DNS service for the domain. Some internet providers share one address between customers (CGNAT); port forwarding is then impossible, so use the Cloudflare quick start;
-- ports 80 and 443 reaching the machine (on a home network: forwarded in your router). Caddy needs both to get the certificate. They must also be free on the machine. If something else uses them (often a NAS's own web interface), set `HTTP_PORT=8080` and `HTTPS_PORT=8443` in `.env` and forward your router's ports 80 and 443 to those. `docker compose logs caddy` shows certificate problems.
+- ports 80 and 443 reaching the machine (on a home network: forwarded in your router). Caddy needs both to get the certificate. They must also be free on the machine. If something else uses them (often a NAS's own web interface), set `HTTP_PORT=8080` and `HTTPS_PORT=8443` in `.env` and forward your router's ports 80 and 443 to those. If only one is taken, change only its variable: on Windows port 80 is often held by the system itself (`http.sys`), so with 443 free set just `HTTP_PORT=8080` and forward the router's port 80 to 8080. `docker compose logs caddy` shows certificate problems.
 
 Housekey only works over HTTPS with a certificate every phone trusts; passkeys and the installed app depend on it. A plain `http://192.168.x.x` address on your home network won't work. If you don't want to open ports, use the Cloudflare quick start above instead.
 
@@ -235,7 +235,7 @@ These files and folders belong to your instance; everything else is the framewor
 - `src/worker.ts` (Cloudflare) and `src/server.ts` (Node): the modules to load, the same list in both;
 - `housekey.apps.json`: the app folder to include (usually one);
 - `apps/<name>`: your apps, one npm workspace each (every workspace there with a `build` script is built by `npm run build`);
-- `modules/<name>`: your modules, one npm workspace each, with tests in `modules/<name>/test`;
+- `modules/<name>`: your modules, one npm workspace each, with tests in `modules/<name>/test`; a remote module (below) can instead be a single file such as `modules/lights.ts`;
 - `.dev.vars`: local settings such as `SETUP_CODE` (not committed).
 
 Modules that need an access token or another secret value declare it, and you set it as a Worker secret (`npx wrangler secret put LIGHT_HA_TOKEN`) or, with Docker or Node, as an environment variable; the admin section shows which ones are set. See [Secrets](docs/module-contract.md#secrets) in the module contract.

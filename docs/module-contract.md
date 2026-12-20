@@ -1,6 +1,6 @@
 # Module contract
 
-A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects passed to the framework in your instance's `src/worker.ts` (Cloudflare) and `src/server.ts` (Node), which load the same list. Your own modules go in `modules/<name>`, one npm workspace each. The repository ships one example module, `examples/modules/notes`. A module can also live in a separate service, in any language, behind Housekey's permission checks: see [Remote modules](#remote-modules).
+A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects passed to the framework in your instance's `src/worker.ts` (Cloudflare) and `src/server.ts` (Node), which load the same list. Your own modules go in `modules/<name>`, one npm workspace each; a remote module, which is only a declaration, can instead be a single file such as `modules/lights.ts`. The repository ships one example module, `examples/modules/notes`. A module can also live in a separate service, in any language, behind Housekey's permission checks: see [Remote modules](#remote-modules).
 
 ## Trust model
 
@@ -152,10 +152,10 @@ The Node server reads module secrets from its environment variables when it star
 
   ```yaml
       environment:
-        LIGHT_HA_TOKEN: ${LIGHT_HA_TOKEN}
+        LIGHT_HA_TOKEN: ${LIGHT_HA_TOKEN:-}
   ```
 
-  and in `.env`: `LIGHT_HA_TOKEN='…'` (single quotes: without them Compose treats a `$` in the value as a variable and silently cuts it off). Compose uses `.env` only to fill in the `${…}` placeholders in `compose.yaml`; a value reaches the container only through `environment:` (or an `env_file:` entry). Keep `.env` out of version control and readable only by you (`chmod 600 .env`). `compose.example.yaml` has a commented line to copy.
+  and in `.env`: `LIGHT_HA_TOKEN='…'` (single quotes: without them Compose treats a `$` in the value as a variable and silently cuts it off). The `:-` passes an empty value without a warning while `.env` doesn't have the secret yet; an empty secret counts as not set, so the admin section shows "not set" and the module answers 503 until you add it and run `docker compose up -d` again. Compose uses `.env` only to fill in the `${…}` placeholders in `compose.yaml`; a value reaches the container only through `environment:` (or an `env_file:` entry). Keep `.env` out of version control and readable only by you (`chmod 600 .env`). `compose.example.yaml` has a commented line to copy.
 - **systemd:** `Environment=LIGHT_HA_TOKEN=…` in the service unit, or better `EnvironmentFile=/etc/housekey/secrets.env` with a file only root can read.
 - **By hand:** set the variable in the shell that starts the server, or keep them in a file outside the repository and start the server with `node --env-file=/etc/housekey/secrets.env --disable-warning=ExperimentalWarning dist/server/server.mjs`.
 
@@ -218,7 +218,7 @@ A remote module is a module whose routes run in a separate service: written in a
 
 ### Declaring one
 
-Remote modules go in the same `modules` list, in both `src/worker.ts` and `src/server.ts`. Declare it once, for example in `modules/lights.ts`, and import it in both entry files. With a `{ binding }` target, the Node entry spreads the same options with a URL target.
+Remote modules go in the same `modules` list, in both `src/worker.ts` and `src/server.ts`. Declare it once, for example in a single file `modules/lights.ts` (it needs no workspace of its own: it has no dependencies besides `@housekey/core`, no tables and no tests), and import it in both entry files with a relative path (`../modules/lights`). With a `{ binding }` target, the Node entry spreads the same options with a URL target.
 
 ```ts
 import { remoteModule } from '@housekey/core';
@@ -251,7 +251,7 @@ export default createWorker({ apps, modules: [notes, lights] });
 ### What is forwarded
 
 - The method (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`; others get 404), the rest of the path after `/api/<id>`, the query string, and the body.
-- Only these headers from the browser: `Accept`, `Accept-Language`, `Content-Type`, `Content-Language`, `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since`, `If-Range`, `Range` and `User-Agent`. Cookies, `Authorization`, `X-Forwarded-*`, `Forwarded`, `CF-*`, Housekey's own `X-HK-*` headers and anything else are never forwarded, so the service can trust no header except the token. Put other data in the query or the body. The HTTP client adds its own transport headers (`Host`, `Accept-Encoding`, `Connection`, and `CF-Worker` on Cloudflare).
+- Only these headers from the browser: `Accept`, `Accept-Language`, `Content-Type`, `Content-Language`, `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since`, `If-Range`, `Range` and `User-Agent`. Cookies, `Authorization`, `X-Forwarded-*`, `Forwarded`, `CF-*`, Housekey's own `X-HK-*` headers and anything else are never forwarded, so the service can trust no header except the token. Put other data in the query or the body. The HTTP client adds its own transport headers (`Host`, `Accept-Encoding` and `Connection`, plus `CF-Worker` on Cloudflare and `Sec-Fetch-Mode` on Node).
 - `Authorization: Bearer <token>`, Housekey's token.
 - Paths that could leave the target's base path are refused with 404 and never forwarded: dot segments (also percent-encoded), encoded slashes and backslashes (`%2F`, `%5C`), backslashes, empty segments (`//`), segments made only of dots once a `;…` part is removed (`..;`), and double-encoded `%252e`, `%252f`, `%255c`.
 - Redirects are never followed.
@@ -454,7 +454,7 @@ The timeout covers the time until the service's response headers arrive; the bod
 
 ### On Docker Compose
 
-A service next to Housekey in the Compose file runs as another service on the `web` network, with a **fixed** address. Without one it can take Caddy's `.2`, which `TRUSTED_PROXIES` trusts, and could then choose its own client IP. Give it no `ports:`, so only Housekey reaches it:
+A service next to Housekey in the Compose file runs as another service on the `web` network, with a **fixed** address. Without one it can take Caddy's `.2`, which `TRUSTED_PROXIES` trusts, and could then choose its own client IP. Give it no `ports:`, so only Housekey reaches it. Add it under `services:` in your `compose.yaml`, next to `housekey` and `caddy`:
 
 ```yaml
   hello:
@@ -465,6 +465,7 @@ A service next to Housekey in the Compose file runs as another service on the `w
     networks: { web: { ipv4_address: "${HOUSEKEY_NETWORK:-10.83.47}.4" } }
 ```
 
+- The network is a `/29`, with room for three more services after Caddy (`.2`) and Housekey (`.3`): `.4`, `.5` and `.6`. For more, change `/29` to `/28` under `networks:` in `compose.yaml` (`.4` to `.14`); Caddy keeps `.2`, so `TRUSTED_PROXIES` stays the same. Run `docker compose down` and `docker compose up -d` to recreate the network; your data stays in its volumes.
 - The module uses `target: { secret: 'HELLO_URL' }, allowHttp: true`, with `HELLO_URL: http://hello:8790` under the `housekey` service's `environment:`. Inside a container, `localhost` is the container itself.
 - `HOUSEKEY_ORIGIN` is the same address as `PUBLIC_ORIGIN` (the tokens' `iss`); `JWKS_URL` lets the service fetch the keys inside the network.
 - A service on the Docker host instead: `http://host.docker.internal:8790` (Docker Desktop; on Linux add `extra_hosts: ["host.docker.internal:host-gateway"]` to the `housekey` service), also with `allowHttp: true`.

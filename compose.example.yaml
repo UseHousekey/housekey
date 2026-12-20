@@ -20,7 +20,8 @@ services:
       SETUP_CODE: ${SETUP_CODE:-}
       # Secrets your modules declare (see Secrets in docs/module-contract.md): add a line like the one
       # below and put the value in .env in single quotes, LIGHT_HA_TOKEN='…', so Compose leaves a $ in it alone.
-      # LIGHT_HA_TOKEN: ${LIGHT_HA_TOKEN}
+      # The :- keeps Compose quiet while .env has no value yet; the admin section then shows it as not set.
+      # LIGHT_HA_TOKEN: ${LIGHT_HA_TOKEN:-}
       # Remote modules: see "On Docker Compose" in docs/module-contract.md.
     volumes:
       - housekey-data:/data
