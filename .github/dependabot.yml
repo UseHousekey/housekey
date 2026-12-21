@@ -14,7 +14,8 @@ updates:
       interval: monthly
     open-pull-requests-limit: 5
     ignore:
-      # The types must match the oldest supported Node major, not the newest release.
+      # The types are those of Node 24. A new major describes a newer Node line, so it is taken by
+      # hand once Housekey supports that line.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:

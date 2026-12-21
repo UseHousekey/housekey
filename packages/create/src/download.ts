@@ -24,7 +24,7 @@ export function checkUrl(url: URL): void {
 }
 
 function proxyHint(env: NodeJS.ProcessEnv): string {
-  return env.HTTPS_PROXY || env.https_proxy ? ' Behind a proxy, run it with NODE_USE_ENV_PROXY=1 set (Node 24).' : '';
+  return env.HTTPS_PROXY || env.https_proxy ? ' Behind a proxy, run it with NODE_USE_ENV_PROXY=1 set (Node 22.21 or later).' : '';
 }
 
 function networkMessage(error: unknown): string {

@@ -15,7 +15,7 @@ labels: bug
 
 **Where it runs**
 
-- Housekey version or commit:
+- Housekey version (in your instance: `npx housekey-build --version`, or the `@housekey/core` version in `package-lock.json`):
 - Cloudflare or Docker/Node:
 - Device, operating system and browser (for phone or install problems: also whether the app was installed to the home screen):
 

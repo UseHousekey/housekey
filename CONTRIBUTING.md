@@ -17,7 +17,7 @@ npx playwright install chromium   # once, for the end-to-end tests
 
 ```sh
 npm run build:packages # dist folders of all packages (npm install runs it, and so do the builds below)
-npm run typecheck      # every package, the examples, owner workspaces, e2e and the root tests
+npm run typecheck      # every package, the examples, e2e and the root tests
 npm test               # Vitest: Node tests, the core tests inside the Workers runtime with a local D1 database, and the same core tests on Node with SQLite
 npm run e2e            # Playwright (Chromium) against wrangler dev, then against the Node server (e2e:cloudflare and e2e:node run one each)
 npm run build          # the deployable build: packages, apps, dist/assets, app registry, Worker size check (warns above 10 MiB, fails above 64 MiB)
@@ -26,7 +26,7 @@ npm run build:node     # the same static files plus the Node server bundle, dist
 npm run start:node     # runs the Node server bundle; configured by environment variables (see below)
 npm run seed:local     # example people in the local database, prints invite links (add -- --database <file> for the Node server's database)
 npm run db:generate    # after changing the framework's Drizzle schema: new migration plus the bundled SQL module
-npm run test:starter   # the packages as an owner gets them, in a copy of the starter (see below; a few minutes)
+npm run test:starter   # the packages as an owner gets them, in a copy of the starter (a few minutes; see "The install test")
 ```
 
 Run `npm run typecheck`, `npm test` and `npm run e2e` before opening a pull request. CI (`.github/workflows/ci.yml`) runs the same commands, then `npm run build`, and in a second job `npm run test:starter` against the starter's `main` (skipped with a warning while the starter is private).
@@ -41,7 +41,19 @@ Run `npm run typecheck`, `npm test` and `npm run e2e` before opening a pull requ
 - The tests never use the instance files (`src/worker.ts`, `housekey.apps.json`). They run their own Worker (`test/worker.ts`, `test/wrangler.jsonc`) with the example and two small fixture apps from `test/housekey.apps.json`, built by `npm run build:test` (run automatically by `npm test`) into `dist/test/assets` and `test/generated/`. `test/wrangler.jsonc` must keep the same settings as the root `wrangler.jsonc` apart from its entry and asset folder; a test checks that. `test/wrangler.one-app.jsonc` (entry `test/worker-one-app.ts`, the test build with only the notes app) must stay identical to `test/wrangler.jsonc` apart from `main`; a test checks that too.
 - **End-to-end** (`e2e/`): Playwright starts `wrangler dev` on a free port with its own state folder under `.wrangler/`, so your dev database is never touched. `playwright.node.config.ts` runs the same tests against the Node server (bundled from `test/server.ts` and `test/server-one-app.ts`, plain HTTP on localhost), with its databases under `dist/e2e-node/`. One run uses a seeded database, the setup and admin flow and the single-app flow each start from an empty one and use a virtual passkey authenticator (Chromium's DevTools protocol). Set `HK_E2E_SCREENSHOT_DIR` to keep phone-size screenshots of the admin section.
 - A test that needs the real browser (cookies, service worker, Fetch Metadata, passkeys) belongs in `e2e/`; everything else in Vitest.
-- **Install test** (`npm run test:starter -- [<starter folder or git URL>]`, default `../housekey-starter` or `HOUSEKEY_STARTER`): builds and packs every package (`scripts/release.mjs pack`, as the release does), serves the tarballs from a registry for the `@housekey` scope on the loopback address, creates a copy of the starter's tracked files in the system's temporary folder with the packed `@housekey/create`, and runs `npm install` there. It checks that every `@housekey` package came from that registry and nothing links back into this repository, then runs the copy's `typecheck`, `test`, `build`, `wrangler deploy --dry-run` and `build:node`, the end-to-end tests tagged `@instance` against the copy (wrangler dev and Node; `HK_E2E_INSTANCE=<folder>` points Playwright at an instance), builds its Docker image (healthy, not root, clean stop, valid `compose.example.yaml`), and finally writes data, repacks the packages as the next patch version and runs `npm run update-housekey`, checking that every package moved and the session and data survived. `--skip-docker` leaves out Docker, `--keep` keeps the copy, `--packs <folder>` takes tarballs from `release.mjs pack`, and `--allow-drift` only warns when the starter's notes example differs from this repository's. Tag an end-to-end test `@instance` when it needs nothing beyond what the starter has (the notes app and module).
+- **Install test**: the published packages in a copy of the starter; see [The install test](#the-install-test).
+
+### The install test
+
+`npm run test:starter -- [<starter folder or git URL>]` tests the packages the way an owner gets them. The starter defaults to `HOUSEKEY_STARTER`, then `../housekey-starter`. It needs Docker running, unless you pass `--skip-docker`, and takes a few minutes.
+
+1. It builds and packs every package (`scripts/release.mjs pack`, as the release does) and serves the tarballs from a registry for the `@housekey` scope on the loopback address.
+2. It creates a copy of the starter's tracked files in the system's temporary folder with the packed `@housekey/create`, and runs `npm install` there. It checks that every `@housekey` package came from that registry and that nothing links back into this repository.
+3. It runs the copy's `typecheck`, `test`, `build`, `wrangler deploy --dry-run` and `build:node`, then the end-to-end tests tagged `@instance` against the copy, on wrangler dev and on Node (`HK_E2E_INSTANCE=<folder>` points Playwright at an instance).
+4. It builds the copy's Docker image and checks that it becomes healthy, doesn't run as root, stops cleanly, and that `compose.example.yaml` is valid.
+5. Finally it writes data, repacks the packages as the next patch version and runs `npm run update-housekey`, checking that every package moved and that the session and the data survived.
+
+Options: `--skip-docker` leaves out step 4, `--keep` keeps the copy, `--packs <folder>` takes tarballs from `release.mjs pack` instead of packing, and `--allow-drift` only warns when the starter's notes example differs from this repository's. Tag an end-to-end test `@instance` when it needs nothing beyond what the starter has (the notes app and module).
 
 ### Running the Node server locally
 
@@ -73,7 +85,7 @@ Phones need HTTPS for cookies, the service worker and passkeys. Run `npx wrangle
 - **Comments** explain why, not what: non-obvious rationale, workarounds and public API docstrings. No comments that restate the code, no section-header comments, no step-by-step narration. Match the comment density of the file you edit.
 - **Texts** go through the message catalogs (`packages/core/src/i18n`, `packages/admin-ui/src/i18n.ts`). English is complete; add the Dutch text too, or leave it out and it falls back to English.
 - **Security-relevant changes** (sessions, step-up, view-as, setup, pairing, headers) come with a test that shows the attack failing, and an update to the security model in `docs/architecture.md`.
-- **Examples** under `examples/` say that they are examples. The starter has the owners' copies of the instance files (`src/worker.ts`, `src/server.ts`, `housekey.apps.json`, `wrangler.jsonc`) and of the notes example; keep them small and stable, and change the starter with them (see [The starter](#the-starter)).
+- **Examples** under `examples/` say that they are examples. The starter has the owners' copies of the instance files (`src/modules.ts`, `src/worker.ts`, `src/server.ts`, `housekey.apps.json`, `wrangler.jsonc`, `.dev.vars.example`) and of the notes example; keep them small and stable, and change the starter with them (see [The starter](#the-starter)).
 - **Contracts.** A change to what apps or modules see (the app contract, the module interface, `/api/me`, the client toolkit) updates `docs/app-contract.md` or `docs/module-contract.md` in the same change.
 - **Changelog.** A change that owners or module authors notice (a feature, a fix, a changed contract, a security fix) adds a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the matching group (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`). Write it for an owner, not for the code: what changed for them. If owners must do something beyond installing the update (change a file, set a variable, not skip this release), add it under `### What you need to do` at the top of the section. Refactoring, tests and docs-only changes need no line. For a security fix, prefer a change that the previous release also respects, such as deleting sessions rather than flagging them, because an owner who goes back one release runs the old code on the new data.
 - Example people in tests and docs use neutral names (Alice, Bob, Grandma).
@@ -104,7 +116,7 @@ If the test job fails or the wrong commit was tagged, nothing was published: rem
 Owners start from [housekey-starter](https://github.com/UseHousekey/housekey-starter), which installs the published packages and has its own copy of the notes example. After each release, in a clone of the starter:
 
 1. Take the new version with `npm run update-housekey` (`npm run update-housekey -- --latest` for a breaking release) and make the changes the changelog's "What you need to do" asks for.
-2. Copy every change to `examples/apps/notes`, `examples/modules/notes`, `wrangler.jsonc` and `.dev.vars.example` to the same files in the starter. `npm run check:starter -- <starter folder>` in this repository lists what still differs; the package names and descriptions and the `extends` line of a `tsconfig.json` may differ. The release workflow compares the starter's `main` the same way and shows a warning when they differ.
+2. Copy every change to `examples/apps/notes`, `examples/modules/notes`, `src/modules.ts`, `src/worker.ts`, `src/server.ts`, `wrangler.jsonc` and `.dev.vars.example` to the same files in the starter. `npm run check:starter -- <starter folder>` in this repository lists what still differs; the package names and descriptions (also the module name `src/modules.ts` imports) and the `extends` line of a `tsconfig.json` may differ. Update the starter's README too where owners notice the change. The release workflow compares the starter's `main` the same way and shows a warning when they differ.
 3. `npm run typecheck`, `npm test`, `npm run build` and `npm run build:node` in the starter, then commit, including `package.json` and `package-lock.json`.
 4. As soon as the packages are published, for every published version, prereleases included: tag that commit with the same version and push the tag (`git tag -a v0.2.0 -m "Housekey 0.2.0"`, `git push origin v0.2.0`). Starter tags follow the framework's versions: `npm create @housekey@0.2.0` downloads the starter at tag `v0.2.0`, so the files fit the packages they install. Until the tag exists, `npm create` for that version refuses (in a terminal it offers the current starter instead). A release that changes nothing in the starter still gets the tag, on the commit that took the new version.
 

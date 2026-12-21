@@ -1,6 +1,5 @@
 // EXAMPLE: the hello service as its own Worker, reached by Housekey through a service binding.
 {
-  "$schema": "../../../node_modules/wrangler/config-schema.json",
   "name": "housekey-hello",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",

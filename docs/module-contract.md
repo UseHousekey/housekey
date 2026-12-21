@@ -1,6 +1,6 @@
 # Module contract
 
-A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects passed to the framework in your instance's `src/worker.ts` (Cloudflare) and `src/server.ts` (Node), which load the same list. Your own modules go in `modules/<name>`, one npm workspace each; a remote module, which is only a declaration, can instead be a single file such as `modules/lights.ts`. The repository ships one example module, `examples/modules/notes`. A module can also live in a separate service, in any language, behind Housekey's permission checks: see [Remote modules](#remote-modules).
+A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects listed in your instance's `src/modules.ts`, which both entries load: `src/worker.ts` (Cloudflare) and `src/server.ts` (Node). Your own modules go in `modules/<name>`, one npm workspace each; a remote module, which is only a declaration, can instead be a single file such as `modules/lights.ts`. A module can also live in a repository of its own and be installed from npm or git: see [A module in its own repository](#a-module-in-its-own-repository). The [starter](https://github.com/UseHousekey/housekey-starter) comes with one example module, `modules/notes` (in this repository it is `examples/modules/notes`). A module can also live in a separate service, in any language, behind Housekey's permission checks: see [Remote modules](#remote-modules).
 
 ## Trust model
 
@@ -8,7 +8,7 @@ Modules are **trusted code** chosen by the deployer. They run inside the Worker 
 
 ## Dependencies
 
-A module is an npm package: a workspace in `modules/<name>`, or a package installed from npm or a git repository. It names the core as a peer dependency, which means it uses the instance's copy instead of bringing its own.
+A module is an npm package: a workspace in `modules/<name>`, or a package installed from npm or a git repository ([A module in its own repository](#a-module-in-its-own-repository)). It names the core as a peer dependency, which means it uses the instance's copy instead of bringing its own.
 
 A module inside an instance (`modules/<name>`) takes whatever the instance has:
 
@@ -23,22 +23,7 @@ A module inside an instance (`modules/<name>`) takes whatever the instance has:
 }
 ```
 
-The instance's own `package.json` lists every `@housekey` package with its version, so an update changes that one file. A module published on npm lists the core versions it was made for, and adds a range when it has been tested with a new one (`"^0.1.0 || ^0.2.0"`):
-
-```json
-{
-  "peerDependencies": {
-    "@housekey/core": "^0.1.0"
-  },
-  "devDependencies": {
-    "@housekey/build": "^0.1.0",
-    "@housekey/testing": "^0.1.0"
-  },
-  "scripts": {
-    "check": "housekey-build check-modules src/index.ts"
-  }
-}
-```
+The instance's own `package.json` lists every `@housekey` package with its version, so an update changes that one file. A module published on npm or installed from git lists the core versions it was made for instead; see [The package](#the-package).
 
 Until 1.0, every minor version of Housekey (0.1, 0.2) may change what modules use. `housekey-build` stops when an installed module doesn't support the installed core, and names the module.
 
@@ -48,7 +33,7 @@ Import nothing else from the core. Its other entry points, such as `@housekey/co
 
 ### Runs on every platform
 
-A module must run on Cloudflare and on Node, so it uses web-standard APIs only (`fetch`, `crypto.subtle`, `URL`, `TextEncoder`, …). `housekey-build` checks this: it follows the imports of `src/worker.ts` and `src/server.ts`, and stops with the file and the import when a module, or an npm package it uses, imports `cloudflare:*`, `@cloudflare/*`, a Node built-in (`node:fs`, `path`), a platform's database driver (`drizzle-orm/d1`, `@housekey/core/drivers`) or one of Housekey's adapters. Type-only imports and tests don't count, and the two entry files themselves may import anything. In a repository that holds only a module, `npm run check` (the script above) checks the module's own files; there, an import that doesn't resolve also fails the check, because the rest of the module could not be checked.
+A module must run on Cloudflare and on Node, so it uses web-standard APIs only (`fetch`, `crypto.subtle`, `URL`, `TextEncoder`, …). `housekey-build` checks this: it follows the imports of `src/worker.ts` and `src/server.ts`, and stops with the file and the import when a module, or an npm package it uses, imports `cloudflare:*`, `@cloudflare/*`, a Node built-in (`node:fs`, `path`), a platform's database driver (`drizzle-orm/d1`, `@housekey/core/drivers`) or one of Housekey's adapters. Type-only imports and tests don't count, and the two entry files themselves may import anything. In a repository that holds only a module, `npm run check` (see [The package](#the-package)) checks the module's own files; there, an import that doesn't resolve also fails the check, because the rest of the module could not be checked.
 
 ## Interface
 
@@ -182,7 +167,7 @@ On Cloudflare the Worker runs in Cloudflare's network, so Home Assistant must be
 npx wrangler secret put LIGHT_HA_TOKEN
 ```
 
-asks for the value and stores it encrypted with the Worker (run `npx wrangler login` first). You can also add it in the Cloudflare dashboard under Workers & Pages → your Worker → Settings → Variables and Secrets; choose type "Secret": a plain "Text" variable is removed by the next deploy, because `wrangler.jsonc` defines the variables. The Deploy to Cloudflare form asks for every name in `.dev.vars.example`, with the description from `cloudflare.bindings` in `package.json`, so add your secret there too. Only plain text variables and secrets are read; Secrets Store bindings and JSON `vars` count as not set. For `wrangler dev`, put the values in a `.dev.vars` file next to `wrangler.jsonc` (git ignores it), one `NAME=value` per line. `.dev.vars.example` in this repository lists the framework's own variables; add the names of your module's secrets there without values, so the next person knows what to set.
+asks for the value and stores it encrypted with the Worker (run `npx wrangler login` first). You can also add it in the Cloudflare dashboard under Workers & Pages → your Worker → Settings → Variables and Secrets; choose type "Secret": a plain "Text" variable is removed by the next deploy, because `wrangler.jsonc` defines the variables. The Deploy to Cloudflare form asks for every name in your instance's `.dev.vars.example`, with the description from `cloudflare.bindings` in its `package.json`, so add your secret to both. Only plain text variables and secrets are read; Secrets Store bindings and JSON `vars` count as not set. For `wrangler dev`, put the values in a `.dev.vars` file next to `wrangler.jsonc` (git ignores it), one `NAME=value` per line. Your instance's `.dev.vars.example` lists the framework's own variables; add the names of your module's secrets there without values, so the next person knows what to set.
 
 ### Setting secrets on Node and Docker
 
@@ -208,7 +193,7 @@ Set the new value, then restart or redeploy. On Cloudflare, `wrangler secret put
 `c.clientIp` is the visitor's IP address as the server sees it, or `null` when it is unknown:
 
 - **Cloudflare:** the `CF-Connecting-IP` header Cloudflare sets for every request; `null` when it is missing (for example in some local tests). With Cloudflare's Pseudo IPv4 set to overwrite headers, IPv6 visitors get a `240.x` address instead.
-- **Node:** the address of the connection, or, when that connection comes from a reverse proxy listed in `TRUSTED_PROXIES`, the address the proxy reports in `X-Forwarded-For`. From anyone else `X-Forwarded-For` is ignored, so set `TRUSTED_PROXIES` correctly (see "Run with Docker" in the README), or every visitor gets the proxy's address. `c.clientIp` is only as trustworthy as `TRUSTED_PROXIES`: a catch-all or too wide range lets anyone who reaches the port choose it (Housekey warns about that at startup).
+- **Node:** the address of the connection, or, when that connection comes from a reverse proxy listed in `TRUSTED_PROXIES`, the address the proxy reports in `X-Forwarded-For`. From anyone else `X-Forwarded-For` is ignored, so set `TRUSTED_PROXIES` correctly (see [Run with Docker](https://github.com/UseHousekey/housekey-starter#run-with-docker) in the starter), or every visitor gets the proxy's address. `c.clientIp` is only as trustworthy as `TRUSTED_PROXIES`: a catch-all or too wide range lets anyone who reaches the port choose it (Housekey warns about that at startup).
 
 Use it as a **coarse hint only, never to decide who someone is or what they may do**. Permissions come from the session; an address proves nothing:
 
@@ -258,12 +243,13 @@ A remote module is a module whose routes run in a separate service: written in a
 
 ### Declaring one
 
-Remote modules go in the same `modules` list, in both `src/worker.ts` and `src/server.ts`. Declare it once, for example in a single file `modules/lights.ts` (it needs no workspace of its own: it has no dependencies besides `@housekey/core`, no tables and no tests), and import it in both entry files with a relative path (`../modules/lights`). With a `{ binding }` target, the Node entry spreads the same options with a URL target.
+Remote modules go in the same `modules` list in `src/modules.ts`. Declare one in a single file such as `modules/lights.ts` (it needs no workspace of its own: it has no dependencies besides `@housekey/core`, no tables and no tests) and import it with a relative path:
 
 ```ts
+// modules/lights.ts
 import { remoteModule } from '@housekey/core';
 
-const lights = remoteModule({
+export const lights = remoteModule({
   id: 'lights',
   name: 'Lights',
   permissions: [
@@ -272,8 +258,14 @@ const lights = remoteModule({
   ],
   target: { secret: 'LIGHTS_URL' },
 });
+```
 
-export default createWorker({ apps, modules: [notes, lights] });
+```ts
+// src/modules.ts
+import { notes } from 'notes-module';
+import { lights } from '../modules/lights';
+
+export const modules = [notes, lights];
 ```
 
 - **`id`, `name`, `permissions`**: as for any module (same id rules, reserved ids and duplicate check; permission ids start with `<id>.`); the permissions appear in the admin role editor. A remote module has no migrations and no routes of its own.
@@ -314,7 +306,7 @@ A JWT (JSON Web Token) signed with ES256 (ECDSA P-256 with SHA-256). Its header 
 | `jti` | a random id, different for every request |
 | `ip` | only with `clientIp: true`: the visitor's IP address, or `null` |
 
-`iss` is the address the person used. Open Housekey at one address: `http://localhost:8787`, not `127.0.0.1` (which `wrangler dev` prints), and on Cloudflare turn off `workers.dev` once you use your own domain (see README). A service then needs only that one issuer.
+`iss` is the address the person used. Open Housekey at one address: `http://localhost:8787`, not `127.0.0.1` (which `wrangler dev` prints), and on Cloudflare turn off `workers.dev` once you use your own domain (see [Choose your address before setup](https://github.com/UseHousekey/housekey-starter#choose-your-address-before-setup) in the starter). A service then needs only that one issuer.
 
 While an admin views the app as someone, the token describes the viewed person; it never names the admin. It never contains a session id, a cookie or a setting.
 
@@ -494,13 +486,13 @@ The timeout covers the time until the service's response headers arrive; the bod
 
 ### On Docker Compose
 
-A service next to Housekey in the Compose file runs as another service on the `web` network, with a **fixed** address. Without one it can take Caddy's `.2`, which `TRUSTED_PROXIES` trusts, and could then choose its own client IP. Give it no `ports:`, so only Housekey reaches it. Add it under `services:` in your `compose.yaml`, next to `housekey` and `caddy`:
+A service next to Housekey in the Compose file runs as another service on the `web` network, with a **fixed** address. Without one it can take Caddy's `.2`, which `TRUSTED_PROXIES` trusts, and could then choose its own client IP. Give it no `ports:`, so only Housekey reaches it. Add it under `services:` in your `compose.yaml`, next to `housekey` and `caddy`. For the [hello example](#example-hello), first copy the `src` folder of this repository's `examples/services/hello` to `services/hello/src` in your instance:
 
 ```yaml
   hello:
     image: node:24-alpine
     command: node /srv/src/server.ts
-    volumes: ["./examples/services/hello:/srv:ro"]
+    volumes: ["./services/hello:/srv:ro"]
     environment: { HOUSEKEY_ORIGIN: "https://${HOUSEKEY_DOMAIN}", JWKS_URL: "http://housekey:8787/api/hk/jwks" }
     networks: { web: { ipv4_address: "${HOUSEKEY_NETWORK:-10.83.47}.4" } }
 ```
@@ -512,29 +504,61 @@ A service next to Housekey in the Compose file runs as another service on the `w
 
 ### With a service binding
 
-On Cloudflare the service can be a Worker of its own, which Housekey calls through a service binding; `examples/services/hello/src/worker.ts` and `examples/services/hello/wrangler.jsonc` are the hello service as such a Worker.
+On Cloudflare the service can be a Worker of its own, which Housekey calls through a service binding. `examples/services/hello/src/worker.ts` and `examples/services/hello/wrangler.jsonc` in this repository are the hello service as such a Worker; for the commands below, copy that folder's `src` and `wrangler.jsonc` to `services/hello` in your instance.
 
-- Add the binding to the root `wrangler.jsonc`: `"services": [{ "binding": "HELLO", "service": "housekey-hello" }]`, and use `target: { binding: 'HELLO' }` in `src/worker.ts` (the Node entry keeps a URL target).
-- Local development: `npm run dev -- -c wrangler.jsonc -c examples/services/hello/wrangler.jsonc` runs both Workers in one session, or run `npx wrangler dev -c examples/services/hello/wrangler.jsonc --port 8791` in a second terminal.
-- Deploy the service Worker (`npx wrangler deploy -c examples/services/hello/wrangler.jsonc`) with its `HOUSEKEY_ORIGIN` set to your address.
+- Add the binding to your instance's `wrangler.jsonc`: `"services": [{ "binding": "HELLO", "service": "housekey-hello" }]`.
+- The Node server can't use a binding, so `src/modules.ts`, which both entries load, declares the module with a URL target, and `src/worker.ts` swaps in a copy with the binding target:
+
+  ```ts
+  // src/modules.ts
+  import { remoteModule, type RemoteModuleOptions } from '@housekey/core';
+  import { notes } from 'notes-module';
+
+  export const helloOptions: RemoteModuleOptions = {
+    id: 'hello',
+    permissions: [{ id: 'hello.greet', description: 'Be greeted by the example service.' }],
+    target: { secret: 'HELLO_URL' },
+  };
+  export const hello = remoteModule(helloOptions);
+  export const modules = [notes, hello];
+  ```
+
+  ```ts
+  // src/worker.ts
+  import { createWorker } from '@housekey/cloudflare';
+  import { remoteModule } from '@housekey/core';
+  import { apps } from './generated/registry';
+  import { hello, helloOptions, modules } from './modules';
+
+  const helloViaBinding = remoteModule({ ...helloOptions, target: { binding: 'HELLO' } });
+
+  export default createWorker({ apps, modules: modules.map((m) => (m === hello ? helloViaBinding : m)) });
+  ```
+- Local development: `npm run dev -- -c wrangler.jsonc -c services/hello/wrangler.jsonc` runs both Workers in one session, or run `npx wrangler dev -c services/hello/wrangler.jsonc --port 8791` in a second terminal.
+- Deploy the service Worker (`npx wrangler deploy -c services/hello/wrangler.jsonc`) with its `HOUSEKEY_ORIGIN` set to your address.
 - Its configuration has `workers_dev: false` and no routes, so it is not reachable from the internet, only through the binding. The `global_fetch_strictly_public` compatibility flag lets it fetch Housekey's key set through Housekey's public address even though both Workers are on the same account.
 
 ### Example: hello
 
 `examples/services/hello` is a small TypeScript service without dependencies, covered by the tests. It verifies the token with `verify.ts` and answers `GET /` with `{"message": "Hello Alice, you may: hello.greet", …}`; `GET /headers` lists the header names it received, and `/echo` returns the method, path, query and body. It has no `package.json`: a copy outside this repository needs only Node 22.19 or later (and `@types/node` to type-check it). To try it against a local instance:
 
-1. Add the module to `src/worker.ts` and `src/server.ts`:
+1. Add the module to `src/modules.ts`:
 
    ```ts
+   import { remoteModule } from '@housekey/core';
+   import { notes } from 'notes-module';
+
    const hello = remoteModule({
      id: 'hello',
      permissions: [{ id: 'hello.greet', description: 'Be greeted by the example service.' }],
      target: { secret: 'HELLO_URL' },
    });
+
+   export const modules = [notes, hello];
    ```
 
    and give someone a role with `hello.greet` (admin section → Roles, or `npm run seed:local -- my-seed.json` with a role that has `hello.greet`; add `--database .data/housekey.db` for Node).
-2. Start the service (Node 22.19 or later runs the TypeScript file directly), with `HOUSEKEY_ORIGIN` set to the address you open Housekey at:
+2. In a clone of this repository (`git clone https://github.com/UseHousekey/housekey`; the service needs no `npm install`), start the service (Node 22.19 or later runs the TypeScript file directly), with `HOUSEKEY_ORIGIN` set to the address you open Housekey at:
 
    ```sh
    HOUSEKEY_ORIGIN=http://localhost:8787 PORT=8790 node examples/services/hello/src/server.ts
@@ -572,11 +596,81 @@ You can define tables with Drizzle's `sqliteTable` and let `drizzle-kit generate
 
 ## Testing a module
 
-`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. `examples/modules/notes/test` shows how.
+`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. The notes module's tests (`modules/notes/test` in the starter) show how.
+
+## A module in its own repository
+
+A module doesn't have to live in your instance. In a repository of its own it can be used by several instances, or by other households, and installed like any npm package: from the npm registry or straight from a git repository.
+
+### The package
+
+```json
+{
+  "name": "housekey-chores",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist"],
+  "peerDependencies": {
+    "@housekey/core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@housekey/build": "^0.1.0",
+    "@housekey/testing": "^0.1.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "npm run build",
+    "check": "housekey-build check-modules src/index.ts",
+    "test": "vitest run"
+  }
+}
+```
+
+- **Built JavaScript with types.** Publish compiled `.js` and `.d.ts` files, not the TypeScript source. Node refuses to run TypeScript inside `node_modules` (for example in an owner's `node --test` tests), and an instance's type check would check your source with the owner's compiler settings; bundlers and Vitest cope with either, but built files work everywhere. A `tsconfig.json` with `"module": "NodeNext"`, `"rootDir": "src"`, `"outDir": "dist"`, `"declaration": true` and `"include": ["src"]` does it; NodeNext makes relative imports end in `.js`, so the compiled files also run in plain Node. (The module workspaces inside an instance can point `exports` at `src/index.ts`, as the notes module does: npm links them from their own folder rather than installing them into `node_modules`, and they are checked with the instance's own settings anyway.)
+- **`prepare`** builds `dist` before `npm publish`, and also when someone installs the module from git, so `dist` doesn't need to be committed.
+- **`@housekey/core` is a peer dependency**, with the Housekey versions you tested, so the module uses the instance's copy; add a range when you have tested a new minor version (`"^0.1.0 || ^0.2.0"`, see [Versions and migrations](#versions-and-migrations)). npm installs it for your own development along with `@housekey/testing`. Import Drizzle from the core, as above, and nothing from the core's internal entry points.
+- **Pick a distinctive `id`.** It is the module's address (`/api/<id>`), the prefix of its tables and of its secrets, and two modules with the same id stop the instance. Changing it later leaves the existing data behind in the old tables. Say in your README which id, permissions and secrets the module uses.
+
+### Tests and checks
+
+Test the module with `@housekey/testing`, as described under [Testing a module](#testing-a-module); Vitest needs no configuration for it, and `node --test` works too (see the [testing package's README](../packages/testing/README.md)). `npm run check` runs the same portability check an instance's build runs ([Runs on every platform](#runs-on-every-platform)): it fails on Cloudflare or Node imports, and on any import it cannot resolve. Run `npm run check`, `npm test` and `npm run build` in your CI before every release.
+
+### Installing it in an instance
+
+In the instance:
+
+```sh
+npm install housekey-chores                             # from npm
+npm install github:alice/housekey-chores#v1.0.0         # from a git repository, at a tag
+```
+
+Then add it to `src/modules.ts` (`import { chores } from 'housekey-chores';`), run `npm run build` and `npm test`, and commit `package.json` and `package-lock.json`. The build stops when the module doesn't support the instance's Housekey version or imports something that doesn't run on every platform. From git, npm clones the repository, installs its development dependencies and runs its `prepare` script; name a tag or a commit after `#`, and the lock file records the exact commit. The deploy build installs it again, so the repository must be reachable without signing in (a public repository), unless you give the build access yourself. Update a git dependency by changing its tag and running `npm install` again; a module from npm comes along in Dependabot's pull request for other dependencies.
+
+Grant the module's permissions to a role in the admin section, and set its secrets as described under [Secrets](#secrets).
+
+### Versions and migrations
+
+- The module has its own version number, independent of Housekey's. Follow semantic versioning, and say in a changelog what owners must do for a release (a new secret to set, a new permission to grant).
+- When a new minor version of Housekey comes out (0.2 after 0.1), test the module with it, widen the peer range (`"^0.1.0 || ^0.2.0"`) and release. Until then, an instance with your module can't move to that version: npm warns, `npm ci` fails, `housekey-build` stops and names your module, and `npm run update-housekey` puts the previous version back.
+- Migrations follow [Tables and migrations](#tables-and-migrations). They are recorded per module (`chores/0001_init`), never edited or removed once released, and each release stays compatible with the one before, so owners can skip versions of your module and go back one.
+
+### Trust
+
+Installing a module gives its author your server. Its code runs with full access to the database, sessions and passkeys included ([Trust model](#trust-model)), on every request. npm also runs a package's install scripts when it is installed: on your computer, in the Cloudflare build, which holds a token that can deploy, and in the Docker build. So:
+
+- install only modules whose author you trust, and read the code;
+- install a fixed version (`npm install --save-exact housekey-chores@1.0.0`, or a git tag or commit), commit the lock file, and read what changed before you take an update;
+- prefer modules with few dependencies and no install scripts (`npm view housekey-chores dependencies scripts` shows both).
 
 ## Example: notes
 
-`examples/modules/notes` is a complete module, used by the example notes app (`examples/apps/notes`):
+The starter's `modules/notes` (`examples/modules/notes` in this repository) is a complete module, used by the notes app (`apps/notes`):
 
 - table `notes_note` (foreign key to `hk_person` with `ON DELETE CASCADE`) and an index on `(person_id, updated_at)`;
 - permissions `notes.read` and `notes.write`, with English and Dutch labels;
@@ -608,14 +702,12 @@ export const notes: HousekeyModule = {
 };
 ```
 
-Modules are wired up in `src/worker.ts`, and the same list in `src/server.ts` for the Node server (a test checks that the two match):
+Modules are wired up in `src/modules.ts`, which both `src/worker.ts` (Cloudflare) and `src/server.ts` (Node) load:
 
 ```ts
-import { createWorker } from '@housekey/cloudflare';
-import { notes } from '@housekey/example-notes-module';
-import { apps } from './generated/registry';
+import { notes } from 'notes-module';
 
-export default createWorker({ apps, modules: [notes] });
+export const modules = [notes];
 ```
 
-To add your own module, put it in `modules/<name>` with its own `package.json` (run `npm install` once so the workspace is linked), import it in `src/worker.ts` and `src/server.ts`, add it to the `modules` list in both and deploy. Removing a module leaves its tables in place; roles that still grant its permissions show them in the role editor as "not declared by a module".
+To add your own module, put it in `modules/<name>` with its own `package.json` (run `npm install` once so the workspace is linked), import it in `src/modules.ts`, add it to the list and deploy; the [starter's README](https://github.com/UseHousekey/housekey-starter#your-own-module) walks through it. Removing a module leaves its tables in place; roles that still grant its permissions show them in the role editor as "not declared by a module".

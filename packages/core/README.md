@@ -10,6 +10,6 @@ import type { HousekeyModule } from '@housekey/core';
 
 The [module contract](https://github.com/UseHousekey/housekey/blob/main/docs/module-contract.md) describes the interface.
 
-Only the main entry point is public API. `@housekey/core/internal`, `/i18n`, `/shared` and `/assets` exist for the other Housekey packages and may change in any release.
+Modules import Drizzle through `@housekey/core/drizzle` and `@housekey/core/drizzle/sqlite-core`, so they use the core's own copy. Those and the main entry point are the public API. `@housekey/core/internal`, `/drivers`, `/i18n`, `/shared` and `/assets` exist for the other Housekey packages and may change in any release.
 
 Part of [Housekey](https://github.com/UseHousekey/housekey), a small self-hosted home for the web apps of your family. All `@housekey/*` packages are released together with one version number; use the same version of each.

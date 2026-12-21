@@ -80,7 +80,6 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
   async assets(args) {
     const options = parse(args, { config: string, out: string, registry: string, 'registry-only': { type: 'boolean' } }, 0);
     const registryOnly = options.flag('registry-only');
-    // Loaded here because Workbox takes most of a second, which the other commands don't need to wait for.
     const { buildInstance } = await import('./build.js');
     let warnings = 0;
     const result = await buildInstance({

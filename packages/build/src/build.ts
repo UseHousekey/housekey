@@ -94,7 +94,7 @@ const MIGRATE_APP_JSON =
   '"themeColor" (as "theme_color"), "backgroundColor" (as "background_color") and the icons (as "icons": [{ "src": "icon-512.png" }, ' +
   '{ "src": "maskable-512.png", "purpose": "maskable" }]) to manifest.webmanifest, put "id", "permissions" and "description" in its ' +
   '"housekey" member, link it from index.html with <link rel="manifest" href="manifest.webmanifest">, link an Apple touch icon with ' +
-  '<link rel="apple-touch-icon" href="..."> if you had one, and delete app.json (see docs/app-contract.md)';
+  '<link rel="apple-touch-icon" href="..."> if you had one, and delete app.json (see https://github.com/UseHousekey/housekey/blob/main/docs/app-contract.md)';
 
 const DEFAULT_MANIFEST_NAMES = ['manifest.webmanifest', 'manifest.json'];
 const LINKED = 'linked from index.html';
@@ -122,7 +122,7 @@ function findManifest(links: string[], paths: ReadonlySet<string>, warn: Warn): 
   if (paths.has('app.json')) throw new BuildError(MIGRATE_APP_JSON);
   throw new BuildError(
     'no web app manifest: add manifest.webmanifest with "name", "icons", "theme_color", "background_color" and a "housekey" member ' +
-      'such as { "id": "my-app" }, and link it from index.html with <link rel="manifest" href="manifest.webmanifest"> (see docs/app-contract.md)',
+      'such as { "id": "my-app" }, and link it from index.html with <link rel="manifest" href="manifest.webmanifest"> (see https://github.com/UseHousekey/housekey/blob/main/docs/app-contract.md)',
   );
 }
 

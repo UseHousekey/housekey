@@ -1,6 +1,6 @@
 # App contract
 
-An app is a folder of static files with an `index.html` and a standard web app manifest. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on. The repository ships one example app, `examples/apps/notes` (TypeScript, Vite, plain DOM), which talks to the example notes module.
+An app is a folder of static files with an `index.html` and a standard web app manifest. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on. The [starter](https://github.com/UseHousekey/housekey-starter) comes with one example app, `apps/notes` (TypeScript, Vite, plain DOM; in this repository it is `examples/apps/notes`), which talks to the example notes module.
 
 **Build one app.** It shows or hides pages per person based on their permissions, and adapts its look with their settings. An instance normally has one app that everyone in the household uses, and every signed-in person gets it without the admin assigning anything (see [One app for everyone](#one-app-for-everyone)). Serving [several apps](#several-apps-advanced), with the admin assigning who gets which, is an optional, advanced setup.
 
@@ -48,7 +48,7 @@ my-app/
 List the folder in your instance's `housekey.apps.json` (paths are relative to that file):
 
 ```json
-{ "apps": ["examples/apps/notes/dist"] }
+{ "apps": ["apps/notes/dist"] }
 ```
 
 Use forward slashes and paths relative to the file; the build rejects absolute paths and backslashes, because the deploy build runs on Linux.
@@ -377,7 +377,7 @@ One app that adapts per person covers most households: give people different pag
 
 ```json
 {
-  "apps": ["apps/family", "apps/kitchen"],
+  "apps": ["apps/family/dist", "apps/kitchen/dist"],
   "defaultApp": "family"
 }
 ```
@@ -398,7 +398,7 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 
 ## Vite
 
-`examples/apps/notes` is a complete Vite app. The points that matter:
+The notes app (`apps/notes` in the starter) is a complete Vite app. The points that matter:
 
 - Set `base: './'` in `vite.config.ts`. With the default `'/'`, Vite writes `/assets/…` URLs, which the build warns about and which don't load at `/apps/<id>/`.
 - Put `manifest.webmanifest` and the icons in `public/`, so Vite copies them unchanged into `dist/`, and link the manifest with a relative URL in `index.html`: `<link rel="manifest" href="manifest.webmanifest">`.
@@ -495,8 +495,8 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 ## Development loop
 
 - `npm run build` builds the app workspaces, validates and builds every app in `housekey.apps.json` and prints warnings; `npm run dev` builds and starts `wrangler dev` on `http://localhost:8787`. Re-run the build after changing an app (the entry page is built into the Worker).
-- `npm run seed:local` creates roles and people (with their settings) from a JSON file (the default is a built-in example, `packages/build/seed.example.json`, which gives Alice and Bob read and write access to notes, and Grandma read access only with simple mode on; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. With several apps, an optional `app` per person picks an app id from `housekey.apps.json`; without it (or with an unknown id) the person gets the default app.
-- For a faster loop, run your app's own dev server next to `npm run dev`. The notes example does this with `npm run dev -w examples/apps/notes`:
+- `npm run seed:local` creates roles and people (with their settings) from a JSON file (the default is a built-in example, `seed.example.json` in the `@housekey/build` package, which gives Alice and Bob read and write access to notes, and Grandma read access only with simple mode on; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. With several apps, an optional `app` per person picks an app id from `housekey.apps.json`; without it (or with an unknown id) the person gets the default app.
+- For a faster loop, run your app's own dev server next to `npm run dev`. The notes example does this with `npm run dev -w apps/notes`:
   - Open an invite link on `http://localhost:8787` first. Cookies don't depend on the port, so the session then also works on the dev server's port (Safari may not send the cookie to `http://localhost`; use Chrome or Firefox for this).
   - Proxy `/api`, `/_hk` and `/manifest` to `http://localhost:8787`. The framework checks the `Origin` header on every write (Vite's `changeOrigin` changes `Host`, not `Origin`), so rewrite it for the dev server's own requests only; any other site's Origin passes through and is still refused:
 

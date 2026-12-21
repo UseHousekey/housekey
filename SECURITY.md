@@ -8,8 +8,8 @@ A useful report says what an attacker can do, what they need for it (an invite l
 
 ## Supported versions
 
-Only the latest release gets security fixes. Instances update by pulling the new version (see **Updating** in the README).
+Only the latest release of the `@housekey` packages gets security fixes, as a new version on npm with a `Security` entry in the [changelog](CHANGELOG.md). Instances take it through Dependabot's pull request, which comes a week after the release, or right away with `npm run update-housekey` (see [Updating](https://github.com/UseHousekey/housekey-starter#updating) in the starter's README).
 
 ## Scope
 
-Housekey's security model (sessions, invites, admin step-up, viewing as another person, pairing, headers) is described in [docs/architecture.md](docs/architecture.md#security-model). Problems in apps or modules that an instance owner wrote themselves are outside Housekey, unless the framework makes them easy to get wrong.
+Housekey's security model (sessions, invites, admin step-up, viewing as another person, pairing, headers) is described in [docs/architecture.md](docs/architecture.md#security-model). The [starter](https://github.com/UseHousekey/housekey-starter) (its Docker files, Compose example and workflows) is covered too; report its problems here. Problems in apps or modules that an instance owner wrote themselves, or installed from someone else, are outside Housekey, unless the framework makes them easy to get wrong.
