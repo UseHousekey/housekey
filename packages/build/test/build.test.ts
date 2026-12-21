@@ -556,6 +556,14 @@ describe('app files', () => {
     expect(warnings).toContain('one: main.js registers a service worker; apps must not, the framework owns /sw.js');
   });
 
+  it("doesn't warn about the framework's own service worker, which the toolkit registers for notifications", () => {
+    loadApp(writeApp('one', {}, { 'main.js': 'navigator.serviceWorker.register("/sw.js",{scope:"/"})' }), warn);
+    loadApp(writeApp('two', {}, { 'main.js': "navigator.serviceWorker.register( '/sw.js' );\nnavigator.serviceWorker.register(\n  `/sw.js`,\n  { scope: '/' },\n);" }), warn);
+    expect(warnings.filter((w) => w.includes('service worker'))).toEqual([]);
+    loadApp(writeApp('three', {}, { 'main.js': 'navigator.serviceWorker.register( "/worker.js")' }), warn);
+    expect(warnings.filter((w) => w.includes('service worker'))).toHaveLength(1);
+  });
+
   it('versions the whole folder', () => {
     const folder = writeApp('one');
     const before = loadApp(folder, warn).entry.version;

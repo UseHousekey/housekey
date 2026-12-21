@@ -10,7 +10,7 @@ Build tool for a Housekey instance. Run in the instance's folder:
 | `housekey-build server` | Bundles `src/server.ts` into `dist/server/server.mjs`, which runs without `node_modules`. |
 | `housekey-build check-modules [file...]` | Checks that modules have no Cloudflare or Node imports, also in a repository that holds only a module. |
 | `housekey-build seed [file]` | Puts example people in the local development database and prints their invite links. |
-| `housekey-build update [--latest]` | Updates every `@housekey/*` package in the root `package.json` together (npm ignores `npm update @housekey/*`). Without `--latest` it stays within the version ranges and says when a newer version with breaking changes exists. If a module doesn't fit the new version, `package.json` and `package-lock.json` are put back. |
+| `housekey-build update [--latest]` | Updates every `@housekey/*` package in the root `package.json` together (npm ignores `npm update @housekey/*`). Without `--latest` it stays within the version ranges and says when a newer version with breaking changes exists. With `--latest` the framework's packages move to the newest Housekey version and a module published under `@housekey/` to its own newest release, since a module has a version number of its own. If a module doesn't fit the new version, `package.json` and `package-lock.json` are put back. |
 
 `housekey-build --help` lists the options.
 

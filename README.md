@@ -46,6 +46,8 @@ Your Housekey is your own copy of the [starter](https://github.com/UseHousekey/h
 - **On your own machine with Docker**, behind Caddy, which takes care of HTTPS: see [Run with Docker](https://github.com/UseHousekey/housekey-starter#run-with-docker) in the starter.
 - **On your computer first**, with Node 22.19 or later: `npm create @housekey@latest my-housekey` puts the starter in a new folder `my-housekey`. See [Your own apps and modules](https://github.com/UseHousekey/housekey-starter#your-own-apps-and-modules) in the starter.
 
+For a home with Home Assistant, start from the [Home Assistant template](https://github.com/UseHousekey/housekey-home-assistant/tree/main/template) instead: the starter with the Home Assistant module and a home app, with its own Deploy button, or `npm create @housekey@latest my-home -- --template home-assistant`.
+
 The [starter's README](https://github.com/UseHousekey/housekey-starter#readme) is the guide for owners: choosing your address, the setup code, Docker and backups, [updating](https://github.com/UseHousekey/housekey-starter#updating), phones, [recovery](https://github.com/UseHousekey/housekey-starter#recovery) when the admin loses their passkeys, and adding your own apps and modules. What changed in each version, and what you need to do for it, is in the [changelog](CHANGELOG.md).
 
 ## Security model

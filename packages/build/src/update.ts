@@ -12,6 +12,9 @@ export const CHANGELOG_URL = 'https://github.com/UseHousekey/housekey/blob/main/
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies'];
 
+/** The packages released together under one version; any other `@housekey/*` package, such as a module, has a version of its own. */
+const FRAMEWORK = new Set(['@housekey/admin-ui', '@housekey/build', '@housekey/client', '@housekey/cloudflare', '@housekey/core', '@housekey/create', '@housekey/node', '@housekey/testing']);
+
 export interface NpmResult {
   status: number | null;
   stdout: string;
@@ -92,7 +95,7 @@ export function updateHousekey(options: UpdateOptions): void {
   if (!existsSync(lockFile)) {
     throw new BuildError('update-housekey needs package-lock.json, so a failed update can be undone exactly. Run npm install, commit package-lock.json, then run this again.');
   }
-  const main = names.includes('@housekey/core') ? '@housekey/core' : names[0]!;
+  const main = names.includes('@housekey/core') ? '@housekey/core' : (names.find((name) => FRAMEWORK.has(name)) ?? names[0]!);
   const version = () => installed(main, root)?.version;
   const before = version();
   const saved = { manifest: readFileSync(manifestFile), lock: readFileSync(lockFile) };
@@ -116,11 +119,15 @@ export function updateHousekey(options: UpdateOptions): void {
     return;
   }
 
-  // An exact version, which npm saves as ^<version>; a range on the command line would need quoting for cmd.exe.
-  const args = options.latest ? ['install', '--no-audit', '--no-fund', ...names.map((name) => `${name}@${newest}`)] : ['update', '--no-audit', '--no-fund', ...names];
+  // The framework gets an exact version, which npm saves as ^<version>; a range on the command line would need quoting for cmd.exe.
+  // A module has a version line of its own, so it gets its newest release, and npm checks its peer range against the framework.
+  const target = (name: string) => `${name}@${FRAMEWORK.has(name) ? newest : 'latest'}`;
+  const args = options.latest ? ['install', '--no-audit', '--no-fund', ...names.map(target)] : ['update', '--no-audit', '--no-fund', ...names];
+  const modules = names.filter((name) => !FRAMEWORK.has(name));
   info(`npm ${args.join(' ')}`);
   if (npm(args, true).status !== 0) {
-    throw new BuildError(`npm could not update the Housekey packages (see above); ${restore()}`);
+    const hint = options.latest && modules.length > 0 ? `. If npm names a peer dependency, a module (${modules.join(', ')}) doesn't support Housekey ${newest} yet; see its changelog` : '';
+    throw new BuildError(`npm could not update the Housekey packages (see above)${hint}; ${restore()}`);
   }
   if (!checkModules()) {
     const rejected = version() ?? 'the new version';

@@ -103,6 +103,18 @@ describe('update-housekey', () => {
     expect(messages.join('\n')).not.toContain('is available');
   });
 
+  it('gives a module from another publisher its own newest release with --latest, and names it when npm fails', () => {
+    instance('0.1.1');
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { dependencies: Record<string, string> };
+    write('package.json', { ...manifest, dependencies: { ...manifest.dependencies, '@housekey/weather': '^0.4.0' } });
+    const { npm, calls } = fakeNpm('0.2.0', '0.1.1');
+    run({ npm, latest: true });
+    expect(calls).toContainEqual(['install', '--no-audit', '--no-fund', ...NAMES.map((n) => `${n}@0.2.0`), '@housekey/weather@latest']);
+    expect(() => run({ npm: fakeNpm('0.3.0', '0.2.0', ['install']).npm, latest: true })).toThrow(
+      /a module \(@housekey\/weather\) doesn't support Housekey 0\.3\.0 yet; see its changelog/,
+    );
+  });
+
   it('installs nothing with --latest when the newest version is already there, also a newer prerelease', () => {
     instance('0.3.0-beta.1');
     const { npm, calls } = fakeNpm('0.2.0', '0.3.0-beta.1');

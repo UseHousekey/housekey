@@ -19,6 +19,8 @@ const en = catalogs.en!;
 const require = createRequire(import.meta.url);
 /** The toolkit, boot, setup and offline scripts and the service worker, bundled when this package was built. */
 const BROWSER_SCRIPTS = join(import.meta.dirname, '../dist/browser');
+/** A service worker registration other than the framework's own `/sw.js`, which @housekey/client registers for notifications. */
+const OTHER_WORKER = /serviceWorker\s*\.\s*register\s*\((?!\s*(['"`])\/sw\.js\1)/;
 
 export interface BuildOptions {
   /** Instance root (where `housekey.apps.json` lives). */
@@ -212,7 +214,7 @@ export function loadApp(folder: string, warn: Warn, info: (message: string) => v
   }
   const assets = assetFiles(files);
   for (const file of assets) {
-    if (/\.m?js$/.test(file.rel) && /serviceWorker\s*\.\s*register/.test(readFileSync(file.abs, 'utf8'))) {
+    if (/\.m?js$/.test(file.rel) && OTHER_WORKER.test(readFileSync(file.abs, 'utf8'))) {
       appWarn(`${file.rel} registers a service worker; apps must not, the framework owns /sw.js`);
     }
   }
