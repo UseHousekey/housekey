@@ -25,7 +25,7 @@ export default defineConfig({
         test: {
           name: 'node',
           environment: 'node',
-          include: ['test/node/**/*.test.ts', 'packages/{build,client,node,testing}/test/**/*.test.ts', 'examples/services/*/test/**/*.test.ts'],
+          include: ['test/node/**/*.test.ts', 'packages/{build,client,create,node,testing}/test/**/*.test.ts', 'examples/services/*/test/**/*.test.ts'],
         },
       },
       {

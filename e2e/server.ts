@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 /**
@@ -10,21 +10,28 @@ import { DatabaseSync } from 'node:sqlite';
  */
 export const TARGET: 'cloudflare' | 'node' = process.env.HK_E2E_TARGET === 'node' ? 'node' : 'cloudflare';
 
-export const ROOT = join(import.meta.dirname, '..');
+const FRAMEWORK = join(import.meta.dirname, '..');
+/**
+ * An owner's instance (a copy of the starter with the packages installed) to test instead of this
+ * repository, set by `npm run test:starter`. It is built with its own installed tools and serves
+ * only its own apps and modules, so only the tests tagged @instance run against it.
+ */
+export const INSTANCE = process.env.HK_E2E_INSTANCE ? resolve(process.env.HK_E2E_INSTANCE) : undefined;
+export const ROOT = INSTANCE ?? FRAMEWORK;
 const STATE_ROOT = TARGET === 'node' ? join(ROOT, 'dist/e2e-node') : join(ROOT, '.wrangler');
 export const PERSIST_DIR = join(STATE_ROOT, 'e2e');
 export const ADMIN_PERSIST_DIR = join(STATE_ROOT, 'e2e-admin');
 export const ONE_APP_PERSIST_DIR = join(STATE_ROOT, 'e2e-one-app');
-const NODE_SERVER = join(ROOT, 'dist/test/server/server.mjs');
-const NODE_SERVER_ONE_APP = join(ROOT, 'dist/test/server/server-one-app.mjs');
+const NODE_SERVER = join(ROOT, INSTANCE ? 'dist/server/server.mjs' : 'dist/test/server/server.mjs');
+const NODE_SERVER_ONE_APP = INSTANCE ? NODE_SERVER : join(ROOT, 'dist/test/server/server-one-app.mjs');
 const WRANGLER = join(ROOT, 'node_modules/wrangler/bin/wrangler.js');
-const HOUSEKEY_BUILD = join(ROOT, 'packages/build/bin/housekey-build.mjs');
-export const TEST_CONFIG = join(ROOT, 'test/wrangler.jsonc');
-/** Same as the test configuration, but the Worker serves only the notes app. */
-export const ONE_APP_CONFIG = join(ROOT, 'test/wrangler.one-app.jsonc');
+const HOUSEKEY_BUILD = join(ROOT, INSTANCE ? 'node_modules/@housekey/build/bin/housekey-build.mjs' : 'packages/build/bin/housekey-build.mjs');
+export const TEST_CONFIG = join(ROOT, INSTANCE ? 'wrangler.jsonc' : 'test/wrangler.jsonc');
+/** Same as the test configuration, but the Worker serves only the notes app (an instance has only that app). */
+export const ONE_APP_CONFIG = INSTANCE ? TEST_CONFIG : join(ROOT, 'test/wrangler.one-app.jsonc');
 /** The secret of the test module `probe` (test/probe-modules.ts); `unconfigured` gets none. */
 export const PROBE_TOKEN = 'probe-token-for-e2e';
-const HELLO_SERVICE = join(ROOT, 'examples/services/hello/src/server.ts');
+const HELLO_SERVICE = join(FRAMEWORK, 'examples/services/hello/src/server.ts');
 const TEST_BUILD_ARGS = ['--config', 'test/housekey.apps.json', '--out', 'dist/test/assets', '--registry', 'test/generated/registry.ts'];
 
 function run(args: string[]): string {
@@ -45,8 +52,17 @@ export function freePort(): Promise<number> {
   });
 }
 
-/** The same steps as `npm run build:test`: the packages, app workspaces, test registry and assets; on Node also the server bundles. */
+/**
+ * The same steps as `npm run build:test`: the packages, app workspaces, test registry and assets; on
+ * Node also the server bundles. An instance builds like its `build` and `build:node` scripts.
+ */
 function buildForTests(): void {
+  if (INSTANCE) {
+    run([HOUSEKEY_BUILD, 'apps']);
+    run([HOUSEKEY_BUILD]);
+    if (TARGET === 'node') run([HOUSEKEY_BUILD, 'server']);
+    return;
+  }
   run([join(ROOT, 'scripts/build-packages.mjs')]);
   run([HOUSEKEY_BUILD, 'apps']);
   run([HOUSEKEY_BUILD, ...TEST_BUILD_ARGS]);
@@ -97,7 +113,7 @@ export function buildAndSeed(baseUrl: string): Record<string, string> {
   rmSync(PERSIST_DIR, { recursive: true, force: true });
   const out = join(PERSIST_DIR, 'links.json');
   const target = TARGET === 'node' ? ['--database', databaseFile(PERSIST_DIR)] : ['--persist-to', PERSIST_DIR, '--config', TEST_CONFIG];
-  run([HOUSEKEY_BUILD, 'seed', join(ROOT, 'e2e/seed.json'), ...target, '--base-url', baseUrl, '--out', out]);
+  run([HOUSEKEY_BUILD, 'seed', join(FRAMEWORK, 'e2e/seed.json'), ...target, '--base-url', baseUrl, '--out', out]);
   const links = JSON.parse(readFileSync(out, 'utf8')) as { name: string; url: string }[];
   return Object.fromEntries(links.map((l) => [l.name, l.url]));
 }
@@ -112,7 +128,7 @@ export async function startServer(port: number, persistTo = PERSIST_DIR, options
   }
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', options.oneApp ? NODE_SERVER_ONE_APP : NODE_SERVER], {
     cwd: ROOT,
-    env: { ...process.env, HOUSEKEY_INSECURE_LOCAL: '1', PUBLIC_ORIGIN: '', PORT: String(port), DATABASE_PATH: databaseFile(persistTo), LOCALE: 'en', SETUP_CODE: '', PROBE_TOKEN: PROBE_TOKEN, ...(helloUrl() ? { HELLO_URL: helloUrl() } : {}) },
+    env: { ...process.env, HOUSEKEY_INSECURE_LOCAL: '1', PUBLIC_ORIGIN: '', PORT: String(port), DATABASE_PATH: databaseFile(persistTo), LOCALE: 'en', SETUP_CODE: '', ...(INSTANCE ? {} : { PROBE_TOKEN }), ...(helloUrl() ? { HELLO_URL: helloUrl() } : {}) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));
@@ -124,7 +140,7 @@ function startWrangler(port: number, persistTo: string, inspectorPort: number | 
   const inspector = inspectorPort === undefined ? [] : ['--inspector-port', String(inspectorPort)];
   const child = spawn(
     process.execPath,
-    [WRANGLER, 'dev', '--config', config, '--port', String(port), '--persist-to', persistTo, '--var', `PROBE_TOKEN:${PROBE_TOKEN}`, ...(helloUrl() ? ['--var', `HELLO_URL:${helloUrl()}`] : []), ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
+    [WRANGLER, 'dev', '--config', config, '--port', String(port), '--persist-to', persistTo, ...(INSTANCE ? [] : ['--var', `PROBE_TOKEN:${PROBE_TOKEN}`]), ...(helloUrl() ? ['--var', `HELLO_URL:${helloUrl()}`] : []), ...inspector, '--show-interactive-dev-session=false', '--log-level', 'warn'],
     { cwd: ROOT, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   child.stdout?.on('data', (d: Buffer) => process.env.HK_E2E_DEBUG && process.stdout.write(d));

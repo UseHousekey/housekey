@@ -284,7 +284,7 @@ describe('the release workflow', () => {
   it('runs on version tags only, with no permissions by default', () => {
     expect(workflow).toMatch(/^on:\n {2}push:\n {4}tags: \['v\*'\]\n\n/m);
     expect(workflow).toMatch(/^permissions: \{\}$/m);
-    expect(Object.keys(jobs)).toEqual(['test', 'pack', 'publish']);
+    expect(Object.keys(jobs)).toEqual(['test', 'pack', 'starter', 'publish']);
   });
 
   it('pins every action to a full commit SHA', () => {
@@ -296,8 +296,14 @@ describe('the release workflow', () => {
   it('publishes only from the job behind the npm environment, without tokens', () => {
     expect(jobs.publish).toMatch(/^ {4}environment: npm$/m);
     expect(jobs.publish).toMatch(/^ {4}permissions:\n {6}id-token: write\n(?! {6})/m);
-    expect(jobs.publish).toMatch(/^ {4}needs: \[test, pack\]$/m);
-    for (const job of ['test', 'pack']) {
+    expect(jobs.publish).toMatch(/^ {4}needs: \[test, pack, starter\]$/m);
+    expect(jobs.publish).toContain("if: ${{ !cancelled() && github.repository == 'UseHousekey/housekey' && needs.test.result == 'success' && needs.pack.result == 'success' }}");
+    expect(jobs.publish).toMatch(/^ {10}artifact-ids: \$\{\{ needs\.pack\.outputs\.artifact-id \}\}$/m);
+    expect(jobs.publish).not.toMatch(/^ {10}name: packages$/m);
+    expect(jobs.publish).toContain('echo "$SUMS  SHA256SUMS" | sha256sum --check --strict');
+    expect(jobs.pack).toMatch(/^ {6}artifact-id: \$\{\{ steps\.upload\.outputs\.artifact-id \}\}$/m);
+    expect(jobs.starter).not.toMatch(/^ {4}outputs:/m);
+    for (const job of ['test', 'pack', 'starter']) {
       expect(jobs[job], job).toMatch(/^ {4}permissions:\n {6}contents: read\n(?! {6})/m);
       expect(jobs[job], job).not.toContain('npm publish');
     }

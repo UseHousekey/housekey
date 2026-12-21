@@ -37,6 +37,7 @@ const ALLOWED: Record<string, RegExp[]> = {
   node: [COMPILED],
   client: [COMPILED, /^client\.d\.ts$/],
   testing: [COMPILED],
+  create: [COMPILED, /^bin\/create-housekey\.mjs$/],
   build: [COMPILED, /^bin\/housekey-build\.mjs$/, /^seed\.example\.json$/, /^THIRD-PARTY-LICENSES\.txt$/],
   'admin-ui': [/^dist\/(?:index\.html|manifest\.webmanifest|icon-[\w-]+\.png|assets\/[\w-]+\.(?:js|css))$/, /^THIRD-PARTY-LICENSES\.txt$/],
 };
@@ -139,5 +140,10 @@ describe('published packages', () => {
       else for (const list of lists) expect(list ?? {}).not.toHaveProperty('drizzle-orm');
       expect(pkg.peerDependencies ?? {}).not.toHaveProperty('drizzle-orm');
     });
+  });
+
+  it('keeps @housekey/create free of dependencies, since npm create downloads it on every use', () => {
+    const create = manifest('create');
+    expect([create.dependencies, create.peerDependencies].map((list) => Object.keys(list ?? {}))).toEqual([[], []]);
   });
 });

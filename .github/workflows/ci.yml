@@ -31,3 +31,41 @@ jobs:
       - run: npm run e2e
       - run: npm run build
 
+  # Installs the packages from tarballs into a copy of the starter, as an owner would get them, and
+  # runs its checks, the end-to-end tests, the Docker image and an update (npm run test:starter).
+  starter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # While the starter is private, GitHub asks for credentials and the job only warns; any other
+      # failure to reach it fails the job.
+      - name: Get the starter
+        id: starter
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          url=https://github.com/UseHousekey/housekey-starter
+          if ! out=$(git ls-remote "$url" HEAD 2>&1); then
+            echo "$out"
+            if grep -qE 'could not read Username|Repository not found' <<< "$out"; then
+              echo "::warning::UseHousekey/housekey-starter can't be read (still private?), so the install test was skipped."
+              exit 0
+            fi
+            exit 1
+          fi
+          git clone --quiet --depth 1 "$url" "$RUNNER_TEMP/starter"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+      - if: steps.starter.outputs.found == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.starter.outputs.found == 'true'
+        run: npm ci
+      - if: steps.starter.outputs.found == 'true'
+        run: npx playwright install --with-deps chromium
+      - if: steps.starter.outputs.found == 'true'
+        run: npm run test:starter -- "$RUNNER_TEMP/starter" --allow-drift

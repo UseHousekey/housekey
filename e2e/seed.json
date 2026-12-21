@@ -103,6 +103,13 @@
       "roles": [
         "readers"
       ]
+    },
+    {
+      "name": "Pia",
+      "app": "notes",
+      "roles": [
+        "family"
+      ]
     }
   ]
 }

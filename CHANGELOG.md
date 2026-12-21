@@ -26,5 +26,6 @@ The first release.
   - `@housekey/client`: the JavaScript toolkit for apps.
   - `@housekey/admin-ui`: the admin section.
   - `@housekey/testing`: helpers for testing a module on Node with an in-memory SQLite database.
+  - `@housekey/create`: `npm create @housekey@latest my-housekey` makes a new instance from the starter, for the same Housekey version.
 
 [unreleased]: https://github.com/UseHousekey/housekey/commits/main

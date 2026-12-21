@@ -13,11 +13,12 @@ This document describes how Housekey v1 works: its components, how a request is 
 | `packages/admin-ui` (`@housekey/admin-ui`) | The admin single-page app (Preact), published as built static files. |
 | `packages/build` (`@housekey/build`) | The build CLI, `housekey-build`: validates apps, processes their entry pages, checks that modules are portable, writes the generated app registry and assembles static assets and the service worker. Also builds the app workspaces, bundles the Node server, checks the Worker size and seeds a local database. |
 | `packages/testing` (`@housekey/testing`) | Test helpers for modules: an in-memory instance on Node. |
+| `packages/create` (`@housekey/create`) | `npm create @housekey@latest <folder>`: downloads the starter for its own version from GitHub into a new folder. Plain Node, no dependencies. |
 | `examples/` | An example module and an example app (notes). |
 
 Every package is published as plain ES modules with types (`dist/`), which Node can import directly. All of them share one version and depend on each other at exactly that version, and the build stops when an instance has installed different ones. Only the core depends on `drizzle-orm`, at one exact version, and passes it on: modules import `@housekey/core/drizzle`, the adapters take their database drivers from `@housekey/core/drivers`, so the framework and the modules always use the same copy. An instance's root `package.json` lists every Housekey package it uses: `@housekey/core` (its registry and modules import it), the adapter it runs on, `@housekey/client` for its apps and, as devDependencies, `@housekey/build` and, for module tests, `@housekey/testing`. Its apps and modules list them as `"*"`, so they take the root's copy and an update only changes the root.
 
-An instance (your deployment) starts as a copy of the [starter](https://github.com/UseHousekey/housekey-starter) and consists of:
+An instance (your deployment) starts as a copy of the [starter](https://github.com/UseHousekey/housekey-starter) (through the Deploy button, **Use this template** or `npm create @housekey@latest`) and consists of:
 
 - `housekey.apps.json`: which app folders to include (data only), for example `{ "apps": ["apps/notes/dist"] }`, usually one; with several, an optional `"defaultApp"` names the app for people without an assigned app. The build reads it and generates `src/generated/registry.ts` (not committed; `npm run build`, `dev`, `test` and `typecheck` regenerate it).
 - `src/modules.ts`: the modules to load; `src/worker.ts` (the Worker entry) and `src/server.ts` (the Node entry) both load this list.

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 import { executeSql, querySql } from './server';
 
 const baseUrl = () => process.env.HK_E2E_BASE_URL!;
@@ -24,7 +24,7 @@ async function screenshot(page: Page, file: string): Promise<void> {
   await page.screenshot({ path: join(dir, file), fullPage: true });
 }
 
-test('a person with notes.write creates, edits and deletes a note', async ({ page }) => {
+test('a person with notes.write creates, edits and deletes a note', { tag: '@instance' }, async ({ page }) => {
   page.on('dialog', (dialog) => void dialog.accept());
   await joinNotes(page, 'Nina');
   await expect(page.getByText('No notes yet.')).toBeVisible();
@@ -48,7 +48,7 @@ test('a person with notes.write creates, edits and deletes a note', async ({ pag
   await expect(page.getByText('No notes yet.')).toBeVisible();
 });
 
-test('a note body with HTML shows as text', async ({ page }) => {
+test('a note body with HTML shows as text', { tag: '@instance' }, async ({ page }) => {
   await joinNotes(page, 'Wendy');
   const html = '<img src=x onerror="window.injected=1"><b>bold</b>';
   await page.getByLabel('New note').fill(html);
@@ -61,7 +61,7 @@ test('a note body with HTML shows as text', async ({ page }) => {
   await screenshot(page, 'notes-writer-phone.png');
 });
 
-test('a person with only notes.read sees no edit UI and gets 403 from the API', async ({ page }) => {
+test('a person with only notes.read sees no edit UI and gets 403 from the API', { tag: '@instance' }, async ({ page }) => {
   const [rita] = querySql<{ id: string }>("SELECT id FROM hk_person WHERE name = 'Rita'");
   executeSql(`INSERT INTO notes_note (id, person_id, body, created_at, updated_at) VALUES ('e2e-rita-1', '${rita!.id}', 'Doctor on Tuesday', 1, 1)`);
 
@@ -81,4 +81,29 @@ test('a person with only notes.read sees no edit UI and gets 403 from the API', 
   await page.reload();
   await expect(notes(page).locator('.body')).toHaveText('Doctor on Tuesday');
   await screenshot(page, 'notes-reader-phone.png');
+});
+
+test('on an iPhone the notes app shows a pairing code, which signs in the installed app as the same person', { tag: '@instance' }, async ({ browser }) => {
+  const safari = await browser.newContext({ ...devices['iPhone 13'] });
+  const page = await safari.newPage();
+  await joinNotes(page, 'Pia');
+  // The code is shown in a closed shadow root, so it is read from the response the button causes.
+  const created = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/me/pair-code'));
+  await page.getByRole('button', { name: 'Show a pairing code' }).click();
+  const { code } = (await (await created).json()) as { code: string };
+  expect(code).toMatch(/^[0-9]{8}$/);
+
+  const installed = await browser.newContext({ ...devices['iPhone 13'] });
+  const app = await installed.newPage();
+  await app.goto(`${baseUrl()}/`);
+  // The code form is only visible in standalone display mode, which Playwright can't emulate.
+  await app.evaluate((value) => {
+    const form = document.querySelector<HTMLFormElement>('form[action="/pair"]')!;
+    form.querySelector('input')!.value = value;
+    form.requestSubmit();
+  }, code);
+  await expect(app).toHaveURL(`${baseUrl()}/apps/notes/`);
+  await expect(app.locator('#who')).toHaveText('Signed in as Pia');
+  await installed.close();
+  await safari.close();
 });

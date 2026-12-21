@@ -34,7 +34,7 @@ function section(page: Page, heading: string): Locator {
   return page.locator('section.panel').filter({ has: page.getByRole('heading', { name: heading, exact: true }) });
 }
 
-test('one app: setup, admin without app picker, invite, join, manifest and per-person adaptation', async ({ browser }) => {
+test('one app: setup, admin without app picker, invite, join, manifest and per-person adaptation', { tag: '@instance' }, async ({ browser }) => {
   test.setTimeout(120_000);
   const adminContext = await browser.newContext();
   const admin = await adminContext.newPage();
@@ -137,7 +137,7 @@ test('one app: setup, admin without app picker, invite, join, manifest and per-p
   await adminContext.close();
 });
 
-test("a visitor's welcome page shows the only app's name, icon, colours and welcome text", async ({ browser }) => {
+test("a visitor's welcome page shows the only app's name, icon, colours and welcome text", { tag: '@instance' }, async ({ browser }) => {
   // Runs after the test above, which finished setup on this instance.
   const context = await browser.newContext();
   const page = await context.newPage();

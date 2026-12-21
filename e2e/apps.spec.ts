@@ -86,8 +86,8 @@ test('a join.html page on a phone in a chat app: the notice, the app styles unde
   await context.close();
 });
 
-test('static files get the headers from the asset root _headers file', async ({ request }) => {
-  for (const path of ['/_hk/hk.css', '/_hk/offline.html', '/sw.js', '/apps/hello/manifest.webmanifest']) {
+test('static files get the headers from the asset root _headers file', { tag: '@instance' }, async ({ request }) => {
+  for (const path of ['/_hk/hk.css', '/_hk/offline.html', '/sw.js', '/apps/notes/manifest.webmanifest']) {
     const headers = (await request.get(baseUrl() + path)).headers();
     expect(headers['x-content-type-options'], path).toBe('nosniff');
     expect(headers['x-frame-options'], path).toBe('DENY');

@@ -8,6 +8,8 @@ export default defineConfig({
   fullyParallel: false,
   timeout: 60_000,
   reporter: [['list']],
+  // Against an owner's instance (npm run test:starter) only the tests that need nothing beyond the starter run.
+  grep: process.env.HK_E2E_INSTANCE ? /@instance/ : undefined,
   use: {
     ...devices['Desktop Chrome'],
     trace: 'retain-on-failure',

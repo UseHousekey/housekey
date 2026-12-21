@@ -20,7 +20,7 @@ function run(packageName, bin, args, cwd) {
 }
 
 // In dependency order. The old output goes first, so a renamed source file leaves nothing behind in a package.
-for (const name of ['core', 'cloudflare', 'node', 'client', 'build', 'testing']) {
+for (const name of ['core', 'cloudflare', 'node', 'client', 'build', 'testing', 'create']) {
   const folder = join(packages, name);
   rmSync(join(folder, 'dist'), { recursive: true, force: true });
   run('typescript', 'tsc', ['-p', 'tsconfig.build.json'], folder);

@@ -221,7 +221,7 @@ When a daily limit is reached, the instance stops answering until the next day (
 
 Build one app. It shows or hides pages per person based on their permissions, and adapts its look with their settings. The [app contract](docs/app-contract.md#one-app-for-everyone) shows the pattern, and the example notes app does it on a small scale. An app is a folder of static files with an `index.html` and a standard web app manifest, whose `"housekey"` member holds Housekey's own fields (the app id and the minimum permissions someone needs to use it). The app can also set the greeting on the join page and the look of the public welcome page, or bring its own `join.html` and `welcome.html` templates; see [Join page](docs/app-contract.md#join-page).
 
-Your instance is a copy of the [starter](https://github.com/UseHousekey/housekey-starter), which holds only your own files; the framework comes from npm:
+Your instance is a copy of the [starter](https://github.com/UseHousekey/housekey-starter), which holds only your own files; the framework comes from npm. To make one on your computer, `npm create @housekey@latest my-housekey` downloads the starter into a new folder. The copy has:
 
 - `src/modules.ts`: the modules to load, used by both `src/worker.ts` (Cloudflare) and `src/server.ts` (Node);
 - `housekey.apps.json`: the app folder to include (usually one);

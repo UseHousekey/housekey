@@ -1,0 +1,32 @@
+{
+  "name": "@housekey/create",
+  "version": "0.1.0",
+  "description": "Creates a new Housekey instance from the starter: npm create @housekey@latest my-housekey.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/UseHousekey/housekey.git",
+    "directory": "packages/create"
+  },
+  "homepage": "https://github.com/UseHousekey/housekey#readme",
+  "bugs": {
+    "url": "https://github.com/UseHousekey/housekey/issues"
+  },
+  "type": "module",
+  "bin": {
+    "create-housekey": "./bin/create-housekey.mjs"
+  },
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
