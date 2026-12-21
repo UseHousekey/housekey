@@ -40,7 +40,7 @@
     "release:version": "node scripts/release.mjs version",
     "check:starter": "node scripts/check-starter.mjs",
     "test:starter": "node scripts/test-starter.mjs",
-    "screenshots": "npm run build:node && node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
     "@housekey/client": "file:packages/client",

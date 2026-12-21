@@ -34,7 +34,7 @@ The download only goes to the starter's archives (or a named template's) on `cod
 
 | Name | What you get |
 |---|---|
-| `home-assistant` | The starter with the [Home Assistant module](https://github.com/UseHousekey/housekey-home-assistant) and a home app in place of the notes app. |
+| `home-assistant` | The starter with the [Home Assistant module](https://github.com/UseHousekey/housekey-home-assistant) and a home app in place of the starter's Full house app. |
 
 ```sh
 npm create @housekey@latest my-home -- --template home-assistant

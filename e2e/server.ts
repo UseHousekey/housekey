@@ -27,7 +27,7 @@ const NODE_SERVER_ONE_APP = INSTANCE ? NODE_SERVER : join(ROOT, 'dist/test/serve
 const WRANGLER = join(ROOT, 'node_modules/wrangler/bin/wrangler.js');
 const HOUSEKEY_BUILD = join(ROOT, INSTANCE ? 'node_modules/@housekey/build/bin/housekey-build.mjs' : 'packages/build/bin/housekey-build.mjs');
 export const TEST_CONFIG = join(ROOT, INSTANCE ? 'wrangler.jsonc' : 'test/wrangler.jsonc');
-/** Same as the test configuration, but the Worker serves only the notes app (an instance has only that app). */
+/** Same as the test configuration, but the Worker serves only the notes app; on an instance, its own configuration with its one app. */
 export const ONE_APP_CONFIG = INSTANCE ? TEST_CONFIG : join(ROOT, 'test/wrangler.one-app.jsonc');
 /** The secret of the test module `probe` (test/probe-modules.ts); `unconfigured` gets none. */
 export const PROBE_TOKEN = 'probe-token-for-e2e';
@@ -120,7 +120,7 @@ export function buildAndSeed(baseUrl: string): Record<string, string> {
 
 /**
  * Starts the server under test on `http://localhost:<port>` with its state in `persistTo`; `oneApp`
- * serves only the notes app.
+ * serves only one app (the notes app here, the instance's own app on an instance).
  */
 export async function startServer(port: number, persistTo = PERSIST_DIR, options: { oneApp?: boolean; inspector?: boolean } = {}): Promise<ChildProcess> {
   if (TARGET === 'cloudflare') {

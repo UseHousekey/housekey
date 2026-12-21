@@ -1,72 +1,31 @@
-// Compares the notes example and the Cloudflare configuration of this repository with a checkout of
-// the starter (github.com/UseHousekey/housekey-starter), where owners get their own copy of them.
+// Compares the Cloudflare configuration and the entry files of this repository with a checkout of the
+// starter (github.com/UseHousekey/housekey-starter), where owners get their own copy of them, and
+// checks what the starter's package.json must keep. The starter's apps and modules are its own: its
+// example app lives only there, and src/modules.ts lists the starter's modules, not this repository's.
 //
 //   npm run check:starter -- <starter folder>      (or set HOUSEKEY_STARTER)
 //
-// Intended differences are ignored: the package names and descriptions, which are the owner's in the
-// starter (also where src/modules.ts imports the notes module), and the "extends" line of a
-// tsconfig.json, whose path depends on the folder depth.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+// Line endings are the only intended difference in the compared files.
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Folders of this repository and where the same files live in the starter. */
-export const PAIRS = [
-  ['examples/apps/notes', 'apps/notes'],
-  ['examples/modules/notes', 'modules/notes'],
-  ['wrangler.jsonc', 'wrangler.jsonc'],
-  ['.dev.vars.example', '.dev.vars.example'],
-  ['src/worker.ts', 'src/worker.ts'],
-  ['src/server.ts', 'src/server.ts'],
-  ['src/modules.ts', 'src/modules.ts'],
-];
-
-const SKIPPED = new Set(['node_modules', 'dist', '.wrangler', '.vite']);
-
-function listFiles(base) {
-  if (!existsSync(base)) return [];
-  const out = [];
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (SKIPPED.has(entry.name) || entry.name.endsWith('.tsbuildinfo')) continue;
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else out.push(relative(base, path).replaceAll('\\', '/'));
-    }
-  };
-  walk(base);
-  return out.sort();
-}
+/** Files of this repository that the starter must hold unchanged. */
+export const FILES = ['wrangler.jsonc', '.dev.vars.example', 'src/worker.ts', 'src/server.ts'];
 
 /** The file's content with the intended differences taken out. */
-export function normalise(name, content) {
-  if (content.includes('\0')) return content;
-  const text = content.replace(/\r\n/g, '\n');
-  if (name.endsWith('package.json')) {
-    const { name: _name, description: _description, ...rest } = JSON.parse(text);
-    return JSON.stringify(rest, null, 2);
-  }
-  if (name.endsWith('tsconfig.json')) return text.replace(/^\s*"extends":.*$/m, '');
-  if (name === 'src/modules.ts') return text.replaceAll("'@housekey/example-notes-module'", "'notes-module'");
-  return text;
+export function normalise(content) {
+  return content.replace(/\r\n/g, '\n');
 }
 
 /** Differences between this repository's files and the starter's, one line each; empty when they match. */
 export function compareStarter(frameworkRoot, starterRoot) {
   const problems = [];
-  for (const [ours, theirs] of PAIRS) {
-    const a = join(frameworkRoot, ours);
-    const b = join(starterRoot, theirs);
-    const single = existsSync(a) ? statSync(a).isFile() : !existsSync(b) || statSync(b).isFile();
-    const files = single ? [''] : [...new Set([...listFiles(a), ...listFiles(b)])].sort();
-    for (const file of files) {
-      const left = join(a, file);
-      const right = join(b, file);
-      const label = file ? `${theirs}/${file}` : theirs;
-      if (!existsSync(right)) problems.push(`${label}: missing in the starter`);
-      else if (!existsSync(left)) problems.push(`${label}: only in the starter (not in ${ours})`);
-      else if (normalise(label, readFileSync(left, 'latin1')) !== normalise(label, readFileSync(right, 'latin1'))) problems.push(`${label}: differs from ${file ? `${ours}/${file}` : ours}`);
-    }
+  for (const file of FILES) {
+    const ours = join(frameworkRoot, file);
+    const theirs = join(starterRoot, file);
+    if (!existsSync(theirs)) problems.push(`${file}: missing in the starter`);
+    else if (normalise(readFileSync(ours, 'utf8')) !== normalise(readFileSync(theirs, 'utf8'))) problems.push(`${file}: differs from this repository's`);
   }
   return [...problems, ...manifestProblems(frameworkRoot, starterRoot)];
 }
@@ -106,5 +65,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error('Change both the same way, so owners who start from the starter get what this repository tests.');
     process.exit(1);
   }
-  console.log('check-starter: the starter matches the notes example, the entries and wrangler.jsonc');
+  console.log(`check-starter: the starter's ${FILES.join(', ')} match this repository, and its package.json keeps what it must`);
 }

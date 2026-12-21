@@ -1,28 +1,23 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs script without type declarations
-import { compareStarter, PAIRS } from '../../scripts/check-starter.mjs';
+import { compareStarter, FILES } from '../../scripts/check-starter.mjs';
 
 const root = join(import.meta.dirname, '../..');
 const compare = compareStarter as (frameworkRoot: string, starterRoot: string) => string[];
 
 let starter: string;
 
-/** A starter as the real one looks: the same files, with the owner's package names and a shallower tsconfig. */
+/** A starter as the real one looks: the same configuration and entry files, with Windows line endings. */
 function makeStarter(): void {
-  for (const [ours, theirs] of PAIRS as [string, string][]) {
-    cpSync(join(root, ours), join(starter, theirs), { recursive: true, filter: (path) => !/[\\/](node_modules|dist)$/.test(path) });
+  for (const file of FILES as string[]) {
+    mkdirSync(dirname(join(starter, file)), { recursive: true });
+    writeFileSync(join(starter, file), readFileSync(join(root, file), 'utf8').replace(/\r?\n/g, '\r\n'));
   }
-  for (const [folder, name] of [['apps/notes', 'notes-app'], ['modules/notes', 'notes-module']] as const) {
-    const file = join(starter, folder, 'package.json');
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), name, description: 'Mine.' }, null, 2));
-    const tsconfig = join(starter, folder, 'tsconfig.json');
-    writeFileSync(tsconfig, readFileSync(tsconfig, 'utf8').replace(/"extends": "[^"]*"/, '"extends": "../../tsconfig.json"').replace(/\n/g, '\r\n'));
-  }
-  const modules = join(starter, 'src/modules.ts');
-  writeFileSync(modules, readFileSync(modules, 'utf8').replace('@housekey/example-notes-module', 'notes-module'));
+  mkdirSync(join(starter, 'src'), { recursive: true });
+  writeFileSync(join(starter, 'src/modules.ts'), "import { house } from 'house-module';\nexport const modules = [house];\n");
   writeFileSync(join(starter, 'package.json'), JSON.stringify(starterManifest()));
 }
 
@@ -39,26 +34,19 @@ beforeEach(() => {
 afterEach(() => rmSync(starter, { recursive: true, force: true }));
 
 describe('starter drift check', () => {
-  it('accepts the intended differences: package names, descriptions, tsconfig extends and line endings', () => {
+  it("accepts line endings and the starter's own src/modules.ts", () => {
     makeStarter();
     expect(compare(root, starter)).toEqual([]);
   });
 
-  it('reports changed, missing and extra files and a starter package.json that lost what it must keep', () => {
+  it('reports changed and missing files and a starter package.json that lost what it must keep', () => {
     makeStarter();
-    writeFileSync(join(starter, 'modules/notes/src/index.ts'), '// changed\n');
-    rmSync(join(starter, 'apps/notes/public/icon-512.png'));
-    writeFileSync(join(starter, 'modules/notes/src/extra.ts'), '');
-    const file = join(starter, 'apps/notes/package.json');
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), private: false }));
+    rmSync(join(starter, '.dev.vars.example'));
     writeFileSync(join(starter, 'src/server.ts'), readFileSync(join(starter, 'src/server.ts'), 'utf8').replace('modules }', 'modules: [] }'));
     writeFileSync(join(starter, 'package.json'), JSON.stringify({ ...starterManifest(), engines: { node: '>=20' }, scripts: { build: 'housekey-build', test: 'vitest run' }, cloudflare: {} }));
     expect(compare(root, starter)).toEqual([
-      'apps/notes/package.json: differs from examples/apps/notes/package.json',
-      'apps/notes/public/icon-512.png: missing in the starter',
-      'modules/notes/src/extra.ts: only in the starter (not in examples/modules/notes)',
-      'modules/notes/src/index.ts: differs from examples/modules/notes/src/index.ts',
-      'src/server.ts: differs from src/server.ts',
+      '.dev.vars.example: missing in the starter',
+      "src/server.ts: differs from this repository's",
       'package.json: cloudflare.bindings.SETUP_CODE.description must tell the Deploy to Cloudflare form what .dev.vars.example says about SETUP_CODE',
       'package.json: scripts.build must end with housekey-build check-size',
       'package.json: scripts.dev must start with npm run build &&',

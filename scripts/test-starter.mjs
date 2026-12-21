@@ -10,8 +10,8 @@
 // version ranges and writes its lock file as it would from npmjs.com; everything else comes from the
 // usual registry. --packs uses tarballs written earlier by `release.mjs pack` (as the release
 // workflow does) instead of building and packing them here. --allow-drift reports a difference between
-// the starter and this repository's notes example (scripts/check-starter.mjs) as a warning: in CI the
-// starter's main can trail a change here until the release it needs.
+// the starter's configuration and entry files and this repository's (scripts/check-starter.mjs) as a
+// warning: in CI the starter's main can trail a change here until the release it needs.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -73,7 +73,7 @@ const sha = (algorithm, data, encoding) => createHash(algorithm).update(data).di
  * An npm registry for the @housekey scope, serving packuments and tarballs from memory on the
  * loopback address; `listenAlso` adds the address Docker's build reaches on Linux.
  */
-function startRegistry() {
+export function startRegistry() {
   const packages = new Map();
   const tarballs = new Map();
   const handler = (req, res) => {
@@ -155,7 +155,7 @@ function npmCommand() {
  * Runs a command without blocking: the test registry answers from this process, so npm must never
  * wait on a synchronous spawn.
  */
-function run(command, args, { cwd, env = {}, capture = false, allowFailure = false } = {}) {
+export function run(command, args, { cwd, env = {}, capture = false, allowFailure = false } = {}) {
   const [file, ...pre] = command === 'npm' ? npmCommand() : [command];
   const shown = `${command} ${args.join(' ')}`;
   console.log(`> ${shown}${cwd ? `   (in ${cwd})` : ''}`);
@@ -331,21 +331,25 @@ async function expectStatus(response, status, what) {
   return response;
 }
 
-/** Joins with an invite link and writes a note; returns the session cookie. */
+const KEPT = { thing: 'telescope', light: 'violet' };
+
+/** Joins with an invite link, lights the window in the starter's Full house app and decorates it; returns the session cookie. */
 async function writeData(base, invite) {
   await expectStatus(await fetch(invite), 200, 'the invite page');
   const joined = await expectStatus(await fetch(invite, { method: 'POST', redirect: 'manual', headers: { Origin: base } }), 303, 'joining');
   const cookie = joined.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
   const headers = { Cookie: cookie, Origin: base, 'Content-Type': 'application/json' };
-  await expectStatus(await fetch(`${base}/api/notes`, { method: 'POST', headers, body: JSON.stringify({ body: 'Written before the update' }) }), 201, 'writing a note');
+  await expectStatus(await fetch(`${base}/api/house/hello`, { method: 'POST', headers, body: JSON.stringify({ locale: 'en' }) }), 200, 'lighting the window');
+  await expectStatus(await fetch(`${base}/api/house/window`, { method: 'PUT', headers, body: JSON.stringify(KEPT) }), 200, 'decorating the window');
   return cookie;
 }
 
 async function readData(base, cookie, label) {
   const me = await (await expectStatus(await fetch(`${base}/api/me`, { headers: { Cookie: cookie } }), 200, `${label}: /api/me`)).json();
-  const { notes } = await (await expectStatus(await fetch(`${base}/api/notes`, { headers: { Cookie: cookie } }), 200, `${label}: /api/notes`)).json();
-  if (me.person.name !== 'Alice' || !notes.some((note) => note.body === 'Written before the update')) fail(`${label}: the session or the note is gone (${JSON.stringify({ me, notes })})`);
-  for (const path of ['/_hk/hk.css', '/apps/notes/manifest.webmanifest']) await expectStatus(await fetch(`${base}${path}`), 200, `${label}: ${path}`);
+  const house = await (await expectStatus(await fetch(`${base}/api/house`, { headers: { Cookie: cookie } }), 200, `${label}: /api/house`)).json();
+  const alice = house.people?.find((person) => person.id === me.person.id);
+  if (me.person.name !== 'Alice' || !alice?.lit || alice.thing !== KEPT.thing || alice.light !== KEPT.light) fail(`${label}: the session or Alice's window is gone (${JSON.stringify({ me, house })})`);
+  for (const path of ['/_hk/hk.css', '/apps/full-house/manifest.webmanifest']) await expectStatus(await fetch(`${base}${path}`), 200, `${label}: ${path}`);
 }
 
 async function docker(site, work, registry, gateway) {
@@ -429,7 +433,7 @@ async function main() {
     log(`starter: ${starter.folder} at ${starter.commit} (${starter.files.length} tracked files${starter.clean ? '' : ', with uncommitted changes'})`);
     if (starter.untracked.length) console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : ''}${starter.untracked.length} untracked file(s) in the starter are not part of the test, which uses tracked files only: ${starter.untracked.join(', ')}`);
     const drift = await run(process.execPath, [join(root, 'scripts/check-starter.mjs'), starterFiles], { allowFailure: options.allowDrift });
-    if (drift.status !== 0) console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : ''}The starter differs from the notes example here (see above); the test goes on because of --allow-drift.`);
+    if (drift.status !== 0) console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : ''}The starter's configuration differs from this repository's (see above); the test goes on because of --allow-drift.`);
 
     let packs = options.packs && resolve(options.packs);
     if (!packs) {
@@ -530,7 +534,7 @@ async function main() {
     await run('npm', ['run', 'build'], { cwd: site, capture: true });
     await run('npm', ['run', 'build:node'], { cwd: site, capture: true });
     await withNodeServer(site, database, (base) => readData(base, cookie, `after the update to ${next}`));
-    console.log(`update ok: every @housekey package moved from ${version} to ${next}; the session and the note are still there`);
+    console.log(`update ok: every @housekey package moved from ${version} to ${next}; the session and Alice's lit, decorated window are still there`);
 
     passed = true;
     log(`passed in ${Math.round((Date.now() - started) / 1000)} s`);

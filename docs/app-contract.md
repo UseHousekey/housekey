@@ -1,6 +1,6 @@
 # App contract
 
-An app is a folder of static files with an `index.html` and a standard web app manifest. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on. The [starter](https://github.com/UseHousekey/housekey-starter) comes with one example app, `apps/notes` (TypeScript, Vite, plain DOM; in this repository it is `examples/apps/notes`), which talks to the example notes module.
+An app is a folder of static files with an `index.html` and a standard web app manifest. It can be written in anything that produces static files: plain HTML and JavaScript, a Vite build, Blazor WebAssembly, and so on. The [starter](https://github.com/UseHousekey/housekey-starter) comes with one example app, Full house (`apps/full-house`: TypeScript, Vite and Three.js, with its `house` module), which uses live updates, notifications and a daily job. A smaller example is the notes app in this repository, `examples/apps/notes` (TypeScript, Vite, plain DOM), which talks to the example notes module; the examples below come from it.
 
 **Build one app.** It shows or hides pages per person based on their permissions, and adapts its look with their settings. An instance normally has one app that everyone in the household uses, and every signed-in person gets it without the admin assigning anything (see [One app for everyone](#one-app-for-everyone)). Serving [several apps](#several-apps-advanced), with the admin assigning who gets which, is an optional, advanced setup.
 
@@ -21,9 +21,11 @@ A pattern that works well:
 - **Hiding a page is tidiness, not security.** App files are public, and the module behind every API checks the permission on the server anyway.
 - **Start from a cached menu.** Keep the last response's person id and permissions (not names, settings-driven content or module data) in `localStorage`, and draw only the menu from them straight away; when the fresh `/api/me` arrives, rebuild the menu and drop the cache if the person id differs. On a shared device the next person may briefly see the previous person's menu, which is harmless because hiding a page is not security. The app starts fast and still shows its menu offline.
 
-The notes example greets the person by name, shows the editor only with `notes.write`, shows a **Manage the household** tile only with the `admin` permission, and switches to a simple mode (larger text, no dates, no delete or sign-out buttons) when the person's settings contain `"simpleMode": true`:
+The starter's Full house does this on a small scale. Everyone sees the same house, with a window for each person; the invite button and **Make it yours** appear only with the `admin` permission, **Ask today’s question** only with `house.ask` or `admin`, and the person's settings switch on a simple mode (larger text, one large Answer button, no menu):
 
-![The notes example for two people. Alice has the family role and the admin permission: a "Manage the household" tile, the editor, and Edit and Delete on each note. Grandma has only notes.read and simple mode: larger text and her notes, without buttons.](images/hero.webp)
+![Full house for two people in the evening, with a lit window for each of Alice, Bob and Grandma. Alice is the admin; she has answered today's question and reads her answer and Bob's, with a menu button at the top. Grandma has no role and simple mode: larger text, an answer field and one large Answer button, no menu; the other answers wait until she gives hers.](images/hero.webp)
+
+The notes example in this repository does the same in a few lines: it greets the person by name, shows the editor only with `notes.write`, shows a **Manage the household** tile only with the `admin` permission, and switches to a simple mode (larger text, no dates, no delete or sign-out buttons) when the person's settings contain `"simpleMode": true`:
 
 ```ts
 const who = await me();
@@ -50,7 +52,7 @@ my-app/
 List the folder in your instance's `housekey.apps.json` (paths are relative to that file):
 
 ```json
-{ "apps": ["apps/notes/dist"] }
+{ "apps": ["apps/full-house/dist"] }
 ```
 
 Use forward slashes and paths relative to the file; the build rejects absolute paths and backslashes, because the deploy build runs on Linux.
@@ -142,9 +144,7 @@ Earlier versions read an `app.json` file. The build now stops with an error when
 
 The join page (`/join/<token>`) holds the invite token, so the framework renders it and no app code ever runs on it. An app can dress it in two ways: declaratively through the `"housekey"` member, or with a `join.html` template. Either way the framework keeps the Join form, the notice for in-app browsers ("This link is open inside another app…") and the notice that the device is signed in as someone else.
 
-Without any options the page shows the built-in "Hi {name}" greeting, with the app's icon, name and colours:
-
-<img src="images/join-phone.webp" width="240" alt="The join page of the notes example on a phone: the Notes app icon, &quot;Hi Grandma&quot;, a short explanation and a Join button in the app's colour">
+Without any options the page shows the built-in "Hi {name}" greeting, with the app's icon, name and colours.
 
 ### Greeting and image
 
@@ -160,6 +160,10 @@ Without any options the page shows the built-in "Hi {name}" greeting, with the a
 
 - `text` replaces the "Hi {name}" greeting at the top of the page. It is one text, or an object with a text per language; `en` is required and used for every language without its own text. The page language is the instance language (`LOCALE`), not the visitor's browser language. At most 200 characters per text. `{name}` is the only placeholder and becomes the invited person's name. Braces are allowed only as `{name}`, written exactly like that; any other brace is a build error, which catches typos such as `{naam}`, `{ name }` or `{{name}}` (that form is for `join.html`). The text is plain text: everything, the name included, is escaped.
 - `image` is an optional picture or logo shown under the app's icon and name: a PNG in the app folder (the path is relative to the manifest, like icons, and matches upper and lower case exactly), 64 to 4096 px wide and high. It does not need to be square.
+
+The starter's Full house sets both: "Your window is ready, {name}. Join, and your light comes on." and a picture of the house.
+
+<img src="images/join-phone.webp" width="240" alt="The join page of Full house on a phone: the app's icon and name, a picture of the house, &quot;Your window is ready, Grandma. Join, and your light comes on.&quot;, a short explanation and a Join button in the app's colour">
 
 ### join.html
 
@@ -447,7 +451,7 @@ Several people can use the same device one after another, and the admin can view
 
 On iPhone, an app added to the home screen does not share Safari's cookies, so it starts signed out. Show a pairing button in your app when `install.platform()` is `'ios-safari'` and call `pairing.show()`: it displays the code with the text "Type this into the app on this phone. Never read it out or send it to anyone." in the instance language. (If you build your own dialog with `pairing.createCode()`, show that same warning.) The installed app opens on the framework's welcome page, which in standalone mode shows a code field (also with a [`welcome.html`](#welcome-page), at its `{{pair}}`). A correct code signs the installed app in as the same person. Codes are valid for 10 minutes and work once.
 
-![Pairing an iPhone in two steps: in Safari the notes example shows an eight-digit pairing code in the framework's dialog; the app on the home screen asks for that code on the welcome page](images/pairing.webp)
+![Pairing an iPhone in two steps: in Safari, Full house shows an eight-digit pairing code in the framework's dialog (its menu has a Show a pairing code button); the app on the home screen asks for that code on the welcome page](images/pairing.webp)
 
 iOS keeps the name and icon an app had when it was added to the home screen. With several apps, after the admin gives someone a different app, the installed icon opens the new app but keeps the old name and icon until the person removes it and adds it again.
 
@@ -488,7 +492,7 @@ Framework pages, the banner and the toolkit's dialogs are keyboard-usable and us
 
 ## Vite
 
-The notes app (`apps/notes` in the starter) is a complete Vite app. The points that matter:
+The notes app (`examples/apps/notes` in this repository) and the starter's Full house (`apps/full-house`) are complete Vite apps. The points that matter:
 
 - Set `base: './'` in `vite.config.ts`. With the default `'/'`, Vite writes `/assets/…` URLs, which the build warns about and which don't load at `/apps/<id>/`.
 - Put `manifest.webmanifest` and the icons in `public/`, so Vite copies them unchanged into `dist/`, and link the manifest with a relative URL in `index.html`: `<link rel="manifest" href="manifest.webmanifest">`.
@@ -585,8 +589,8 @@ The notes app (`apps/notes` in the starter) is a complete Vite app. The points t
 ## Development loop
 
 - `npm run build` builds the app workspaces, validates and builds every app in `housekey.apps.json` and prints warnings; `npm run dev` builds and starts `wrangler dev` on `http://localhost:8787`. Re-run the build after changing an app (the entry page is built into the Worker).
-- `npm run seed:local` creates roles and people (with their settings) from a JSON file (the default is a built-in example, `seed.example.json` in the `@housekey/build` package, which gives Alice and Bob read and write access to notes, and Grandma read access only with simple mode on; pass another path as `npm run seed:local -- my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. With several apps, an optional `app` per person picks an app id from `housekey.apps.json`; without it (or with an unknown id) the person gets the default app.
-- For a faster loop, run your app's own dev server next to `npm run dev`. The notes example does this with `npm run dev -w apps/notes`:
+- `npm run seed:local` creates roles and people (with their settings) from a JSON file (the default is a built-in example, `seed.example.json` in the `@housekey/build` package, which gives Alice and Bob read and write access to notes, and Grandma read access only with simple mode on; pass another path as `npm run seed:local -- my-seed.json`; the starter's script names its own `seed.json`, with Full house's example people, so edit that file there, or run `npx housekey-build seed my-seed.json`) in the local database, marks setup complete and prints invite links to open. Options: `--base-url <url>` for the printed links, `--days <1-30>` for invite validity, `--persist-to <dir>` for a non-default local state directory (as with `wrangler dev --persist-to`), `--out <file>` to also write the links as JSON. With several apps, an optional `app` per person picks an app id from `housekey.apps.json`; without it (or with an unknown id) the person gets the default app.
+- For a faster loop, run your app's own dev server next to `npm run dev`. The example apps do this with their `dev` script (`npm run dev -w apps/full-house` in the starter, `npm run dev -w examples/apps/notes` in this repository):
   - Open an invite link on `http://localhost:8787` first. Cookies don't depend on the port, so the session then also works on the dev server's port (Safari may not send the cookie to `http://localhost`; use Chrome or Firefox for this).
   - Proxy `/api`, `/_hk` and `/manifest` to `http://localhost:8787`. The framework checks the `Origin` header on every write (Vite's `changeOrigin` changes `Host`, not `Origin`), so rewrite it for the dev server's own requests only; any other site's Origin passes through and is still refused:
 

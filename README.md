@@ -4,7 +4,9 @@
 
 Housekey is an open-source framework that puts your web app on the phones of your household, family or friends, on your own address. You send each person a single-use invite link; they tap **Join**, stay signed in and can add the app to their home screen. You decide what each person may do, and everyone gets **one app that adapts to them**: their name, their permissions and their own settings. Your app and its data stay on your own Cloudflare account or your own machine.
 
-![The same notes app on two phones. Alice, the admin, can write and delete notes and has a "Manage the household" button. Grandma can only read her notes, in larger text, without any buttons.](docs/images/hero.webp)
+![Full house, the starter's example app, on two phones in the evening: a 3D house with a lit window for each of Alice, Bob and Grandma, each with their own thing in it. Alice, the admin, has answered today's question and reads her answer and Bob's. Grandma uses simple mode: larger text, an answer field and one large Answer button; the two other answers wait until she gives hers.](docs/images/hero.webp)
+
+*Full house, the app the [starter](https://github.com/UseHousekey/housekey-starter) comes with: everyone has a window in one house, and everyone answers one question a day.*
 
 > **Status: pre-release.** The framework is complete for its first version but has not had a public release yet.
 
@@ -17,7 +19,7 @@ Housekey is an open-source framework that puts your web app on the phones of you
 - **Installable.** The app has its own web app manifest, icon and theme colour, so it installs as a proper home-screen app. On iPhone, a short pairing code moves the sign-in from Safari into the installed app.
 - **Apps in any language.** An app is a folder of static files (plain HTML, a Vite build, Blazor WebAssembly, ...), written by hand or with an AI coding tool: Housekey doesn't make the app, it shares it. Apps talk to the server through a small JSON API and an optional JavaScript toolkit. Name, icon and colours come from the app's standard [web app manifest](docs/app-contract.md#the-web-app-manifest).
 - **Your own join and welcome pages.** An app can set the greeting and image on its invite page and the look of the public welcome page, or bring its own templates. An invite link shared in a chat shows a preview with the app's name and icon, without the person's name. See [Join page](docs/app-contract.md#join-page).
-- **Server logic in modules.** Modules are TypeScript packages that add API routes, database tables and permissions. An example notes module and a matching notes app (Vite, TypeScript) are included. Modules can declare [secrets](docs/module-contract.md#secrets), such as an access token, and see the [client IP](docs/module-contract.md#client-ip) for coarse checks. A module can live in your instance or in a repository of its own and be [installed from npm or git](docs/module-contract.md#a-module-in-its-own-repository).
+- **Server logic in modules.** Modules are TypeScript packages that add API routes, database tables and permissions. This repository has a small notes module and a matching notes app (Vite, TypeScript) as a code example; the starter comes with a larger one, Full house. Modules can declare [secrets](docs/module-contract.md#secrets), such as an access token, and see the [client IP](docs/module-contract.md#client-ip) for coarse checks. A module can live in your instance or in a repository of its own and be [installed from npm or git](docs/module-contract.md#a-module-in-its-own-repository).
 - **Remote modules.** A module can also run as its own service, in any language or on a computer at home. Housekey checks the person's permission and forwards the request with a short-lived signed token. See [Remote modules](docs/module-contract.md#remote-modules).
 - **Live updates and notifications.** A change reaches every open app at once, without a reload. Modules can send push notifications to the people with a given permission, also to the app on an iPhone's home screen. See [Live updates](docs/module-contract.md#live-updates) and [Notifications](docs/module-contract.md#notifications).
 - **Jobs and calls from other systems.** A module can [run jobs](docs/module-contract.md#scheduled-jobs) every few minutes or daily at a set time, and offer a route [protected by a secret](docs/module-contract.md#routes-protected-by-a-secret), so a home automation or another service can call it. The [Home Assistant module](https://github.com/UseHousekey/housekey-home-assistant) uses all of this.
@@ -41,10 +43,14 @@ Housekey is an open-source framework that puts your web app on the phones of you
 **Joining.** The person opens the link on their phone and taps **Join**. On an iPhone, the app on the home screen is signed in once with a pairing code.
 
 <p>
-<img src="docs/images/join-phone.webp" width="240" alt="The join page on a phone: the Notes app icon, &quot;Hi Grandma&quot;, a short explanation and a Join button">
+<img src="docs/images/join-phone.webp" width="240" alt="The join page on a phone: the Full house icon and name, a picture of the house, &quot;Your window is ready, Grandma. Join, and your light comes on.&quot;, a short explanation and a Join button">
 &nbsp;
-<img src="docs/images/pairing.webp" width="520" alt="Pairing an iPhone in two steps: in Safari the app shows an eight-digit pairing code; the app on the home screen asks for that code">
+<img src="docs/images/pairing.webp" width="520" alt="Pairing an iPhone in two steps: in Safari, Full house shows an eight-digit pairing code in the framework's dialog; the app on the home screen asks for that code">
 </p>
+
+**Changing the app.** Housekey doesn't build or change your app; your AI coding tool or your own hands do, in your copy of the code, and the next deploy gives everyone the new version. Full house shows the admin a few prompts to start from.
+
+<img src="docs/images/make-it-yours.webp" width="340" alt="Make it yours in Full house's menu, which only the admin sees: &quot;AI makes apps easy to build&quot;, a prompt goes into the AI coding tool you use on your copy of the project, and pushing the change gives everyone the new version. Below, prompt cards: Another building, opened to a prompt that turns the house into a lighthouse, with a Copy button; Your own questions; New things for the windows; A shopping list">
 
 ## How it works
 
@@ -63,7 +69,7 @@ https://your-domain/admin/               admin section (admin only)
 
 ## Get your own Housekey
 
-Your Housekey is your own copy of the [starter](https://github.com/UseHousekey/housekey-starter): a small repository with only your apps, your modules and your settings. The framework comes from npm. There are three ways to make one:
+Your Housekey is your own copy of the [starter](https://github.com/UseHousekey/housekey-starter): a small repository with only your apps, your modules and your settings. The framework comes from npm. There are three ways to make your copy:
 
 - **On Cloudflare's free plan, without installing anything.** You need a free Cloudflare account and a GitHub or GitLab account. Read the starter's [quick start](https://github.com/UseHousekey/housekey-starter#quick-start) first: it explains the two fields of the Deploy form and the setup that must follow right away. The button copies the starter into a new repository of yours and deploys it.
 
@@ -71,6 +77,8 @@ Your Housekey is your own copy of the [starter](https://github.com/UseHousekey/h
 
 - **On your own machine with Docker**, behind Caddy, which takes care of HTTPS: see [Run with Docker](https://github.com/UseHousekey/housekey-starter#run-with-docker) in the starter.
 - **On your computer first**, with Node 22.19 or later: `npm create @housekey@latest my-housekey` puts the starter in a new folder `my-housekey`. See [Your own apps and modules](https://github.com/UseHousekey/housekey-starter#your-own-apps-and-modules) in the starter.
+
+The starter comes with Full house, an example app with its module, to change or replace: everyone in the house has a window, and their light comes on when they join.
 
 For a home with Home Assistant, start from the [Home Assistant template](https://github.com/UseHousekey/housekey-home-assistant/tree/main/template) instead: the starter with the Home Assistant module and a home app, with its own Deploy button, or `npm create @housekey@latest my-home -- --template home-assistant`.
 
@@ -96,8 +104,8 @@ Housekey is built to stay within Cloudflare's free plan for a family:
 - **Workers:** 100 000 requests a day and 10 ms of CPU time per request. App files, icons and framework files are static assets and don't count as Worker requests. A signed-in request costs one batched database read (a few rows); writes happen only on joins, pairing, daily session renewals, admin actions and your modules.
 - **D1:** 5 million rows read and 100 000 rows written a day, 5 GB of storage.
 - **Static assets:** up to 20 000 files, at most 25 MiB each (the build checks both).
-- **Worker size:** Cloudflare allows 64 MiB uncompressed. The build measures it (about 1.1 MiB with the notes example), warns above 10 MiB and fails above 64 MiB.
-- **Durable Objects:** live updates use one object per instance, which is billed for the time it is awake: 13 000 GB-s a day are free. It sleeps while nobody has an app open, and when only route changes are sent (as in the notes example) it wakes only briefly for each. A module with a source (a connection to another service) keeps it awake while someone has the app open, plus a minute: a household uses roughly 1 000 to 2 000 GB-s a day, and a wall tablet that never closes the app about 11 000. Each change a route publishes counts as one Worker request, and messages from browsers as 1/20 of one.
+- **Worker size:** Cloudflare allows 64 MiB uncompressed. The build measures it (about 1.2 MiB with the starter and Full house), warns above 10 MiB and fails above 64 MiB.
+- **Durable Objects:** live updates use one object per instance, which is billed for the time it is awake: 13 000 GB-s a day are free. It sleeps while nobody has an app open, and when only route changes are sent (as in the notes example and Full house) it wakes only briefly for each. A module with a source (a connection to another service) keeps it awake while someone has the app open, plus a minute: a household uses roughly 1 000 to 2 000 GB-s a day, and a wall tablet that never closes the app about 11 000. Each change a route publishes counts as one Worker request, and messages from browsers as 1/20 of one.
 - **Cron triggers:** module jobs run from one of the five cron triggers an account has, once a minute: 1 440 of the daily requests. Without module jobs each run ends at once, without touching the database. All jobs due in the same minute run in one invocation and share its 10 ms of CPU time; waiting on the network doesn't count. If the account's cron triggers are all in use, a deploy with another one can fail: remove `triggers` from `wrangler.jsonc` when no module has a job.
 - **Notifications** go to the browsers' push services, which cost nothing. A free Worker invocation may make 50 outgoing requests, shared with the module's own, so all `notify` calls of one request or tick reach at most 40 devices together on Cloudflare (each call of a live source 40), plenty for a household; encrypting for each device takes some of the invocation's CPU time.
 - **Logs** are kept for a few days, with a daily limit on the free plan; see Cloudflare's pricing page for the current numbers.

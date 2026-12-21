@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from '@playwright/test';
-import { executeSql } from './server';
+import { executeSql, INSTANCE } from './server';
 
 const baseUrl = () => process.env.HK_E2E_BASE_URL!;
 const inviteFor = (name: string) => (JSON.parse(process.env.HK_E2E_LINKS!) as Record<string, string>)[name]!;
@@ -87,7 +87,9 @@ test('a join.html page on a phone in a chat app: the notice, the app styles unde
 });
 
 test('static files get the headers from the asset root _headers file', { tag: '@instance' }, async ({ request }) => {
-  for (const path of ['/_hk/hk.css', '/_hk/offline.html', '/sw.js', '/apps/notes/manifest.webmanifest']) {
+  // The app file comes from the starter's own app on an instance, from the notes example here.
+  const app = INSTANCE ? 'full-house' : 'notes';
+  for (const path of ['/_hk/hk.css', '/_hk/offline.html', '/sw.js', `/apps/${app}/manifest.webmanifest`]) {
     const headers = (await request.get(baseUrl() + path)).headers();
     expect(headers['x-content-type-options'], path).toBe('nosniff');
     expect(headers['x-frame-options'], path).toBe('DENY');

@@ -22,7 +22,7 @@ The first release.
 - **Works offline**: a service worker keeps apps available without a connection.
 - **Two ways to run it**: on the Cloudflare free plan (Workers, static assets and D1) or on your own machine with Node and a SQLite file, for example with Docker. The same core runs on both.
 - **English and Dutch** interface texts.
-- **A starter repository** ([housekey-starter](https://github.com/UseHousekey/housekey-starter)) to begin an instance from, with a Deploy to Cloudflare button, Docker files, the notes app and module to change, and Dependabot pull requests for updates.
+- **A starter repository** ([housekey-starter](https://github.com/UseHousekey/housekey-starter)) to begin an instance from, with a Deploy to Cloudflare button, Docker files, an example app to change or replace (Full house: everyone in the household has a window in a 3D house that lights up when they join, with a question of the day, live updates and opt-in notifications), and Dependabot pull requests for updates.
 - **Packages**:
   - `@housekey/core`: the framework, independent of where it runs.
   - `@housekey/cloudflare` and `@housekey/node`: run the core on Cloudflare Workers or on Node.

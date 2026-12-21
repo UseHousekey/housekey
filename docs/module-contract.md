@@ -1,6 +1,6 @@
 # Module contract
 
-A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects listed in your instance's `src/modules.ts`, which both entries load: `src/worker.ts` (Cloudflare) and `src/server.ts` (Node). Your own modules go in `modules/<name>`, one npm workspace each; a remote module, which is only a declaration, can instead be a single file such as `modules/lights.ts`. A module can also live in a repository of its own and be installed from npm or git: see [A module in its own repository](#a-module-in-its-own-repository). The [starter](https://github.com/UseHousekey/housekey-starter) comes with one example module, `modules/notes` (in this repository it is `examples/modules/notes`). A module can also live in a separate service, in any language, behind Housekey's permission checks: see [Remote modules](#remote-modules).
+A module adds server logic to Housekey: API routes, database tables and permissions. Modules are TypeScript objects listed in your instance's `src/modules.ts`, which both entries load: `src/worker.ts` (Cloudflare) and `src/server.ts` (Node). Your own modules go in `modules/<name>`, one npm workspace each; a remote module, which is only a declaration, can instead be a single file such as `modules/lights.ts`. A module can also live in a repository of its own and be installed from npm or git: see [A module in its own repository](#a-module-in-its-own-repository). The [starter](https://github.com/UseHousekey/housekey-starter) comes with one example module, `modules/house`, behind its Full house app; it uses live updates, notifications and scheduled jobs. A smaller example is the notes module in this repository, `examples/modules/notes`, described under [Example: notes](#example-notes). A module can also live in a separate service, in any language, behind Housekey's permission checks: see [Remote modules](#remote-modules).
 
 ## Trust model
 
@@ -472,10 +472,10 @@ export const lights = remoteModule({
 
 ```ts
 // src/modules.ts
-import { notes } from 'notes-module';
+import { house } from 'house-module';
 import { lights } from '../modules/lights';
 
-export const modules = [notes, lights];
+export const modules = [house, lights];
 ```
 
 - **`id`, `name`, `permissions`**: as for any module (same id rules, reserved ids and duplicate check; permission ids start with `<id>.`); the permissions appear in the admin role editor. A remote module has no migrations and no routes of its own.
@@ -722,7 +722,7 @@ On Cloudflare the service can be a Worker of its own, which Housekey calls throu
   ```ts
   // src/modules.ts
   import { remoteModule, type RemoteModuleOptions } from '@housekey/core';
-  import { notes } from 'notes-module';
+  import { house } from 'house-module';
 
   export const helloOptions: RemoteModuleOptions = {
     id: 'hello',
@@ -730,7 +730,7 @@ On Cloudflare the service can be a Worker of its own, which Housekey calls throu
     target: { secret: 'HELLO_URL' },
   };
   export const hello = remoteModule(helloOptions);
-  export const modules = [notes, hello];
+  export const modules = [house, hello];
   ```
 
   ```ts
@@ -756,7 +756,7 @@ On Cloudflare the service can be a Worker of its own, which Housekey calls throu
 
    ```ts
    import { remoteModule } from '@housekey/core';
-   import { notes } from 'notes-module';
+   import { house } from 'house-module';
 
    const hello = remoteModule({
      id: 'hello',
@@ -764,7 +764,7 @@ On Cloudflare the service can be a Worker of its own, which Housekey calls throu
      target: { secret: 'HELLO_URL' },
    });
 
-   export const modules = [notes, hello];
+   export const modules = [house, hello];
    ```
 
    and give someone a role with `hello.greet` (admin section → Roles, or `npm run seed:local -- my-seed.json` with a role that has `hello.greet`; add `--database .data/housekey.db` for Node).
@@ -806,7 +806,7 @@ You can define tables with Drizzle's `sqliteTable` and let `drizzle-kit generate
 
 ## Testing a module
 
-`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For live updates, `core.published` lists every event routes published (`{ topic, data, to }`), and `await core.live.connect(person)` opens a socket through the real upgrade checks: `socket.subscribe('notes.changes')`, `socket.frames` (parsed), `await socket.waitFor((frame) => …)` for what a source sends later, and `socket.closed`. A source starts as in production; its restarts and the 60 seconds before it stops follow `core.clock.advance(ms)`. End such a test with `core.live.close()`. For a route guarded by a secret, `callSecretRoute(core, '/api/doorbell/ring', { bearer: value, json: { … } })` calls it as another system would (no cookie, no `Origin`; leave `bearer` out to send none, `clientIp` for the rate limit), and `bearerHeader(value)` gives the header for `core.request`. For jobs, `await core.jobs.tick()` runs the tick at `core.clock`'s time, as in production (claims, `every`, `at`), and resolves with the `module/job` names that ran; set `core.clock.now` or call `core.clock.advance(ms)` between ticks, and pass `makeCore({ timeZone: 'Europe/Amsterdam' })` for the `TIMEZONE` variable (UTC otherwise). `await core.jobs.run('doorbell', 'cleanup')` runs one job at once, due or not, after the pending migrations as the tick does, and rejects with what it threw (or, without running it, when a required secret of the module is not set). To try a job in a running instance, `npm run start:node` ticks by itself; under `wrangler dev`, `curl http://localhost:8787/cdn-cgi/local/scheduled` runs one tick. What jobs and secret routes publish lands in `core.published` too. For notifications, `const phone = await core.push.subscribe(alice)` turns them on for Alice's device as the browser would (nothing is sent over the network), `await phone.received()` decrypts what reached it, `core.notified` lists every `notify` call that was sent (not during view-as, not one that threw) with its checked options, the devices it was meant for (person, session, payload, and the push service's status or why it wasn't sent, such as `capped`) and the counts, and `core.push.answer(410)` makes the push services answer differently; `makeCore({ pushDeviceLimit: 40 })` models Cloudflare's limit per request. For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. The notes module's tests (`modules/notes/test` in the starter) show how.
+`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For live updates, `core.published` lists every event routes published (`{ topic, data, to }`), and `await core.live.connect(person)` opens a socket through the real upgrade checks: `socket.subscribe('notes.changes')`, `socket.frames` (parsed), `await socket.waitFor((frame) => …)` for what a source sends later, and `socket.closed`. A source starts as in production; its restarts and the 60 seconds before it stops follow `core.clock.advance(ms)`. End such a test with `core.live.close()`. For a route guarded by a secret, `callSecretRoute(core, '/api/doorbell/ring', { bearer: value, json: { … } })` calls it as another system would (no cookie, no `Origin`; leave `bearer` out to send none, `clientIp` for the rate limit), and `bearerHeader(value)` gives the header for `core.request`. For jobs, `await core.jobs.tick()` runs the tick at `core.clock`'s time, as in production (claims, `every`, `at`), and resolves with the `module/job` names that ran; set `core.clock.now` or call `core.clock.advance(ms)` between ticks, and pass `makeCore({ timeZone: 'Europe/Amsterdam' })` for the `TIMEZONE` variable (UTC otherwise). `await core.jobs.run('doorbell', 'cleanup')` runs one job at once, due or not, after the pending migrations as the tick does, and rejects with what it threw (or, without running it, when a required secret of the module is not set). To try a job in a running instance, `npm run start:node` ticks by itself; under `wrangler dev`, `curl http://localhost:8787/cdn-cgi/local/scheduled` runs one tick. What jobs and secret routes publish lands in `core.published` too. For notifications, `const phone = await core.push.subscribe(alice)` turns them on for Alice's device as the browser would (nothing is sent over the network), `await phone.received()` decrypts what reached it, `core.notified` lists every `notify` call that was sent (not during view-as, not one that threw) with its checked options, the devices it was meant for (person, session, payload, and the push service's status or why it wasn't sent, such as `capped`) and the counts, and `core.push.answer(410)` makes the push services answer differently; `makeCore({ pushDeviceLimit: 40 })` models Cloudflare's limit per request. For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. The notes module's tests (`examples/modules/notes/test` in this repository) show how, and so do the tests of the starter's `modules/house`.
 
 ## A module in its own repository
 
@@ -880,7 +880,7 @@ Installing a module gives its author your server. Its code runs with full access
 
 ## Example: notes
 
-The starter's `modules/notes` (`examples/modules/notes` in this repository) is a complete module, used by the notes app (`apps/notes`):
+`examples/modules/notes` in this repository is a complete module, used by the notes app (`examples/apps/notes`):
 
 - table `notes_note` (foreign key to `hk_person` with `ON DELETE CASCADE`) and an index on `(person_id, updated_at)`;
 - permissions `notes.read` and `notes.write`, with English and Dutch labels;
@@ -913,12 +913,12 @@ export const notes: HousekeyModule = {
 };
 ```
 
-Modules are wired up in `src/modules.ts`, which both `src/worker.ts` (Cloudflare) and `src/server.ts` (Node) load:
+Modules are wired up in `src/modules.ts`, which both `src/worker.ts` (Cloudflare) and `src/server.ts` (Node) load. In the starter it lists the example module:
 
 ```ts
-import { notes } from 'notes-module';
+import { house } from 'house-module';
 
-export const modules = [notes];
+export const modules = [house];
 ```
 
 To add your own module, put it in `modules/<name>` with its own `package.json` (run `npm install` once so the workspace is linked), import it in `src/modules.ts`, add it to the list and deploy; the [starter's README](https://github.com/UseHousekey/housekey-starter#your-own-module) walks through it. Removing a module leaves its tables in place; roles that still grant its permissions show them in the role editor as "not declared by a module".

@@ -24,7 +24,7 @@ async function screenshot(page: Page, file: string): Promise<void> {
   await page.screenshot({ path: join(dir, file), fullPage: true });
 }
 
-test('a person with notes.write creates, edits and deletes a note', { tag: '@instance' }, async ({ page }) => {
+test('a person with notes.write creates, edits and deletes a note', async ({ page }) => {
   page.on('dialog', (dialog) => void dialog.accept());
   await joinNotes(page, 'Nina');
   await expect(page.getByText('No notes yet.')).toBeVisible();
@@ -48,7 +48,7 @@ test('a person with notes.write creates, edits and deletes a note', { tag: '@ins
   await expect(page.getByText('No notes yet.')).toBeVisible();
 });
 
-test('a note body with HTML shows as text', { tag: '@instance' }, async ({ page }) => {
+test('a note body with HTML shows as text', async ({ page }) => {
   await joinNotes(page, 'Wendy');
   const html = '<img src=x onerror="window.injected=1"><b>bold</b>';
   await page.getByLabel('New note').fill(html);
@@ -61,7 +61,7 @@ test('a note body with HTML shows as text', { tag: '@instance' }, async ({ page 
   await screenshot(page, 'notes-writer-phone.png');
 });
 
-test('a person with only notes.read sees no edit UI and gets 403 from the API', { tag: '@instance' }, async ({ page }) => {
+test('a person with only notes.read sees no edit UI and gets 403 from the API', async ({ page }) => {
   const [rita] = querySql<{ id: string }>("SELECT id FROM hk_person WHERE name = 'Rita'");
   executeSql(`INSERT INTO notes_note (id, person_id, body, created_at, updated_at) VALUES ('e2e-rita-1', '${rita!.id}', 'Doctor on Tuesday', 1, 1)`);
 
@@ -83,7 +83,7 @@ test('a person with only notes.read sees no edit UI and gets 403 from the API', 
   await screenshot(page, 'notes-reader-phone.png');
 });
 
-test('on an iPhone the notes app shows a pairing code, which signs in the installed app as the same person', { tag: '@instance' }, async ({ browser }) => {
+test('on an iPhone the notes app shows a pairing code, which signs in the installed app as the same person', async ({ browser }) => {
   const safari = await browser.newContext({ ...devices['iPhone 13'] });
   const page = await safari.newPage();
   await joinNotes(page, 'Pia');
@@ -108,7 +108,7 @@ test('on an iPhone the notes app shows a pairing code, which signs in the instal
   await safari.close();
 });
 
-test("a note added on one device shows on the same person's other device without a reload, and not for anyone else", { tag: '@instance' }, async ({ browser }) => {
+test("a note added on one device shows on the same person's other device without a reload, and not for anyone else", async ({ browser }) => {
   const frames = new Map<Page, string[]>();
   const watch = (page: Page) => {
     frames.set(page, []);

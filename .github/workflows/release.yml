@@ -45,15 +45,15 @@ jobs:
       - run: npm run e2e
       - run: npm run build
       - run: npm run build:node
-      # Owners start from the starter repository, which has its own copy of the notes example. It can
-      # only use packages that are already on npm, so it may follow after the release: a difference is
-      # a reminder, not a reason to stop.
-      - name: Compare the notes example with the starter
+      # Owners start from the starter repository, which has its own copy of the configuration and entry
+      # files (and its own example app). It can only use packages that are already on npm, so it may
+      # follow after the release: a difference is a reminder, not a reason to stop.
+      - name: Compare the configuration and entry files with the starter
         run: |
           if git clone --quiet --depth 1 https://github.com/UseHousekey/housekey-starter "$RUNNER_TEMP/starter"; then
-            node scripts/check-starter.mjs "$RUNNER_TEMP/starter" || echo "::warning::The starter differs from the notes example; update UseHousekey/housekey-starter for this release."
+            node scripts/check-starter.mjs "$RUNNER_TEMP/starter" || echo "::warning::The starter's configuration differs from this repository's; update UseHousekey/housekey-starter for this release."
           else
-            echo "::warning::Could not clone UseHousekey/housekey-starter to compare it with the notes example."
+            echo "::warning::Could not clone UseHousekey/housekey-starter to compare its configuration with this repository's."
           fi
 
   # Packs in a job of its own, without the test tools and browsers, so the tarballs come from a clean
