@@ -46,7 +46,7 @@ export function setPackageName(folder: string, name: string): void {
   try {
     text = readFileSync(file, 'utf8');
   } catch {
-    throw new CreateError('The starter has no package.json.');
+    throw new CreateError('The new folder has no package.json.');
   }
   const manifest = JSON.parse(text) as Record<string, unknown>;
   const indent = /^[ \t]+/m.exec(text)?.[0] ?? '  ';
@@ -60,7 +60,7 @@ export function writeEntries(folder: string, entries: Entry[]): void {
     const target = nodePath.resolve(root, ...safePath(entry.path));
     const rel = nodePath.relative(root, target);
     if (rel === '' || rel === '..' || rel.startsWith(`..${nodePath.sep}`) || nodePath.isAbsolute(rel)) {
-      throw new CreateError(`The starter contains an unsafe path (${JSON.stringify(entry.path)}). Nothing was written.`);
+      throw new CreateError(`The template contains an unsafe path (${JSON.stringify(entry.path)}). Nothing was written.`);
     }
     if (entry.type === 'directory') mkdirSync(target, { recursive: true });
     else {
@@ -165,7 +165,7 @@ export function readTemplateFolder(folder: string, limits: Limits = LIMITS): Ent
     if (parts.some((part) => /^(?:\.git|node_modules)$/i.test(part))) continue;
     if (ignoredBy(SECRETS, rel, false)) continue;
     safePath(rel);
-    if (entries.length + 1 > limits.maxEntries) throw new CreateError(`The template has more than ${limits.maxEntries} files, more than a starter should.`);
+    if (entries.length + 1 > limits.maxEntries) throw new CreateError(`The template has more than ${limits.maxEntries} files, more than a Housekey instance should.`);
     const path = nodePath.join(root, ...parts);
     let data: Buffer;
     try {
@@ -178,7 +178,7 @@ export function readTemplateFolder(folder: string, limits: Limits = LIMITS): Ent
       throw new CreateError(`Could not read ${rel} from the template (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}).`);
     }
     total += data.length;
-    if (total > limits.maxTotalBytes) throw new CreateError(`The template is larger than ${limits.maxTotalBytes / 1024 / 1024} MiB, more than a starter should be.`);
+    if (total > limits.maxTotalBytes) throw new CreateError(`The template is larger than ${limits.maxTotalBytes / 1024 / 1024} MiB, more than a Housekey instance should be.`);
     entries.push({ path: rel, type: 'file', data });
   }
   return entries;

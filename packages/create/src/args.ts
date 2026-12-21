@@ -1,4 +1,5 @@
 import { CreateError } from './errors.js';
+import { TEMPLATES } from './templates.js';
 
 export interface Options {
   folder?: string;
@@ -7,7 +8,7 @@ export interface Options {
   git?: boolean;
   /** Answer every question with its default instead of asking. */
   yes: boolean;
-  /** A starter folder or `.tar.gz` file to use instead of the download. */
+  /** A named template from `TEMPLATES`, or a starter folder or `.tar.gz` file to use instead of the download. */
   template?: string;
   help: boolean;
   version: boolean;
@@ -21,12 +22,18 @@ Options:
   --install, --no-install   run npm install afterwards, or don't (asked when not given)
   --git, --no-git           run git init afterwards, or don't (asked when not given)
   -y, --yes                 don't ask: install and git init unless --no-install or --no-git
-  --template <path>         use a starter folder or .tar.gz file instead of downloading it
+  --template <name|path>    start from a named template (below), or from a starter folder or
+                            .tar.gz file instead of downloading the starter
   -h, --help                show this help
   -v, --version             show the version
 
+Named templates:
+${TEMPLATES.map((t) => `  ${t.name.padEnd(26)}${t.description}`).join('\n')}
+A folder with one of these names is given as a path: --template ./${TEMPLATES[0]!.name}
+
 With npm create, put options after "--", for example:
-  npm create @housekey@latest my-housekey -- --yes`;
+  npm create @housekey@latest my-housekey -- --yes
+  npm create @housekey@latest my-home -- --template ${TEMPLATES[0]!.name}`;
 
 /** The options from the command line; a `CreateError` for anything it doesn't understand. */
 export function parseArgs(argv: string[]): Options {
@@ -64,7 +71,7 @@ export function parseArgs(argv: string[]): Options {
         break;
       case '--template': {
         const value = inline ?? argv[++i];
-        if (!value || (inline === undefined && value.startsWith('-'))) throw new CreateError('--template needs a folder or a .tar.gz file');
+        if (!value || (inline === undefined && value.startsWith('-'))) throw new CreateError('--template needs a template name, a folder or a .tar.gz file');
         options.template = value;
         break;
       }

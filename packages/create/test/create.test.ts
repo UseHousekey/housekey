@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os';
 import path, { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseArgs } from '../src/args';
-import { main, VERSION, type Io } from '../src/cli';
-import { archiveUrl, checkUrl, download, NotFound } from '../src/download';
+import { parseArgs, USAGE } from '../src/args';
+import { main, secretsToSet, VERSION, type Io } from '../src/cli';
+import { archiveUrl, checkUrl, download, fetchLatestVersion, latestVersion, NotFound, registryUrl } from '../src/download';
 import { CreateError } from '../src/errors';
 import { checkTarget, packageNameFor, readTemplateFolder, setPackageName, writeEntries } from '../src/folder';
-import { readTar, readTarGz, safePath, stripTopFolder, type Limits } from '../src/tar';
+import { readTar, readTarGz, safePath, stripTopFolder, subfolder, type Limits } from '../src/tar';
+import { cloneInstead, namedTemplate, TEMPLATES } from '../src/templates';
 
 interface TarItem {
   name: string;
@@ -410,9 +411,12 @@ describe('main', () => {
     const wrong = io();
     expect(await main(['--force'], wrong)).toBe(2);
     expect(wrong.err).toEqual(['Unknown option --force. Run with --help for the options.']);
-    const npmTookIt = io({ env: { npm_config_template: '../starter' } });
-    expect(await main(['site'], npmTookIt)).toBe(2);
-    expect(npmTookIt.err[0]).toContain('npm create @housekey@latest my-housekey -- --template');
+    const npmTookIt = io({ env: { npm_config_template: 'home-assistant' } });
+    expect(await main(['my home'], npmTookIt)).toBe(2);
+    expect(npmTookIt.err[0]).toBe('Put -- before the options: npm create @housekey@latest "my home" -- --template home-assistant');
+    const noFolder = io({ env: { npm_config_template: 'true' } });
+    expect(await main([], noFolder)).toBe(2);
+    expect(noFolder.err[0]).toContain('npm create @housekey@latest my-housekey -- --template <name or path>');
   });
 
   it('never writes into a folder with files, and leaves nothing behind when the starter is unsafe', async () => {
@@ -437,7 +441,7 @@ describe('main', () => {
     writeFileSync(join(dir, 'other/package.json'), '{}');
     const run = io();
     expect(await main(['x', '--template', 'other'], run)).toBe(1);
-    expect(run.err[0]).toContain('not a Housekey starter: it has no wrangler.jsonc');
+    expect(run.err[0]).toContain('not a Housekey starter or template: it has no wrangler.jsonc');
     expect(existsSync(join(dir, 'x'))).toBe(false);
   });
 
@@ -504,5 +508,238 @@ describe('main', () => {
     expect(await main(['s', '--template', 'starter', '--install', '--no-git'], run)).toBe(1);
     expect(run.err.join('\n')).toContain('npm install failed');
     expect(existsSync(join(dir, 's/package.json'))).toBe(true);
+  });
+});
+
+describe('named templates', () => {
+  const homeAssistant = TEMPLATES.find((t) => t.name === 'home-assistant')!;
+  const source = { repository: homeAssistant.repository, label: homeAssistant.label, instead: cloneInstead(homeAssistant) };
+  const registry = 'https://registry.npmjs.org/@housekey%2fhome-assistant';
+  const tagUrl = 'https://codeload.github.com/UseHousekey/housekey-home-assistant/tar.gz/refs/tags/v0.2.0';
+  const MODULE: TarItem[] = [
+    { name: 'pax_global_header', type: 'g', data: pax({ comment: 'abc1234' }) },
+    { name: 'housekey-home-assistant-0.2.0/', type: '5' },
+    { name: 'housekey-home-assistant-0.2.0/package.json', data: '{"name":"@housekey/home-assistant"}\n' },
+    { name: 'housekey-home-assistant-0.2.0/src/index.ts', data: 'export {};\n' },
+    { name: 'housekey-home-assistant-0.2.0/template/', type: '5' },
+    { name: 'housekey-home-assistant-0.2.0/template/package.json', data: '{\n  "name": "housekey",\n  "private": true\n}\n' },
+    { name: 'housekey-home-assistant-0.2.0/template/wrangler.jsonc', data: '{}\n' },
+    { name: 'housekey-home-assistant-0.2.0/template/.dev.vars.example', data: '# The setup code\nSETUP_CODE=\nHOMEASSISTANT_URL=\nHOMEASSISTANT_TOKEN=\n# Only for notifications\nHOMEASSISTANT_NOTIFY_SECRET=\n' },
+    { name: 'housekey-home-assistant-0.2.0/template/apps/home/index.html', data: '<!doctype html>\n' },
+  ];
+
+  it('knows home-assistant by name; anything else is a path', () => {
+    expect(namedTemplate('home-assistant')).toBe(homeAssistant);
+    for (const value of ['./home-assistant', 'home-assistant/', 'Home-Assistant', '../home-assistant', 'home-assistant.tar.gz']) expect(namedTemplate(value)).toBeUndefined();
+    expect(parseArgs(['site', '--template', 'home-assistant'])).toMatchObject({ template: 'home-assistant' });
+    expect(USAGE).toContain('--template <name|path>');
+    expect(USAGE).toMatch(/\n {2}home-assistant {12}the starter with the Home Assistant module/);
+    expect(USAGE).toContain('--template ./home-assistant');
+  });
+
+  it('asks the npm registry, and accepts only a semantic version as latest', () => {
+    expect(registryUrl('@housekey/home-assistant')).toBe(registry);
+    expect(latestVersion('{"dist-tags":{"latest":"0.2.0","next":"0.3.0-beta.1"}}', 'x')).toBe('0.2.0');
+    expect(latestVersion('{"dist-tags":{"latest":"1.0.0-rc.1+build.5"}}', 'x')).toBe('1.0.0-rc.1+build.5');
+    expect(() => latestVersion('<html>', 'x')).toThrow('not JSON');
+    expect(() => latestVersion('null', 'x')).toThrow('no released version');
+    expect(() => latestVersion('{"name":"x"}', 'x')).toThrow('no released version');
+    expect(() => latestVersion('{"dist-tags":{"next":"1.0.0"}}', 'x')).toThrow('no released version');
+    for (const bad of ['"latest"', '"1.0"', '"v1.0.0"', '"01.0.0"', '"1.0.0/../../x"', '"1.0.0 "', '"1.0.0-"', '7', 'null', '{}']) {
+      expect(() => latestVersion(`{"dist-tags":{"latest":${bad}}}`, 'x'), bad).toThrow('not a version number');
+    }
+  });
+
+  it('tells a missing package, other answers, redirects and no connection apart', async () => {
+    const asked: { url: string; accept: string | null }[] = [];
+    const answer = (response: () => Response) =>
+      (async (url: URL, init: RequestInit) => {
+        asked.push({ url: url.href, accept: new Headers(init.headers).get('accept') });
+        return response();
+      }) as unknown as typeof fetch;
+    expect(await fetchLatestVersion('@housekey/home-assistant', answer(() => Response.json({ 'dist-tags': { latest: '0.2.0' } })))).toBe('0.2.0');
+    expect(asked).toEqual([{ url: registry, accept: expect.stringContaining('application/vnd.npm.install-v1+json') }]);
+    await expect(fetchLatestVersion('@housekey/home-assistant', answer(() => new Response(null, { status: 404 })))).rejects.toThrow('@housekey/home-assistant is not on npm yet');
+    await expect(fetchLatestVersion('@housekey/home-assistant', answer(() => new Response('', { status: 500 })))).rejects.toThrow('The npm registry answered 500');
+    asked.length = 0;
+    await expect(fetchLatestVersion('@housekey/home-assistant', answer(() => new Response(null, { status: 302, headers: { location: 'https://example.com/x' } })))).rejects.toThrow('answered 302');
+    expect(asked).toHaveLength(1);
+    await expect(fetchLatestVersion('@housekey/home-assistant', answer(() => new Response('x'.repeat(100))), {}, '', 50)).rejects.toThrow('larger than');
+    const offline = (async () => {
+      throw new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } });
+    }) as unknown as typeof fetch;
+    await expect(fetchLatestVersion('@housekey/home-assistant', offline, { HTTPS_PROXY: 'http://proxy:3128' })).rejects.toThrow(/^Could not reach the npm registry .*\(ENOTFOUND\).*NODE_USE_ENV_PROXY=1/);
+    await expect(fetchLatestVersion('@housekey/home-assistant', offline, { npm_config_registry: 'https://npm.example.com/' })).rejects.toThrow('This tool always asks registry.npmjs.org, not the registry set in your npm configuration.');
+    await expect(fetchLatestVersion('@housekey/home-assistant', offline, { npm_config_registry: 'https://registry.npmjs.org/' })).rejects.toThrow(/try again\.$/);
+  });
+
+  it('never prints what the registry or a status line sent', async () => {
+    const hostile = '1.0.0\u009b31mOK';
+    expect(() => latestVersion(JSON.stringify({ 'dist-tags': { latest: hostile } }), 'x')).toThrow(/^The npm registry gives a latest version of x that is not a version number\.$/);
+    const status = (async () => new Response('', { status: 500, statusText: 'Error \u009b2J' })) as unknown as typeof fetch;
+    await expect(fetchLatestVersion('@housekey/home-assistant', status)).rejects.toThrow(/^The npm registry answered 500 for @housekey\/home-assistant\. Try again later\.$/);
+    await expect(download(tagUrl, status, undefined, {}, source)).rejects.toThrow(/^GitHub answered 500 for \S+\. Try again later\.$/);
+  });
+
+  it("downloads the module's tag only from its own codeload path", async () => {
+    expect(archiveUrl({ tag: 'v0.2.0' }, source)).toBe(tagUrl);
+    expect(() => checkUrl(new URL(tagUrl), source)).not.toThrow();
+    expect(() => checkUrl(new URL('https://codeload.github.com/UseHousekey/housekey-starter/tar.gz/refs/tags/v0.2.0'), source)).toThrow('the Home Assistant template only comes from codeload.github.com/UseHousekey/housekey-home-assistant');
+    expect(() => checkUrl(new URL('https://codeload.github.com/UseHousekey/housekey-home-assistant-x/tar.gz/main'), source)).toThrow(CreateError);
+    expect(() => checkUrl(new URL(tagUrl), undefined)).toThrow(CreateError);
+    for (const encoded of ['..%2fother', '..%2Fother', '%2e%2e/other', 'x%5c..%5cother']) {
+      expect(() => checkUrl(new URL(`https://codeload.github.com/UseHousekey/housekey-home-assistant/${encoded}/tar.gz/main`), source), encoded).toThrow(CreateError);
+      expect(() => checkUrl(new URL(`https://codeload.github.com/UseHousekey/housekey-starter/${encoded}/tar.gz/main`)), encoded).toThrow(CreateError);
+    }
+    const asked: string[] = [];
+    const fake = (async (url: URL) => {
+      asked.push(url.href);
+      return new Response(null, { status: 302, headers: { location: 'https://codeload.github.com/someone/housekey-home-assistant/tar.gz/refs/tags/v0.2.0' } });
+    }) as unknown as typeof fetch;
+    await expect(download(tagUrl, fake, undefined, {}, source)).rejects.toThrow('Refusing to download');
+    expect(asked).toEqual([tagUrl]);
+  });
+
+  it('takes only the template folder; checks the whole archive first', () => {
+    const entries = subfolder(stripTopFolder(readTarGz(gzipSync(tar(MODULE)))), 'template', 'the Home Assistant template');
+    expect(entries.map((e) => e.path)).toEqual(['package.json', 'wrangler.jsonc', '.dev.vars.example', 'apps/home/index.html']);
+    expect(() => subfolder(stripTopFolder(readTarGz(gzipSync(tar(MODULE.filter((item) => !item.name.includes('/template/')))))), 'template', 'the Home Assistant template')).toThrow(
+      'The archive of the Home Assistant template has no template folder.',
+    );
+    expect(() => subfolder([{ path: 'template', type: 'file', data: Buffer.from('x') }], 'template', 'it')).toThrow('has no template folder');
+    expect(() => readTarGz(gzipSync(tar([...MODULE, { name: 'housekey-home-assistant-0.2.0/template/../../evil', data: 'x' }])))).toThrow('unsafe path');
+    expect(() => readTarGz(gzipSync(tar([...MODULE, { name: 'housekey-home-assistant-0.2.0/template/link', type: '2', linkname: '../src' }])))).toThrow('link');
+    expect(() => readTarGz(gzipSync(tar([...MODULE, { name: 'housekey-home-assistant-0.2.0/template/node_modules/x.js', data: 'x' }])))).toThrow('no node_modules');
+  });
+
+  describe('main', () => {
+    function io(fetchImpl: typeof fetch, overrides: Partial<Io> = {}): Io & { out: string[]; err: string[] } {
+      const out: string[] = [];
+      const err: string[] = [];
+      return {
+        fetch: fetchImpl,
+        interactive: false,
+        ask: async () => '',
+        log: (line) => out.push(line),
+        error: (line) => err.push(line),
+        run: () => ({ status: 0, pid: 1, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), signal: null }),
+        cwd: dir,
+        env: {},
+        out,
+        err,
+        ...overrides,
+      };
+    }
+
+    function internet(answers: { registry?: () => Response; tag?: () => Response; main?: () => Response } = {}) {
+      const asked: string[] = [];
+      const fake = (async (url: URL) => {
+        asked.push(url.href);
+        if (url.hostname === 'registry.npmjs.org') return answers.registry?.() ?? Response.json({ 'dist-tags': { latest: '0.2.0' } });
+        if (url.pathname.includes('/refs/tags/')) return answers.tag?.() ?? new Response(gzipSync(tar(MODULE)));
+        return answers.main?.() ?? new Response(gzipSync(tar(MODULE)));
+      }) as unknown as typeof fetch;
+      return { asked, fake };
+    }
+
+    it('creates an instance from the template of the latest release and lists its secrets', async () => {
+      const { asked, fake } = internet();
+      const run = io(fake);
+      expect(await main(['my-home', '--template', 'home-assistant', '--no-install', '--no-git'], run)).toBe(0);
+      expect(asked).toEqual([registry, tagUrl]);
+      expect(readdirSync(join(dir, 'my-home')).sort()).toEqual(['.dev.vars.example', 'apps', 'package.json', 'wrangler.jsonc']);
+      expect(JSON.parse(readFileSync(join(dir, 'my-home/package.json'), 'utf8'))).toEqual({ name: 'my-home', private: true });
+      const text = run.out.join('\n');
+      expect(text).toContain('Downloading the Home Assistant template 0.2.0 from GitHub...');
+      expect(text).toContain('  npm install\n  copy .dev.vars.example to .dev.vars and fill in the secrets below\n  npm run dev');
+      expect(text).toContain("Secrets to set (README.md says how to get each one):\n  HOMEASSISTANT_URL            your Home Assistant's address; on Cloudflare one reachable from the internet\n  HOMEASSISTANT_TOKEN");
+      expect(text).toContain('HOMEASSISTANT_NOTIFY_SECRET  optional: a random value of 32 or more characters');
+      expect(text).not.toContain('SETUP_CODE');
+      expect(text.indexOf('npx wrangler login')).toBeLessThan(text.indexOf('npx wrangler secret put <name>'));
+      expect(text).toContain("with each secret above as NAME='value' (in single quotes)");
+      expect(run.err).toEqual([]);
+    });
+
+    it('takes a folder named like a template only as ./name, and says so', async () => {
+      mkdirSync(join(dir, 'home-assistant'));
+      writeFileSync(join(dir, 'home-assistant/package.json'), '{"name":"housekey"}');
+      writeFileSync(join(dir, 'home-assistant/wrangler.jsonc'), '{}');
+      const local = io(internet().fake);
+      expect(await main(['a', '--template', './home-assistant'], local)).toBe(0);
+      expect(local.out.join('\n')).not.toContain('Downloading');
+      expect(local.out.join('\n')).not.toContain('Secrets to set');
+
+      const named = internet();
+      const run = io(named.fake);
+      expect(await main(['b', '--template', 'home-assistant'], run)).toBe(0);
+      expect(named.asked).toEqual([registry, tagUrl]);
+      expect(run.out[0]).toBe('Using the named template home-assistant. For your folder of that name, use --template ./home-assistant instead.');
+
+      mkdirSync(join(dir, 'empty'));
+      const target = io(internet().fake, { cwd: join(dir, 'empty') });
+      mkdirSync(join(dir, 'empty/home-assistant'));
+      expect(await main(['home-assistant', '--template', 'home-assistant'], target)).toBe(0);
+      expect(target.out.join('\n')).not.toContain('For your folder of that name');
+    });
+
+    it('lists the secrets of a template copied from a folder, as when offline', async () => {
+      mkdirSync(join(dir, 'clone/template'), { recursive: true });
+      writeFileSync(join(dir, 'clone/template/package.json'), '{"name":"housekey"}');
+      writeFileSync(join(dir, 'clone/template/wrangler.jsonc'), '{}');
+      writeFileSync(join(dir, 'clone/template/.dev.vars.example'), 'SETUP_CODE=\nHOMEASSISTANT_TOKEN=\n  OTHER_API_KEY = \n# COMMENTED=\n');
+      const run = io(internet().fake);
+      expect(await main(['site', '--template', 'clone/template'], run)).toBe(0);
+      expect(run.out.join('\n')).toContain('Secrets to set (README.md says how to get each one):\n  HOMEASSISTANT_TOKEN  a long-lived access token from Home Assistant\n  OTHER_API_KEY        README.md says what it is\n');
+      expect(secretsToSet([{ path: '.dev.vars.example', type: 'file', data: Buffer.from('SETUP_CODE=\n') }])).toEqual([]);
+      expect(secretsToSet([])).toEqual([]);
+    });
+
+    it('creates nothing when the package is not on npm or the archive has no template', async () => {
+      const unpublished = internet({ registry: () => new Response(null, { status: 404 }) });
+      const run = io(unpublished.fake);
+      expect(await main(['site', '--template', 'home-assistant'], run)).toBe(1);
+      expect(unpublished.asked).toEqual([registry]);
+      expect(run.err).toEqual(['@housekey/home-assistant is not on npm yet, so this template has no release. Try again later, or clone github.com/UseHousekey/housekey-home-assistant and use --template <clone>/template.']);
+      expect(existsSync(join(dir, 'site'))).toBe(false);
+
+      const empty = internet({ tag: () => new Response(gzipSync(tar(MODULE.filter((item) => !item.name.includes('/template'))))) });
+      const none = io(empty.fake);
+      expect(await main(['site', '--template', 'home-assistant'], none)).toBe(1);
+      expect(none.err[0]).toContain('has no template folder');
+      expect(existsSync(join(dir, 'site'))).toBe(false);
+    });
+
+    it('never takes main without an interactive yes when the tag is missing', async () => {
+      const missing = () => new Response(null, { status: 404 });
+      const script = internet({ tag: missing });
+      const refused = io(script.fake, { interactive: true });
+      expect(await main(['site', '--template', 'home-assistant', '--yes'], refused)).toBe(1);
+      expect(script.asked).toEqual([registry, tagUrl]);
+      expect(refused.err).toEqual(['The Home Assistant template 0.2.0 is published on npm but not tagged on GitHub; please report it at github.com/UseHousekey/housekey-home-assistant/issues. Meanwhile, clone github.com/UseHousekey/housekey-home-assistant and use --template <clone>/template.']);
+
+      const declined = io(internet({ tag: missing }).fake, { interactive: true, ask: async () => '' });
+      expect(await main(['site', '--template', 'home-assistant'], declined)).toBe(1);
+      expect(declined.err).toEqual(['Nothing was created. Clone github.com/UseHousekey/housekey-home-assistant and use --template <clone>/template.']);
+
+      const terminal = internet({ tag: missing });
+      const questions: string[] = [];
+      const accepted = io(terminal.fake, { interactive: true, ask: async (q) => (questions.push(q), q.startsWith('The Home Assistant') ? 'y' : 'n') });
+      expect(await main(['site', '--template', 'home-assistant'], accepted)).toBe(0);
+      expect(questions[0]).toMatch(/^The Home Assistant template 0\.2\.0 is published on npm but not tagged on GitHub\. Use the current template instead\?.*main branch of UseHousekey\/housekey-home-assistant.*\(y\/N\) $/);
+      expect(terminal.asked).toEqual([registry, tagUrl, 'https://codeload.github.com/UseHousekey/housekey-home-assistant/tar.gz/refs/heads/main']);
+      expect(existsSync(join(dir, 'site/apps/home/index.html'))).toBe(true);
+
+      const gone = internet({ tag: missing, main: missing });
+      const notFound = io(gone.fake, { interactive: true, ask: async () => 'y' });
+      expect(await main(['other', '--template', 'home-assistant'], notFound)).toBe(1);
+      expect(notFound.err).toEqual(['The Home Assistant template was not found on GitHub (github.com/UseHousekey/housekey-home-assistant). Try again later, or clone github.com/UseHousekey/housekey-home-assistant and use --template <clone>/template.']);
+      const offline = (async (url: URL) => {
+        if (url.hostname === 'registry.npmjs.org') return Response.json({ 'dist-tags': { latest: '0.2.0' } });
+        throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+      }) as unknown as typeof fetch;
+      const cut = io(offline);
+      expect(await main(['third', '--template', 'home-assistant'], cut)).toBe(1);
+      expect(cut.err[0]).toMatch(/^Could not reach GitHub to download the Home Assistant template \(ECONNRESET\)\. Check your internet connection and try again, or clone github\.com\/UseHousekey\/housekey-home-assistant and use --template <clone>\/template\.$/);
+    });
   });
 });
