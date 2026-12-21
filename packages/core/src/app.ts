@@ -644,6 +644,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
 
   app.all('*', (c) => options.assets.fetch(c.req.raw));
 
+  migrators.set(app, runMigrations);
   setupAnnouncers.set(app, async () => {
     await runMigrations();
     return (await openSetup(deps)) !== null;
@@ -708,6 +709,15 @@ export function runScheduled(app: HousekeyApp, platform: TickPlatform): Promise<
   const scheduler = schedulers.get(app);
   if (!scheduler) throw new Error('runScheduled needs an app made by createHousekey');
   return scheduler.tick(platform);
+}
+
+const migrators = new WeakMap<HousekeyApp, () => Promise<void>>();
+
+/** Runs the app's pending migrations, as its first request or tick would; for `@housekey/testing`. */
+export function migrateApp(app: HousekeyApp): Promise<void> {
+  const migrate = migrators.get(app);
+  if (!migrate) throw new Error('migrateApp needs an app made by createHousekey');
+  return migrate();
 }
 
 const setupAnnouncers = new WeakMap<HousekeyApp, () => Promise<boolean>>();

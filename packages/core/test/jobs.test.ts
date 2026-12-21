@@ -422,6 +422,25 @@ describe('the tick', () => {
     const unconfigured = await makeCore({ modules: [chores([remind])] });
     await expect(unconfigured.jobs.run('chores', 'remind')).rejects.toThrow('module "chores" is not configured: secret CHORES_TOKEN not set');
   });
+
+  it('runs the module migrations before a job run on demand, as the tick does, without opening setup', async () => {
+    const count: ModuleJob = {
+      id: 'count',
+      every: 5,
+      run: async (ctx) => {
+        await ctx.db.orm.run(sql`INSERT INTO chores_chore (id) VALUES ('c1')`);
+      },
+    };
+    const core = await makeCore({
+      modules: [chores([count], { migrations: [{ id: '0001_init', sql: 'CREATE TABLE chores_chore (id TEXT PRIMARY KEY NOT NULL)' }] })],
+      secrets: { CHORES_TOKEN: SECRET },
+      setupComplete: false,
+    });
+    const logs = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await core.jobs.run('chores', 'count');
+    expect(await core.db.orm.all(sql`SELECT id FROM chores_chore`)).toEqual([{ id: 'c1' }]);
+    expect(logs.mock.calls.flat().join('\n')).not.toContain('setup code');
+  });
 });
 
 describe('instance time zone', () => {

@@ -40,6 +40,7 @@ export {
   type SecretValues,
 } from './modules.js';
 export {
+  isLocalAddress,
   remoteModule,
   type RemoteConfig,
   type RemoteModuleOptions,

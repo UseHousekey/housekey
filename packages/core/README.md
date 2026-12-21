@@ -2,7 +2,7 @@
 
 The portable core of Housekey: sign-in by invite, people, roles and permissions, the admin API and the module interface. It uses only web-standard APIs; [`@housekey/cloudflare`](https://www.npmjs.com/package/@housekey/cloudflare) and [`@housekey/node`](https://www.npmjs.com/package/@housekey/node) connect it to a platform.
 
-Module authors import the types, `defineModule` and `remoteModule` from here:
+Module authors import the types, `defineModule`, `remoteModule` and `isLocalAddress` from here:
 
 ```ts
 import { defineModule } from '@housekey/core';

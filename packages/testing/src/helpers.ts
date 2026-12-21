@@ -18,6 +18,7 @@ import {
   people,
   readModuleSecrets,
   roles,
+  migrateApp,
   runScheduled,
   SESSION_COOKIE,
   validateModules,
@@ -144,9 +145,10 @@ export interface TestJobs {
    */
   tick(options?: { signal?: AbortSignal }): Promise<string[]>;
   /**
-   * Runs one job now, whether or not it is due, with the context the scheduler gives it (`now` is
-   * `core.clock`'s time). Its `publish` calls land in `core.published`. Rejects with what the job threw,
-   * or before running when a required secret of the module is not set (the instance would skip the job).
+   * Runs one job now, whether or not it is due, after pending migrations as the tick does, with the
+   * context the scheduler gives it (`now` is `core.clock`'s time). Its `publish` calls land in
+   * `core.published`. Rejects with what the job threw, or before running when a required secret of the
+   * module is not set (the instance would skip the job).
    */
   run(moduleId: string, jobId: string, options?: { signal?: AbortSignal }): Promise<void>;
 }
@@ -374,6 +376,8 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
         const unset = read.missing.get(moduleId);
         if (unset) throw new Error(`module "${moduleId}" is not configured: secret ${unset.join(', ')} not set, so the instance would not run its jobs`);
         const secrets = read.values.get(moduleId) ?? {};
+        // A test that sent no request yet hasn't had the migrations.
+        await migrateApp(app);
         const zone = await instanceTimeZone(db, canonicalTimeZone(options.timeZone));
         const live = recordingLive(refuse);
         const pending: Promise<unknown>[] = [];

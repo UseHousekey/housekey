@@ -14,6 +14,7 @@ export {
   type TickPlatform,
   CLEAR_SITE_DATA,
   hasJobs,
+  migrateApp,
   runScheduled,
 } from './app.js';
 export {

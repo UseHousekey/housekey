@@ -128,8 +128,13 @@ function parseTarget(target: unknown): ParsedTarget | null {
   return null;
 }
 
-/** Loopback and private addresses, written as such in the URL. */
-function isLocalAddress(hostname: string): boolean {
+/**
+ * Whether a URL's `hostname` is a loopback or private address written as such (`localhost`,
+ * `127.0.0.1`, `10.x`, `172.16-31.x`, `192.168.x`, `[::1]`, `[fc00::/7]`). Names are not
+ * resolved, so a public name pointing at a private address doesn't count. Plain `http:` to such an
+ * address doesn't leave the home network.
+ */
+export function isLocalAddress(hostname: string): boolean {
   const host = hostname.toLowerCase();
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
