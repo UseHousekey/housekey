@@ -23,7 +23,7 @@ A pattern that works well:
 
 The starter's Full house does this on a small scale. Everyone sees the same house, with a window for each person; the invite button and **Make it yours** appear only with the `admin` permission, **Ask today’s question** only with `house.ask` or `admin`, and the person's settings switch on a simple mode (larger text, one large Answer button, no menu):
 
-![Full house for two people in the evening, with a lit window for each of Alice, Bob and Grandma. Alice is the admin; she has answered today's question and reads her answer and Bob's, with a menu button at the top. Grandma has no role and simple mode: larger text, an answer field and one large Answer button, no menu; the other answers wait until she gives hers.](images/hero.webp)
+![Full house on two phones in the evening, with a lit window for each of Alice, Bob and Grandma. Alice is the admin; she has answered today's question and reads her answer and Bob's, with a menu button at the top. Grandma has no role and simple mode: larger text, an answer field and one large Answer button, no menu; the other answers wait until she gives hers.](images/hero.webp)
 
 The notes example in this repository does the same in a few lines: it greets the person by name, shows the editor only with `notes.write`, shows a **Manage the household** tile only with the `admin` permission, and switches to a simple mode (larger text, no dates, no delete or sign-out buttons) when the person's settings contain `"simpleMode": true`:
 
