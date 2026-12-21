@@ -69,6 +69,7 @@ Housekey is built to stay within Cloudflare's free plan for a family:
 - **D1:** 5 million rows read and 100 000 rows written a day, 5 GB of storage.
 - **Static assets:** up to 20 000 files, at most 25 MiB each (the build checks both).
 - **Worker size:** Cloudflare allows 64 MiB uncompressed. The build measures it (about 1.1 MiB with the notes example), warns above 10 MiB and fails above 64 MiB.
+- **Durable Objects:** live updates use one object per instance, which is billed for the time it is awake: 13 000 GB-s a day are free. It sleeps while nobody has an app open, and when only route changes are sent (as in the notes example) it wakes only briefly for each. A module with a source (a connection to another service) keeps it awake while someone has the app open, plus a minute: a household uses roughly 1 000 to 2 000 GB-s a day, and a wall tablet that never closes the app about 11 000. Each change a route publishes counts as one Worker request, and messages from browsers as 1/20 of one.
 - **Logs** are kept for 7 days; the free plan takes up to 0.5 GB of logs a day.
 
 When a daily limit is reached, the instance stops answering until the next day (UTC). Cloudflare's current limits are on its pricing pages.

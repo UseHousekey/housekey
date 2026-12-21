@@ -14,6 +14,8 @@ interface WranglerConfig {
   preview_urls: boolean;
   workers_dev?: boolean;
   observability: { enabled: boolean; logs?: { enabled?: boolean; invocation_logs?: boolean } };
+  durable_objects: { bindings: { name: string; class_name: string }[] };
+  migrations: { tag: string; new_sqlite_classes?: string[] }[];
 }
 
 const wrangler = parseJsonc(readFileSync(join(root, 'wrangler.jsonc'), 'utf8')) as WranglerConfig;
@@ -60,6 +62,8 @@ describe('wrangler.jsonc', () => {
     expect(wrangler.vars).toEqual({ LOCALE: 'en' });
     expect(wrangler.preview_urls).toBe(false);
     expect(wrangler.observability).toEqual({ enabled: true, logs: { enabled: true, invocation_logs: false } });
+    expect(wrangler.durable_objects).toEqual({ bindings: [{ name: 'HK_LIVE', class_name: 'HousekeyLive' }] });
+    expect(wrangler.migrations).toEqual([{ tag: 'v1', new_sqlite_classes: ['HousekeyLive'] }]);
   });
 });
 

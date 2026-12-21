@@ -324,7 +324,7 @@ import { me, api } from '/_hk/client.js';
 Use one variant per page: a bundled copy and `/_hk/client.js` keep separate state (separate `me()` caches, and `instanceof HousekeyError` only matches errors of its own copy).
 
 ```ts
-import { me, can, api, signOut, pairing, install, onAppChange } from '@housekey/client';
+import { me, can, api, signOut, pairing, install, onAppChange, live } from '@housekey/client';
 
 onAppChange();                     // once, at startup
 const who = await me();            // cached per page; me({ refresh: true }) to refetch
@@ -349,7 +349,48 @@ await api('notes', `/${id}`, { method: 'PUT', json: { body } });  // PUT /api/no
 | `clearAppCaches()` | Deletes the service worker's page and app caches. |
 | `install.platform()` | `'ios-safari'`, `'ios-standalone'`, `'android'`, `'desktop'`, `'in-app-browser'` or `'other'`, for showing install instructions. |
 | `install.isStandalone()` | Whether the app runs installed. |
+| `live.subscribe(topic, handlers)` | Subscribes to a module's live topic; returns `stop()`. See [Live updates](#live-updates). |
 | `onAppChange()` | **Call once at startup.** Watches for a different app for this person (only possible with several apps), a new app version, or a different person behind the session (view-as starting or ending, another person joining on this device), on load and when the app returns to the foreground, at most once a minute. On a change it clears the app caches and reloads. Does nothing when the page wasn't served by Housekey (for example a Vite dev server). |
+
+## Live updates
+
+A module can tell open apps that something changed (see the [module contract](module-contract.md#live-updates)). An app subscribes to one of the module's topics:
+
+```ts
+import { api, live } from '@housekey/client';
+
+const stop = live.subscribe('notes.changes', {
+  reset() { void reload(); },       // after every (re)connect, before any kept values
+  message() { void reload(); },     // something changed: load the list again
+  status(s) { dot.dataset.status = s; },
+});
+```
+
+For a module that keeps values (a source with keys, such as the state of each lamp), use the data itself instead of loading again:
+
+```ts
+live.subscribe('lights.state', {
+  reset() { lamps.clear(); },
+  message(data, key) { lamps.set(key!, data); },
+  forget(key) { lamps.delete(key); },
+});
+```
+
+- **`reset`** comes after every connect and reconnect, then every kept value as `message(data, key)`, then changes as they happen. So an app never combines a GET with the stream by hand: clear (or load) on `reset`, apply each message. Events from routes (`c.publish`) are never kept and have no `key`; the usual pattern is to load again with the normal GET on `reset` and on each message.
+- **`status`** is `'connecting'`, `'live'`, `'offline'` or `'forbidden'` (the person lacks the topic's permission, or the module declares no such topic). Show it if the app depends on fresh data, for example as a small dot.
+- **One WebSocket per page** carries every subscription; it opens on the first `subscribe` and closes after the last `stop()`. `stop()` may be called more than once. A page can subscribe to at most 32 topics. The subscriptions and `stop()` calls of one task go to the server together.
+- **Reconnecting** is automatic, with a growing, randomised delay, and at once when the page becomes visible again or when the server asks for it (after an admin changes roles, people or devices, every socket reconnects and is checked again). The page sends `ping` every 30 seconds, and once more when it becomes visible, so a dead mobile connection is noticed and replaced. When the server refuses the connection five times in a row (for example when live updates are off), the page says so once in the console and waits until it is shown again.
+- **A session that ended**: the toolkit calls `me()`, so the usual handling takes over (the no-access screen on `revoked`, `/` on `unauthenticated`).
+- **View-as**: the admin's tab gets what the viewed person would get.
+
+The protocol, for apps that don't use the toolkit: `GET /api/hk/live` with `Upgrade: websocket` from a page of the instance (the `Origin` must be the instance's, and the session cookie is checked as for any API call: 401 without one). JSON text frames:
+
+| direction | frame |
+|---|---|
+| browser → server | `{"subscribe":["…"]}`, `{"unsubscribe":["…"]}`, `ping` |
+| server → browser | `{"topic":"…","reset":true}`, `{"topic":"…","key":"…","data":…}` (`key` only for kept values), `{"topic":"…","forget":"…"}`, `{"topic":"…","error":"forbidden"}` or `"unknown_topic"`, `pong` |
+
+Close codes: `4000` reconnect now (access changed, or the socket is 24 hours old), `4401` the session is no longer valid, `4429` too many sockets, topics, frames or subscriptions, or the browser doesn't read what it is sent, `1001` the server shuts down (or, on Cloudflare, the socket sent nothing for 90 seconds), `1008` a frame that isn't part of the protocol, `1011` the server couldn't store the socket's state. A socket closed with `4000` soon after opening should reconnect with the usual delay, not at once. Limits: 8 sockets per session, 32 topics per socket and per frame, 64 subscriptions per socket per minute, 4 KB per frame from the browser and 20 frames per 10 seconds; subscribing again to a topic the socket already has changes nothing.
 
 ## Storing data on the device
 

@@ -371,3 +371,251 @@ describe('install', () => {
     expect(client.install.platform()).toBe('desktop');
   });
 });
+
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  readonly sent: string[] = [];
+  readonly listeners = new Map<string, ((event: unknown) => void)[]>();
+  closedWith: number | null = null;
+  constructor(readonly url: string) {
+    FakeSocket.all.push(this);
+  }
+  addEventListener(type: string, fn: (event: unknown) => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+  }
+  emit(type: string, event: unknown = {}) {
+    for (const fn of this.listeners.get(type) ?? []) fn(event);
+  }
+  send(text: string) {
+    this.sent.push(text);
+  }
+  close(code = 1005) {
+    this.closedWith = code;
+  }
+  open() {
+    this.emit('open');
+  }
+  receive(frame: unknown) {
+    this.emit('message', { data: typeof frame === 'string' ? frame : JSON.stringify(frame) });
+  }
+  serverClose(code: number) {
+    this.emit('close', { code });
+  }
+}
+
+describe('live.subscribe()', () => {
+  beforeEach(() => {
+    FakeSocket.all = [];
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('location', { ...location, protocol: 'https:', host: 'home.example' });
+    vi.useFakeTimers();
+  });
+
+  function recorder() {
+    const events: unknown[] = [];
+    return {
+      events,
+      handlers: {
+        reset: () => events.push('reset'),
+        message: (data: unknown, key?: string) => events.push(key === undefined ? { data } : { data, key }),
+        forget: (key: string) => events.push({ forget: key }),
+        status: (status: string) => events.push(status),
+      },
+    };
+  }
+
+  it('shares one socket, sends the reset and kept values, and closes after the last stop()', async () => {
+    const { live } = await loadClient();
+    const a = recorder();
+    const stopA = live.subscribe('home.lights', a.handlers);
+    expect(FakeSocket.all).toHaveLength(1);
+    const socket = FakeSocket.all[0]!;
+    expect(socket.url).toBe('wss://home.example/api/hk/live');
+    socket.open();
+    expect(socket.sent).toEqual(['{"subscribe":["home.lights"]}']);
+    socket.receive({ topic: 'home.lights', reset: true });
+    socket.receive({ topic: 'home.lights', key: 'kitchen', data: { on: true } });
+    socket.receive({ topic: 'home.lights', data: 'event' });
+    socket.receive({ topic: 'home.lights', forget: 'hall' });
+    expect(a.events).toEqual(['connecting', 'reset', 'live', { data: { on: true }, key: 'kitchen' }, { data: 'event' }, { forget: 'hall' }]);
+
+    const b = recorder();
+    const stopB = live.subscribe('home.lights', b.handlers);
+    expect(b.events).toEqual(['reset', { data: { on: true }, key: 'kitchen' }, 'live']);
+    const c = recorder();
+    const stopC = live.subscribe('home.doors', c.handlers);
+    expect(FakeSocket.all).toHaveLength(1);
+    await Promise.resolve();
+    expect(socket.sent.at(-1)).toBe('{"subscribe":["home.doors"]}');
+    expect(c.events).toEqual(['connecting']);
+
+    stopA();
+    stopA();
+    stopB();
+    await Promise.resolve();
+    expect(socket.sent.at(-1)).toBe('{"unsubscribe":["home.lights"]}');
+    expect(socket.closedWith).toBeNull();
+    stopC();
+    expect(socket.closedWith).toBe(1000);
+    socket.serverClose(1000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it('reports forbidden for a topic the person may not see', async () => {
+    const { live } = await loadClient();
+    const a = recorder();
+    live.subscribe('home.secure', a.handlers);
+    FakeSocket.all[0]!.open();
+    FakeSocket.all[0]!.receive({ topic: 'home.secure', error: 'forbidden' });
+    expect(a.events).toEqual(['connecting', 'forbidden']);
+  });
+
+  it('reconnects at once after 4000, with backoff after other closes, and calls me() after 4401', async () => {
+    fetchMock.mockImplementation(async () => json(200, ME));
+    const { live } = await loadClient();
+    const a = recorder();
+    live.subscribe('home.lights', a.handlers);
+    FakeSocket.all[0]!.open();
+    await vi.advanceTimersByTimeAsync(5_000);
+    FakeSocket.all[0]!.serverClose(4000);
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(a.events).toEqual(['connecting', 'offline', 'connecting']);
+
+    FakeSocket.all[1]!.open();
+    FakeSocket.all[1]!.serverClose(1006);
+    expect(FakeSocket.all).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeSocket.all).toHaveLength(3);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Never opened: maybe a refused upgrade, so me() checks the session.
+    FakeSocket.all[2]!.serverClose(1006);
+    expect(fetchMock).toHaveBeenCalledWith('/api/me', expect.anything());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(FakeSocket.all).toHaveLength(4);
+    FakeSocket.all[3]!.open();
+    FakeSocket.all[3]!.serverClose(4401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reconnects right away when the page becomes visible again', async () => {
+    const { live } = await loadClient();
+    live.subscribe('home.lights');
+    FakeSocket.all[0]!.open();
+    FakeSocket.all[0]!.serverClose(1006);
+    doc.listeners.get('visibilitychange')!();
+    expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it('sends ping every 30 seconds and drops a socket that stays silent', async () => {
+    const { live } = await loadClient();
+    live.subscribe('home.lights');
+    const socket = FakeSocket.all[0]!;
+    socket.open();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(socket.sent.at(-1)).toBe('ping');
+    socket.receive('pong');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(socket.closedWith).toBeNull();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(socket.closedWith).toBe(1005);
+    // The browser may take a minute to report the close of a dead connection; the page doesn't wait for it.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(FakeSocket.all).toHaveLength(2);
+    socket.serverClose(1006);
+    expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it('checks the socket with a quick ping when the page becomes visible, and replaces it if silent', async () => {
+    const { live } = await loadClient();
+    const a = recorder();
+    live.subscribe('home.lights', a.handlers);
+    const socket = FakeSocket.all[0]!;
+    socket.open();
+    doc.listeners.get('visibilitychange')!();
+    expect(socket.sent.at(-1)).toBe('ping');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.closedWith).toBe(1005);
+    expect(a.events.at(-1)).toBe('offline');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(FakeSocket.all).toHaveLength(2);
+
+    FakeSocket.all[1]!.open();
+    doc.listeners.get('visibilitychange')!();
+    FakeSocket.all[1]!.receive('pong');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(FakeSocket.all[1]!.closedWith).toBeNull();
+  });
+
+  it('backs off when the server closes every fresh socket with 4000', async () => {
+    const { live } = await loadClient();
+    live.subscribe('home.lights');
+    let handled = 0;
+    const answer = () => {
+      while (handled < FakeSocket.all.length) {
+        const socket = FakeSocket.all[handled++]!;
+        socket.open();
+        socket.serverClose(4000);
+      }
+    };
+    answer();
+    for (let s = 0; s < 60; s++) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      answer();
+    }
+    expect(FakeSocket.all.length).toBeLessThanOrEqual(8);
+    const before = FakeSocket.all.length;
+    for (let s = 0; s < 60; s++) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      answer();
+    }
+    expect(FakeSocket.all.length - before).toBeLessThanOrEqual(4);
+  });
+
+  it('sends the subscription changes of one task as one frame', async () => {
+    const { live } = await loadClient();
+    const stopA = live.subscribe('home.a');
+    const socket = FakeSocket.all[0]!;
+    socket.open();
+    expect(socket.sent).toEqual(['{"subscribe":["home.a"]}']);
+    live.subscribe('home.b');
+    live.subscribe('home.c');
+    const stopD = live.subscribe('home.d');
+    stopD();
+    stopA();
+    await Promise.resolve();
+    expect(socket.sent.slice(1)).toEqual(['{"unsubscribe":["home.a"]}', '{"subscribe":["home.b","home.c"]}']);
+    for (let i = 0; i < 25; i++) live.subscribe(`home.t${i}`)();
+    await Promise.resolve();
+    expect(socket.sent).toHaveLength(3);
+  });
+
+  it('warns once and waits for the page to be shown after five refused upgrades, and warns once on 4429', async () => {
+    fetchMock.mockImplementation(async () => json(200, ME));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { live } = await loadClient();
+    live.subscribe('home.lights');
+    for (let i = 0; i < 5; i++) {
+      FakeSocket.all.at(-1)!.serverClose(1006);
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    expect(FakeSocket.all).toHaveLength(5);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain('refused the connection 5 times');
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(FakeSocket.all).toHaveLength(5);
+    doc.listeners.get('visibilitychange')!();
+    expect(FakeSocket.all).toHaveLength(6);
+
+    for (let i = 0; i < 2; i++) {
+      FakeSocket.all.at(-1)!.open();
+      FakeSocket.all.at(-1)!.serverClose(4429);
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    expect(FakeSocket.all).toHaveLength(8);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[1]![0])).toContain('too many open tabs');
+    warn.mockRestore();
+  });
+});

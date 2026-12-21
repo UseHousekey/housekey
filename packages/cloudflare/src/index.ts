@@ -1,5 +1,6 @@
+import { DurableObject } from 'cloudflare:workers';
 import { createHousekey, validateModules, type HkDb, type HousekeyApp, type HousekeyOptions, type ServiceFetcher } from '@housekey/core';
-import { schema } from '@housekey/core/internal';
+import { createLiveHub, schema, type LiveHub, type LiveIdentity, type LiveMessage, type LivePlatform, type LiveSocket } from '@housekey/core/internal';
 import { d1Drizzle as drizzle } from '@housekey/core/drivers';
 
 /** The bindings and variables the Worker reads (see `wrangler.jsonc`). */
@@ -8,6 +9,8 @@ export interface CloudflareEnv {
   ASSETS: Fetcher;
   LOCALE?: string;
   SETUP_CODE?: string;
+  /** The `HousekeyLive` Durable Object; without it live updates are off. */
+  HK_LIVE?: DurableObjectNamespace<HousekeyLive>;
 }
 
 /** Core options other than the ones the adapter builds from the environment; passed through as is. */
@@ -77,12 +80,20 @@ function serviceBinding(env: CloudflareEnv, name: string): ServiceFetcher | unde
  */
 export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler<CloudflareEnv> {
   validateModules(options.modules ?? []);
+  recorded = options;
   let app: HousekeyApp | null = null;
+  let live: LivePlatform | undefined;
 
   return {
     async fetch(request, env, ctx) {
       const insecure = plainHttpResponse(request);
       if (insecure) return insecure;
+      if (request.headers.has(LIVE_IDENTITY_HEADER)) {
+        const headers = new Headers(request.headers);
+        headers.delete(LIVE_IDENTITY_HEADER);
+        request = new Request(request, { headers });
+      }
+      if (!app) live = livePlatform(env);
       app ??= createHousekey({
         ...options,
         db: d1Db(env.DB),
@@ -98,8 +109,140 @@ export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler
         platform: {
           clientIp: request.headers.get('CF-Connecting-IP'),
           waitUntil: (promise) => ctx.waitUntil(promise),
+          ...(live ? { live } : {}),
         },
       });
     },
   };
+}
+
+/**
+ * Carries the identity the Worker checked to the object. The object can only be reached through
+ * its binding, never from outside, and the Worker removes the header from every incoming request.
+ */
+const LIVE_IDENTITY_HEADER = 'X-Hk-Live-Identity';
+const LIVE_OBJECT_NAME = 'live';
+const ALARM_MS = 5 * 60_000;
+
+/** The options of `createWorker`: the Worker entry is evaluated in the object's isolate too, so the object finds the modules here. */
+let recorded: CreateWorkerOptions | null = null;
+
+function livePlatform(env: CloudflareEnv): LivePlatform | undefined {
+  const namespace = env.HK_LIVE;
+  if (!namespace) {
+    console.warn('housekey: live updates are off: the HK_LIVE Durable Object binding is missing from wrangler.jsonc (see the starter), so /api/hk/live answers 503 and publish does nothing');
+    return undefined;
+  }
+  const stub = () => namespace.get(namespace.idFromName(LIVE_OBJECT_NAME));
+  return {
+    accept: (request: Request, identity: LiveIdentity) => {
+      const headers = new Headers(request.headers);
+      headers.set(LIVE_IDENTITY_HEADER, JSON.stringify(identity));
+      return stub().fetch(new Request(request.url, { method: 'GET', headers }));
+    },
+    publish: async (message: LiveMessage) => {
+      await stub().publish(message);
+    },
+    reset: async () => {
+      await stub().reset();
+    },
+  };
+}
+
+function parseIdentity(value: string | null): LiveIdentity | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<LiveIdentity>;
+    const ok =
+      typeof parsed.personId === 'string' &&
+      typeof parsed.sessionId === 'string' &&
+      typeof parsed.expiresAt === 'number' &&
+      typeof parsed.checkedAt === 'number' &&
+      Array.isArray(parsed.permissions) &&
+      parsed.permissions.every((p) => typeof p === 'string');
+    return ok ? (parsed as LiveIdentity) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The live hub on Cloudflare: one SQLite-backed Durable Object per instance (reached by
+ * `idFromName('live')` on the `HK_LIVE` binding) that stores nothing. Browser sockets use the
+ * Hibernation API with the hub's state in their attachment, and `ping` is answered without waking
+ * the object; a socket whose browser hasn't pinged for 90 seconds counts as dead. While browser
+ * sockets exist, an alarm every 5 minutes checks the sessions behind them and drops dead ones; the
+ * alarm and the object's start-up start any wanted source that isn't running. Export it from your Worker entry:
+ * `export { HousekeyLive } from '@housekey/cloudflare'`.
+ */
+export class HousekeyLive extends DurableObject<CloudflareEnv> {
+  readonly #hub: LiveHub;
+  readonly #sockets = new WeakMap<WebSocket, LiveSocket>();
+
+  constructor(ctx: DurableObjectState, env: CloudflareEnv) {
+    super(ctx, env);
+    const options = recorded;
+    if (!options) throw new Error('housekey: HousekeyLive needs createWorker() in the same Worker entry');
+    this.#hub = createLiveHub({ modules: options.modules ?? [], db: d1Db(env.DB), secrets: (id) => stringVar(env, id) });
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    for (const ws of ctx.getWebSockets()) this.#hub.restore(this.#wrap(ws));
+  }
+
+  #wrap(ws: WebSocket): LiveSocket {
+    let socket = this.#sockets.get(ws);
+    if (!socket) {
+      socket = {
+        send: (text) => ws.send(text),
+        close: (code, reason) => ws.close(code, reason),
+        attachment: () => ws.deserializeAttachment() as unknown,
+        attach: (value) => ws.serializeAttachment(value),
+        lastPing: () => this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? null,
+      };
+      this.#sockets.set(ws, socket);
+    }
+    return socket;
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const identity = parseIdentity(request.headers.get(LIVE_IDENTITY_HEADER));
+    if (!identity || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response(null, { status: 400 });
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    this.ctx.acceptWebSocket(server);
+    this.#hub.open(this.#wrap(server), identity);
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + ALARM_MS);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    this.#hub.message(this.#wrap(ws), message);
+  }
+
+  override webSocketClose(ws: WebSocket, code: number, reason: string): void {
+    this.#hub.closed(this.#wrap(ws));
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
+    } catch {
+      // Already closed.
+    }
+  }
+
+  override webSocketError(ws: WebSocket): void {
+    this.#hub.closed(this.#wrap(ws));
+  }
+
+  override async alarm(): Promise<void> {
+    await this.#hub.sweep();
+    if (this.ctx.getWebSockets().length > 0) await this.ctx.storage.setAlarm(Date.now() + ALARM_MS);
+  }
+
+  /** An event from a route (RPC). */
+  publish(message: LiveMessage): void {
+    this.#hub.publish(message);
+  }
+
+  /** Closes every socket with 4000 (RPC). */
+  reset(): void {
+    this.#hub.reset();
+  }
 }

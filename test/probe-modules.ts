@@ -12,6 +12,7 @@ export const probe: HousekeyModule = {
   secrets: [{ id: 'PROBE_TOKEN', description: { en: 'Any value; the tests set it.', nl: 'Een willekeurige waarde; de tests stellen die in.' } }],
   routes(r) {
     r.get('/', { permission: 'signed-in' }, (c) => c.json({ clientIp: c.clientIp, secrets: Object.keys(c.secrets) }));
+    r.get('/live-identity', { permission: 'signed-in' }, (c) => c.json({ header: c.request.headers.get('X-Hk-Live-Identity') }));
     r.get('/fail', { permission: 'signed-in' }, (c) => {
       throw new Error(`the other service refused ${c.secrets.PROBE_TOKEN}`);
     });

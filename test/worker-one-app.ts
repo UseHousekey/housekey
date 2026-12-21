@@ -5,3 +5,4 @@ import { notes } from '@housekey/example-notes-module';
 import { apps } from './generated/registry';
 
 export default createWorker({ apps: apps.filter((app) => app.id === 'notes'), modules: [notes] });
+export { HousekeyLive } from '@housekey/cloudflare';

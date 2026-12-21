@@ -67,3 +67,25 @@ export declare const install: {
 };
 
 export declare function onAppChange(): void;
+
+/** The state of a live subscription. */
+export type LiveStatus = 'connecting' | 'live' | 'offline' | 'forbidden';
+
+/** What a live subscription calls; every handler is optional. */
+export interface LiveHandlers {
+  /** After every (re)connect, before the kept values: clear what you hold for the topic. */
+  reset?(): void;
+  /** A message: an event, or a kept value with its `key`. */
+  message?(data: unknown, key?: string): void;
+  /** The kept value for `key` is gone. */
+  forget?(key: string): void;
+  status?(status: LiveStatus): void;
+}
+
+export declare const live: {
+  /**
+   * Subscribes to a module's live topic over the page's one WebSocket. After every (re)connect the
+   * topic starts with `reset()`, then every kept value as `message(data, key)`. Returns `stop()`.
+   */
+  subscribe(topic: string, handlers?: LiveHandlers): () => void;
+};

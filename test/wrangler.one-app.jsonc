@@ -13,6 +13,9 @@
     "not_found_handling": "none"
   },
   "d1_databases": [{ "binding": "DB", "database_name": "housekey" }],
+  // Live updates: one object per instance that stores nothing; an unused object costs nothing.
+  "durable_objects": { "bindings": [{ "name": "HK_LIVE", "class_name": "HousekeyLive" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HousekeyLive"] }],
   "vars": { "LOCALE": "en" },
   "preview_urls": false,
   // Stored request logs are off because they would record invite links (/join/<token>); the Worker's

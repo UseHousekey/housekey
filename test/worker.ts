@@ -6,3 +6,4 @@ import { apps } from './generated/registry';
 import { hello, probe, unconfigured } from './probe-modules';
 
 export default createWorker({ apps, modules: [notes, probe, unconfigured, hello] });
+export { HousekeyLive } from '@housekey/cloudflare';

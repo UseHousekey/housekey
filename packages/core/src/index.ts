@@ -11,6 +11,7 @@ export {
 export type { HousekeyAppEntry, HousekeyAppIcon, HousekeyAppImage, HousekeyPageOptions, HousekeyPageTemplate } from './apps.js';
 export type { HkBatchItems, HkDb, HkOrm } from './db.js';
 export type { ErrorCode } from './http/errors.js';
+export { LIVE_CLOSE, LIVE_LIMITS, LIVE_PATH, type LiveSourceContext, type LiveTopic, type ModuleLive } from './live.js';
 export { lintModuleMigrationSql } from './migration-lint.js';
 export {
   ModuleError,

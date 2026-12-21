@@ -10,6 +10,7 @@ import { clearSessionCookie, readSessionToken, sessionCookie } from './http/cook
 import { appDocumentHeaders, applyApiHeaders, rewrap } from './http/headers.js';
 import { isNavigation } from './http/navigation.js';
 import { isOriginAllowed } from './http/origin.js';
+import { LIVE_PATH, type LivePlatform } from './live.js';
 import { createMigrationGate, migrate, MigrationError } from './migrator.js';
 import { coreMigrations } from './migrations.generated.js';
 import {
@@ -43,6 +44,8 @@ import { exitViewAs, loadViewAsTarget, type ViewAsTarget } from './services/view
 export interface Platform {
   clientIp: string | null;
   waitUntil(promise: Promise<unknown>): void;
+  /** Live updates; absent where the platform has none (Cloudflare without the `HK_LIVE` binding). */
+  live?: LivePlatform;
 }
 
 /** Static file fetcher (Cloudflare: the ASSETS binding). */
@@ -96,7 +99,7 @@ type ActiveLookup = Extract<SessionLookup, { status: 'active' }>;
  */
 export type AuthResult =
   | Exclude<SessionLookup, { status: 'active' }>
-  | (ActiveLookup & { readOnly: boolean; viewAs: ViewAsTarget | null });
+  | (ActiveLookup & { readOnly: boolean; viewAs: ViewAsTarget | null; checkedAt: number });
 export type ActiveAuth = Extract<AuthResult, { status: 'active' }>;
 
 export interface HkEnv {
@@ -246,21 +249,28 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
       pending = (async (): Promise<AuthResult> => {
         const token = readSessionToken(c.req.raw);
         if (!token) return { status: 'none' } as const;
+        const checkedAt = svc.clock();
         const result = await lookupSession(svc, token);
         if (result.status !== 'active') {
           // The cookie is HttpOnly, so only the server can remove a dead one.
           c.set('renewCookie', clearSessionCookie());
           return result;
         }
-        if (await renewSessionIfDue(svc, result.session)) c.set('renewCookie', sessionCookie(token));
+        // A WebSocket handshake can't carry the renewed cookie, so it leaves the renewal to the next request.
+        if (c.req.path !== LIVE_PATH && (await renewSessionIfDue(svc, result.session))) c.set('renewCookie', sessionCookie(token));
         // Read-only lasts until the admin stops viewing, whatever the step-up state.
         const viewAsId = result.session.viewAsPersonId;
         const viewAs = viewAsId ? await loadViewAsTarget(svc, viewAsId) : null;
-        return { ...result, readOnly: viewAsId !== null, viewAs };
+        return { ...result, readOnly: viewAsId !== null, viewAs, checkedAt };
       })();
       c.set('auth', pending);
     }
     return pending;
+  }
+
+  function resetLive(c: Context<HkEnv>): void {
+    const live = c.env.platform.live;
+    if (live) c.env.platform.waitUntil(live.reset().catch((err: unknown) => console.error('housekey: closing live sockets failed', err)));
   }
 
   const deps: CoreDeps = {
@@ -289,9 +299,11 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     });
   }
 
-  function sessionCreated(c: Context<HkEnv>, token: string): Response {
+  function sessionCreated(c: Context<HkEnv>, claimed: { token: string; replacedSessionId: string | null }): Response {
+    const { token } = claimed;
     // The new cookie replaces whatever the request carried; never append a clearing cookie after it.
     c.set('renewCookie', '');
+    if (claimed.replacedSessionId !== null) resetLive(c);
     const headers: Record<string, string> = { 'Set-Cookie': sessionCookie(token), 'Referrer-Policy': 'no-referrer' };
     // The device was signed in before (maybe as someone else): drop what apps stored for that session.
     if (readSessionToken(c.req.raw)) headers['Clear-Site-Data'] = CLEAR_SITE_DATA;
@@ -311,6 +323,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
 
   app.use('*', async (c, next) => {
     await next();
+    // A WebSocket upgrade: copying it would lose the socket, and its headers can't change anyway.
+    if (c.res.status === 101) return;
     const renew = c.get('renewCookie');
     if (!isApiPath(c.req.path) && !renew) return;
     let res = isApiPath(c.req.path) ? applyApiHeaders(c.res) : rewrap(c.res);
@@ -360,6 +374,16 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     const result = await auth(c);
     if (result.status === 'active' && result.readOnly) return errorResponse('view_as_read_only');
     return next();
+  });
+
+  // Open live sockets keep the access they were opened with, so every change of roles, people,
+  // sessions or view-as closes them all; each reconnects and is checked again.
+  app.use('/api/*', async (c, next) => {
+    await next();
+    const method = c.req.method.toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || c.res.status >= 400) return;
+    if (!c.req.path.startsWith('/api/admin/') && !c.req.path.startsWith('/api/me/')) return;
+    resetLive(c);
   });
 
   registerSetupRoutes(app, deps);
@@ -435,7 +459,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
         })
       : null;
     if (!claimed) return gonePage(locale, t);
-    return sessionCreated(c, claimed.token);
+    return sessionCreated(c, claimed);
   });
 
   app.post('/pair', async (c) => {
@@ -445,7 +469,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
       userAgent: c.req.header('User-Agent') ?? null,
       replacesTokenHash: await presentedTokenHash(c.req.raw),
     });
-    if (result.status === 'ok') return sessionCreated(c, result.claimed.token);
+    if (result.status === 'ok') return sessionCreated(c, result.claimed);
     if (result.status === 'rate_limited') {
       return welcomePage(locale, t, { ...welcomeLook(c.req.raw), pairError: 'rate_limited', status: 429, headers: { 'Retry-After': String(result.retryAfter) } });
     }
@@ -508,6 +532,26 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     return new Response(null, {
       status: 204,
       headers: { 'Clear-Site-Data': CLEAR_SITE_DATA, 'Set-Cookie': clearSessionCookie() },
+    });
+  });
+
+  app.get(LIVE_PATH, async (c) => {
+    const request = c.req.raw;
+    if (c.req.header('Upgrade')?.toLowerCase() !== 'websocket') return jsonError(426, 'upgrade_required', 'Connect with a WebSocket', { Upgrade: 'websocket' });
+    // A handshake is a GET, which the general Origin check lets through; a cross-site page must not open one with the cookie.
+    if (c.req.header('Origin') !== new URL(request.url).origin) return errorResponse('bad_origin');
+    const result = await auth(c);
+    if (result.status === 'none') return errorResponse('unauthenticated');
+    if (result.status === 'revoked') return errorResponse('revoked');
+    const live = c.env.platform.live;
+    if (!live) return errorResponse('live_unavailable');
+    const viewed = viewedPerson(result);
+    return live.accept(request, {
+      personId: viewed.person.id,
+      sessionId: result.session.id,
+      expiresAt: result.session.expiresAt,
+      permissions: [...viewed.permissions],
+      checkedAt: result.checkedAt,
     });
   });
 

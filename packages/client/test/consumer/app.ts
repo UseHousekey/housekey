@@ -1,4 +1,4 @@
-import { api, can, HousekeyError, me, onAppChange, pairing, type MeResponse } from '/_hk/client.js';
+import { api, can, HousekeyError, live, me, onAppChange, pairing, type LiveStatus, type MeResponse } from '/_hk/client.js';
 
 interface Note {
   id: string;
@@ -16,3 +16,9 @@ try {
 } catch (err) {
   if (err instanceof HousekeyError && err.code === 'rate_limited') console.log(err.retryAfter);
 }
+
+const stop = live.subscribe('notes.changes', {
+  message: () => void api('notes'),
+  status: (status: LiveStatus) => console.log(status),
+});
+stop();

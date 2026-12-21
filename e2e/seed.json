@@ -110,6 +110,20 @@
       "roles": [
         "family"
       ]
+    },
+    {
+      "name": "Lena",
+      "app": "notes",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Otto",
+      "app": "notes",
+      "roles": [
+        "family"
+      ]
     }
   ]
 }

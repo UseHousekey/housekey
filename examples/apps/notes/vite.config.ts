@@ -7,16 +7,21 @@ import { defineConfig } from 'vite';
 const target = 'http://localhost:8787';
 const port = 5173;
 const devOrigin = `http://localhost:${port}`;
+type ProxyListener = (proxyReq: { setHeader(name: string, value: string): void }, req: { headers: Record<string, string | string[] | undefined> }) => void;
 const proxy = {
   target,
-  // The framework refuses writes whose Origin isn't its own. Present this dev server's own requests
-  // as same-origin, and pass any other Origin through unchanged so the framework still refuses it.
-  configure: (p: {
-    on(event: 'proxyReq', listener: (proxyReq: { setHeader(name: string, value: string): void }, req: { headers: Record<string, string | string[] | undefined> }) => void): void;
-  }) =>
-    p.on('proxyReq', (proxyReq, req) => {
+  // Live updates use a WebSocket on /api/hk/live.
+  ws: true,
+  // The framework refuses writes and live connections whose Origin isn't its own. Present this dev
+  // server's own requests as same-origin, and pass any other Origin through unchanged so the
+  // framework still refuses it.
+  configure: (p: { on(event: 'proxyReq' | 'proxyReqWs', listener: ProxyListener): void }) => {
+    const sameOrigin: ProxyListener = (proxyReq, req) => {
       if (req.headers.origin === devOrigin) proxyReq.setHeader('origin', target);
-    }),
+    };
+    p.on('proxyReq', sameOrigin);
+    p.on('proxyReqWs', sameOrigin);
+  },
 };
 
 export default defineConfig({

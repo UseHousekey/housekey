@@ -107,3 +107,52 @@ test('on an iPhone the notes app shows a pairing code, which signs in the instal
   await installed.close();
   await safari.close();
 });
+
+test("a note added on one device shows on the same person's other device without a reload, and not for anyone else", { tag: '@instance' }, async ({ browser }) => {
+  const frames = new Map<Page, string[]>();
+  const watch = (page: Page) => {
+    frames.set(page, []);
+    page.on('websocket', (ws) => ws.on('framereceived', (frame) => frames.get(page)!.push(String(frame.payload))));
+    return page;
+  };
+  const subscribed = (page: Page) => expect.poll(() => frames.get(page)!.some((f) => f.includes('"reset":true'))).toBe(true);
+
+  const laptop = await browser.newContext();
+  const one = watch(await laptop.newPage());
+  await joinNotes(one, 'Lena');
+  // The code is shown in a closed shadow root, so it is created here the way the button does.
+  const code = await one.evaluate(async () => ((await (await fetch('/api/me/pair-code', { method: 'POST' })).json()) as { code: string }).code);
+
+  const tablet = await browser.newContext();
+  const two = watch(await tablet.newPage());
+  await two.goto(`${baseUrl()}/`);
+  await two.evaluate((value) => {
+    const form = document.querySelector<HTMLFormElement>('form[action="/pair"]')!;
+    form.querySelector('input')!.value = value;
+    form.requestSubmit();
+  }, code);
+  await expect(two).toHaveURL(`${baseUrl()}/apps/notes/`);
+  await expect(two.locator('#who')).toHaveText('Signed in as Lena');
+
+  const elsewhere = await browser.newContext();
+  const other = watch(await elsewhere.newPage());
+  await joinNotes(other, 'Otto');
+
+  await Promise.all([one, two, other].map(subscribed));
+  await two.evaluate(() => ((window as { unchanged?: boolean }).unchanged = true));
+
+  await one.getByLabel('New note').fill('Live from the laptop');
+  await one.getByRole('button', { name: 'Add note' }).click();
+  await expect(notes(two).locator('.body')).toHaveText(['Live from the laptop']);
+  expect(await two.evaluate(() => (window as { unchanged?: boolean }).unchanged)).toBe(true);
+
+  await notes(two).getByRole('button', { name: 'Edit' }).click();
+  await notes(two).getByLabel('Note').fill('Edited on the tablet');
+  await notes(two).getByRole('button', { name: 'Save' }).click();
+  await expect(notes(one).locator('.body')).toHaveText(['Edited on the tablet']);
+
+  await expect(notes(other)).toHaveCount(0);
+  expect(frames.get(other)!.filter((f) => f.includes('"data"'))).toEqual([]);
+  expect(frames.get(two)!.filter((f) => f.includes('"data"')).length).toBeGreaterThanOrEqual(2);
+  await Promise.all([laptop.close(), tablet.close(), elsewhere.close()]);
+});

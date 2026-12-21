@@ -19,6 +19,7 @@ const response = await core.request('/api/notes', {
 - `joinAs(core, name, { permissions, settings })` adds a person and signs them in.
 - `makeAdmin(core)` signs in an admin; `adminApi(core, admin, method, path, body)` calls the admin API as the admin page does.
 - `core.request(path, init, { clientIp })` sends a request, `core.db` is the database, `core.clock.advance(ms)` moves the time.
+- `core.published` lists the live events routes published with `c.publish` (`{ topic, data, to }`). `await core.live.connect(alice)` opens a live socket through the real upgrade checks; `socket.subscribe('notes.changes')`, then read `socket.frames`, or `await socket.waitFor((frame) => …)` for what a module's source sends later. A source runs as in production, with its restarts and its 60-second stop following `core.clock.advance(ms)`, so end the test with `core.live.close()`. `makeCore({ live: false })` models a platform without live updates.
 - Requests that change something need `Origin: ORIGIN`, as from a browser.
 
 The test imports the module's TypeScript source. Vitest runs it as it is; `node --test` (Node 22.19 or later) needs the `.ts` extension in the import, as above, and a `tsconfig.json` with `allowImportingTsExtensions` for the type check.

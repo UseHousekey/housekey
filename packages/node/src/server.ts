@@ -1,8 +1,10 @@
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { STATUS_CODES, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { createAdaptorServer, type HttpBindings } from '@hono/node-server';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { announceSetup, createHousekey, ModuleError, validateModules, type HousekeyOptions } from '@housekey/core';
+import { createLiveHub, LIVE_CLOSE, LIVE_PATH, type LiveIdentity, type LivePlatform, type LiveSocket, type Platform } from '@housekey/core/internal';
 import { staticAssets } from './assets.js';
 import { clientIp, normalizeIp } from './client-ip.js';
 import { ConfigError, readConfig, type NodeConfig, type NodeEnv } from './config.js';
@@ -48,8 +50,25 @@ const KEEP_ALIVE_MS = 125_000;
 /** How much longer than the drain shutdown waits for handlers and background work still running. */
 const SETTLE_MS = 1_000;
 
+/** Protocol pings to live sockets; one that didn't answer the previous ping is cut. Also the live hub's housekeeping interval. */
+const LIVE_PING_MS = 30_000;
+
+/** Larger than the hub's own frame limit, which closes with its own code; this only stops a huge frame early. */
+const LIVE_MAX_PAYLOAD = 64 * 1024;
+
 /** Distinct values a warning is repeated for, so a client sending made-up headers can't flood the log. */
 const WARN_LIMIT = 5;
+
+/** Answers an upgrade request that isn't completed with a plain HTTP response, then closes the connection. */
+async function writeRaw(socket: Socket, response: Response): Promise<void> {
+  const body = Buffer.from(await response.arrayBuffer().catch(() => new ArrayBuffer(0)));
+  const lines = [`HTTP/1.1 ${response.status} ${STATUS_CODES[response.status] ?? ''}`];
+  response.headers.forEach((value, name) => {
+    if (name !== 'content-length' && name !== 'transfer-encoding' && name !== 'connection') lines.push(`${name}: ${value}`);
+  });
+  lines.push(`content-length: ${body.byteLength}`, 'connection: close');
+  socket.end(Buffer.concat([Buffer.from(lines.join('\r\n') + '\r\n\r\n'), body]));
+}
 
 function warnOncePer(limit: number): (key: string, message: string) => void {
   const seen = new Set<string>();
@@ -82,11 +101,13 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
   const config = readConfig(env, { assetsDir: DEFAULT_ASSETS_DIR });
   const assets = staticAssets(config.assetsDir);
   const database = openDatabase(config.databasePath);
+  const db = sqliteDb(database);
+  const secrets = (id: string) => (Object.hasOwn(env, id) ? env[id] : undefined);
   const app = createHousekey({
     ...coreOptions,
-    db: sqliteDb(database),
+    db,
     assets,
-    config: { locale: config.locale, setupCode: config.setupCode, setupCodeSource: 'server-output', secrets: (id) => (Object.hasOwn(env, id) ? env[id] : undefined) },
+    config: { locale: config.locale, setupCode: config.setupCode, setupCodeSource: 'server-output', secrets },
   });
 
   if (!config.insecureLocal && !config.trustedProxies) {
@@ -111,12 +132,25 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
     track(promise, (error) => console.error('housekey: background task failed', error));
   }
 
+  // The core and the hub share this process's clock: 1 ms only covers a check in the same millisecond as a reset.
+  const hub = createLiveHub({ modules: coreOptions.modules ?? [], db, secrets, resetMarginMs: 1, ...(coreOptions.clock ? { clock: coreOptions.clock } : {}) });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: LIVE_MAX_PAYLOAD });
+  const alive = new WeakSet<WebSocket>();
+  let liveTimer: NodeJS.Timeout | null = null;
+  const live = (accept: LivePlatform['accept']): LivePlatform => ({
+    accept,
+    publish: async (message) => hub.publish(message),
+    reset: async () => hub.reset(),
+  });
+  // A request that isn't an upgrade but asks for one (an Upgrade header without Connection: upgrade).
+  const sharedLive = live(async () => new Response(null, { status: 400 }));
+
   let origin = config.publicOrigin;
   let server: Server | null = null;
   let closing: Promise<void> | null = null;
   let removeSignalHandlers = () => {};
 
-  async function handle(request: Request, peer: string | undefined): Promise<Response> {
+  async function handle(request: Request, peer: string | undefined, accept?: LivePlatform['accept']): Promise<Response> {
     const url = new URL(request.url);
     // Never X-Forwarded-Host or -Proto: the origin is configuration, not something a client can claim.
     // Concatenated, not resolved: a path such as `//other.example/` must not become another host.
@@ -142,15 +176,89 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
         `housekey: a browser sent Origin ${requestOrigin} but PUBLIC_ORIGIN is ${origin}; its requests are refused. If people open Housekey at ${requestOrigin}, set PUBLIC_ORIGIN to it`,
       );
     }
-    const platform = { clientIp: clientIp(peer, forwardedFor, config.trustedProxies), waitUntil };
+    const platform: Platform = { clientIp: clientIp(peer, forwardedFor, config.trustedProxies), waitUntil, live: accept ? live(accept) : sharedLive };
     const response = (async () => app.fetch(rebuilt, { platform }))();
     // The caller sees a rejection; tracking only lets shutdown wait for it.
     track(response, () => {});
     return response;
   }
 
+  /**
+   * The upgrade becomes a Request that goes through the core like any other, so the session and
+   * Origin checks are the same; the upgrade is completed only when the core accepts it.
+   */
+  async function upgrade(req: IncomingMessage, socket: Socket, head: Buffer): Promise<void> {
+    socket.on('error', () => socket.destroy());
+    if (closing) {
+      socket.destroy();
+      return;
+    }
+    // Node offers no way back to the normal request path, so other upgrades (such as h2c) are refused.
+    if ((req.url ?? '').split('?')[0] !== LIVE_PATH || req.headers.upgrade?.toLowerCase() !== 'websocket') {
+      await writeRaw(socket, new Response(null, { status: 400 }));
+      return;
+    }
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(req.headers)) {
+      if (value === undefined) continue;
+      for (const v of Array.isArray(value) ? value : [value]) headers.append(name, v);
+    }
+    let accepted: LiveIdentity | null = null;
+    let response: Response;
+    try {
+      response = await handle(new Request(new URL(req.url ?? '/', 'http://housekey.invalid').href, { headers }), socket.remoteAddress, async (_request, identity) => {
+        accepted = identity;
+        return new Response(null, { status: 204 });
+      });
+    } catch (error) {
+      console.error('housekey: live upgrade failed', error);
+      response = new Response(null, { status: 500 });
+    }
+    const identity = accepted as LiveIdentity | null;
+    if (!identity || closing) {
+      await writeRaw(socket, response);
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      let attachment: unknown = null;
+      const liveSocket: LiveSocket = {
+        send: (text) => ws.send(text),
+        close: (code, reason) => ws.close(code, reason),
+        attachment: () => attachment,
+        attach: (value) => {
+          attachment = value;
+        },
+        bufferedAmount: () => ws.bufferedAmount,
+      };
+      alive.add(ws);
+      ws.on('pong', () => alive.add(ws));
+      ws.on('message', (data, isBinary) => hub.message(liveSocket, isBinary ? new ArrayBuffer(0) : data.toString()));
+      ws.on('close', () => hub.closed(liveSocket));
+      ws.on('error', () => hub.closed(liveSocket));
+      hub.open(liveSocket, identity);
+    });
+  }
+
+  function liveHousekeeping(): void {
+    for (const ws of wss.clients) {
+      if (!alive.has(ws)) {
+        ws.terminate();
+        continue;
+      }
+      alive.delete(ws);
+      ws.ping();
+    }
+    void hub.sweep();
+  }
+
   async function shutdown(drainMs: number): Promise<void> {
     const deadline = Date.now() + drainMs + SETTLE_MS;
+    if (liveTimer) clearInterval(liveTimer);
+    hub.close(LIVE_CLOSE.goingAway);
+    // Sockets that don't finish the closing handshake would keep the server from closing.
+    const cut = setTimeout(() => {
+      for (const ws of wss.clients) ws.terminate();
+    }, Math.min(drainMs, 1_000));
     if (server) {
       const s = server;
       const closed = new Promise<void>((resolve) => s.close(() => resolve()));
@@ -166,6 +274,8 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
       if ((await Promise.race([Promise.allSettled([...pending]), late])) === 'late') break;
     }
     clearTimeout(timer);
+    clearTimeout(cut);
+    for (const ws of wss.clients) ws.terminate();
     if (pending.size > 0) console.warn(`housekey: ${pending.size} tasks still running at shutdown were abandoned`);
     database.close();
     // Only now: as PID 1 a signal without a handler is ignored, so a second one must still find ours.
@@ -194,6 +304,9 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
       s.keepAliveTimeout = KEEP_ALIVE_MS;
       // A keep-alive connection that finishes a request after shutdown began would otherwise stay open until the drain timeout.
       s.on('request', (_req, res) => res.once('finish', () => setImmediate(() => closing && s.closeIdleConnections())));
+      s.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => void upgrade(req, socket, head));
+      liveTimer ??= setInterval(liveHousekeeping, LIVE_PING_MS);
+      liveTimer.unref();
       return new Promise((resolve, reject) => {
         const failed = (error: Error) => {
           server = null;

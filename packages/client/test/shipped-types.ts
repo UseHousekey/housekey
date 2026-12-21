@@ -23,4 +23,7 @@ export type Checks = [
   Assert<Equal<typeof Shipped.pairing, typeof Real.pairing>>,
   Assert<Equal<typeof Shipped.install, typeof Real.install>>,
   Assert<Equal<typeof Shipped.onAppChange, typeof Real.onAppChange>>,
+  Assert<Equal<Shipped.LiveStatus, Real.LiveStatus>>,
+  Assert<Equal<Shipped.LiveHandlers, Real.LiveHandlers>>,
+  Assert<Equal<typeof Shipped.live, typeof Real.live>>,
 ];

@@ -118,4 +118,20 @@ describe('notes example module', () => {
     expect(await res.json()).toEqual({ error: 'view_as_read_only' });
     expect((await list(alice.token)).map((n) => n.body)).toEqual(['Visible']);
   });
+
+  it("tells only the writer's own devices about each change", async () => {
+    const phone = await core.live.connect(alice);
+    const tablet = await core.live.connect(alice);
+    const bobs = await core.live.connect(bob);
+    const grandmas = await core.live.connect(grandma);
+    for (const socket of [phone, tablet, bobs, grandmas]) socket.subscribe('notes.changes');
+    const note = await create(alice.token, 'Milk');
+    expect((await call(alice.token, 'PUT', `/${note.id}`, { body: 'Oat milk' })).status).toBe(200);
+    expect((await call(alice.token, 'DELETE', `/${note.id}`)).status).toBe(204);
+    expect((await call(alice.token, 'DELETE', `/${note.id}`)).status).toBe(404);
+    const changes = [1, 2, 3].map(() => ({ topic: 'notes.changes', data: { id: note.id } }));
+    expect(core.published).toEqual(changes.map((c) => ({ ...c, to: [alice.personId] })));
+    for (const socket of [phone, tablet]) expect(socket.frames).toEqual([{ topic: 'notes.changes', reset: true }, ...changes]);
+    for (const socket of [bobs, grandmas]) expect(socket.frames).toEqual([{ topic: 'notes.changes', reset: true }]);
+  });
 });

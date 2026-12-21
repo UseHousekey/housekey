@@ -48,6 +48,7 @@ interface HousekeyModule {
   permissions: ModulePermission[];
   migrations: { id: string; sql: string }[]; // ordered, forward-only
   secrets?: ModuleSecret[];           // values from the deployment's environment, see Secrets
+  live?: ModuleLive;                  // topics apps subscribe to, see Live updates
   routes(router: ModuleRouter): void;  // registers routes only: no side effects, may run more than once
 }
 
@@ -83,6 +84,7 @@ interface ModuleContext {
   secrets: Readonly<Record<string, string>>; // this module's own secrets, see Secrets
   clientIp: string | null;            // the visitor's IP address, see Client IP
   waitUntil(p: Promise<unknown>): void;
+  publish(topic: string, data: unknown, options?: { to?: string[] }): void; // see Live updates
   readJson<T = unknown>(opts?: { maxBytes?: number }): Promise<T>;
   json(body: unknown, status?: number): Response;
   error(status: number, code: string, message?: string, options?: { reason?: string }): Response;
@@ -98,6 +100,7 @@ interface ModuleContext {
 - **`secrets`**: the module's declared secrets by id, frozen. See [Secrets](#secrets).
 - **`clientIp`**: the visitor's IP address, or `null` when unknown. A coarse hint, never proof of identity; see [Client IP](#client-ip).
 - **`waitUntil()`**: run work after the response is sent.
+- **`publish()`**: tell open apps that something changed; see [Live updates](#live-updates).
 - **`json()`**: a JSON response; framework security headers are added to every module response. Responses are per person: never mark them `Cache-Control: public`.
 - **`error()`**: returns the standard error JSON `{ "error": code, "reason"?: …, "message"?: … }`. Use the framework codes where they fit (`invalid_body`, `not_found`, `payload_too_large`, `forbidden`) so apps can handle them in one place, and `reason` for a machine-readable detail apps can translate. For custom headers, return your own `Response`; the framework headers are still added.
 
@@ -112,7 +115,8 @@ The framework validates all modules when the Worker starts (`createWorker` does 
 - secret ids that aren't upper case, lack the `<ID>_` prefix, are declared twice or take a name the framework or Node.js uses, and secrets without a description (see [Secrets](#secrets));
 - route paths that don't start with `/`, routes registered twice (also when only the parameter names differ, such as `/items/:id` and `/items/:itemId`), and routes whose permission the module didn't declare (`admin` included: module routes can't require framework permissions);
 - migration ids that don't match `^[0-9]{4}_[a-z0-9_]+$`, appear twice or are not in ascending order, and migration SQL that breaks the rules below;
-- for a remote module: its target, its permission gate and its options (see [Remote modules](#remote-modules)).
+- live topics whose id is invalid, lacks the `<id>.` prefix or appears twice, whose permission the module didn't declare or whose description is empty, and a `source` that isn't a function (see [Live updates](#live-updates));
+- for a remote module: its target, its permission gate and its options (see [Remote modules](#remote-modules)). A remote module can't declare `live`.
 
 `validateModules()` and `lintModuleMigrationSql()` are exported, so a module's own tests can run the same checks.
 
@@ -236,6 +240,66 @@ r.get('/at-home', { permission: 'signed-in' }, async (c) => {
 ```
 
 If the home has IPv6, the sensor needs to report the home's IPv6 network as well; a phone that connects over IPv6 never matches an IPv4 address.
+
+## Live updates
+
+Changes reach open apps at once over one WebSocket per page. A module declares **topics**, fixed at startup like permissions, and publishes to them in two ways: from its routes with `c.publish()` (events), and from a **source**, code that runs while someone is subscribed (events and kept values).
+
+```ts
+interface ModuleLive {
+  topics: { id: string; permission: string; description?: LocalText }[];
+  source?(ctx: LiveSourceContext): Promise<void>;
+}
+
+interface LiveSourceContext {
+  publish(topic: string, data: unknown, options?: { key?: string }): void;
+  forget(topic: string, key: string): void;
+  kept(topic: string): string[];
+  signal: AbortSignal;
+  secrets: Readonly<Record<string, string>>;
+  db: HkDb;
+}
+```
+
+- **Topics**: ids follow the permission id rules (`^[a-z0-9][a-z0-9._:-]{0,63}$`) and start with `<id>.`. Each needs a permission the module declares, or `"signed-in"`. Only people with that permission can subscribe, and it is checked again for every message. The `description` is for people reading the module's code; it isn't shown anywhere.
+- **`c.publish(topic, data, { to })`** in a route sends an event. Events are never kept: an app loads the current state with its normal GET when it gets `reset` and applies each message, or simply loads again on each one. `to` is a list of person ids: only they get the event, and only if they also hold the topic's permission, which keeps per-person data (as in the notes example) from reaching anyone else. It is fire and forget and does nothing while the admin views the app as someone. It throws for a topic the module didn't declare and for a `to` that isn't a list of strings, mistakes the first test finds. Data that isn't JSON or is over 64 KB as JSON is logged and dropped instead, because `publish` usually follows a write that is already stored: publish ids rather than whole records.
+- **Kept values** come only from a source: `ctx.publish(topic, data, { key })` also keeps the message as the latest value for `key` (at most 2,000 keys per topic, keys of 1 to 256 characters). A new subscriber gets a reset marker, then every kept value, then changes as they happen; a reconnect after a gap goes the same way. `ctx.forget(topic, key)` drops a value and tells subscribers, and `ctx.kept(topic)` lists the keys a topic keeps. Kept values live in memory and are dropped when the source stops. `ctx.publish` and `ctx.forget` never throw: a message that breaks a rule above, or names a topic the module didn't declare, is dropped and logged once per topic.
+- **The source's lifecycle**: the framework starts `source` when the first browser subscribes to one of the module's topics, and aborts `ctx.signal` 60 seconds after the last one leaves, so a phone reloading the page doesn't restart it. `source` should return only once `ctx.signal` is aborted: when it returns or throws while still wanted, that is logged and it starts again after 1, 2, 4 … up to 60 seconds (after 1 second again once a run lasted a minute). Kept values stay during such a restart, so the new run publishes every value again and, after reconnecting, forgets the kept keys its snapshot no longer has (`ctx.kept`). A run that ignores `ctx.signal` keeps running next to the new one, so stop everything when it is aborted. Errors are logged with the module's secrets replaced. A module whose secrets aren't all set gets no running source.
+- **Portable**: a source uses the global `WebSocket` and `fetch`, which exist on Workers and Node 22.
+- **Event listeners run outside `source`'s promise**: an exception thrown in one isn't caught by the framework, and on Node it stops the server. Guard your own parsing there, as below.
+
+```ts
+live: {
+  topics: [{ id: 'lights.state', permission: 'lights.read' }],
+  async source(ctx) {
+    const socket = new WebSocket(`wss://${ctx.secrets.LIGHTS_HOST}/events`);
+    ctx.signal.addEventListener('abort', () => socket.close());
+    const seen = new Set<string>();
+    socket.addEventListener('message', (event) => {
+      let message: { type: string; lamps?: { id: string; on: boolean }[] };
+      try {
+        message = JSON.parse(event.data as string);
+      } catch {
+        console.warn('lights: a message that is not JSON');
+        return;
+      }
+      for (const lamp of message.lamps ?? []) {
+        seen.add(lamp.id);
+        ctx.publish('lights.state', lamp, { key: lamp.id });
+      }
+      // The first message is the full list: drop what an earlier run kept for lamps that are gone.
+      if (message.type === 'snapshot') {
+        for (const id of ctx.kept('lights.state')) if (!seen.has(id)) ctx.forget('lights.state', id);
+      }
+    });
+    await new Promise((resolve) => socket.addEventListener('close', resolve));
+  },
+},
+```
+
+On Cloudflare the sockets and sources live in one Durable Object per instance (`HousekeyLive`), on Node in the server process. On Cloudflare's free plan the object is billed for the time it is awake, which is while a source runs: while someone has an app with its topic open, plus 60 seconds. A household stays well within the free allowance, but a wall tablet that never closes the app keeps a source running all day, which uses most of it; say so in your module's README if it has a source. Messages from browsers count as 1/20 of a request, each `publish` from a route as one request. Without the object's binding, live updates are off: `/api/hk/live` answers 503 `live_unavailable` and `publish` does nothing.
+
+The limits per socket and session, and what an app sees, are in the [app contract](app-contract.md#live-updates).
 
 ## Remote modules
 
@@ -596,7 +660,7 @@ You can define tables with Drizzle's `sqliteTable` and let `drizzle-kit generate
 
 ## Testing a module
 
-`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. The notes module's tests (`modules/notes/test` in the starter) show how.
+`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For live updates, `core.published` lists every event routes published (`{ topic, data, to }`), and `await core.live.connect(person)` opens a socket through the real upgrade checks: `socket.subscribe('notes.changes')`, `socket.frames` (parsed), `await socket.waitFor((frame) => …)` for what a source sends later, and `socket.closed`. A source starts as in production; its restarts and the 60 seconds before it stops follow `core.clock.advance(ms)`. End such a test with `core.live.close()`. For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. The notes module's tests (`modules/notes/test` in the starter) show how.
 
 ## A module in its own repository
 
@@ -675,7 +739,8 @@ The starter's `modules/notes` (`examples/modules/notes` in this repository) is a
 - table `notes_note` (foreign key to `hk_person` with `ON DELETE CASCADE`) and an index on `(person_id, updated_at)`;
 - permissions `notes.read` and `notes.write`, with English and Dutch labels;
 - `GET /api/notes` lists the person's own notes, `POST /api/notes` creates one (201), `PUT /api/notes/:id` edits and `DELETE /api/notes/:id` deletes one (204). Every query filters on `ctx.person.id`, so another person's note answers 404;
-- a note body is a non-empty string of at most 4 KB in UTF-8 (413 `payload_too_large` above that), and the list returns the 500 most recently changed notes.
+- a note body is a non-empty string of at most 4 KB in UTF-8 (413 `payload_too_large` above that), and the list returns the 500 most recently changed notes;
+- live topic `notes.changes` (permission `notes.read`): after each write the module calls `c.publish('notes.changes', { id }, { to: [c.person.id] })`, and the app loads the list again, so a note added on the phone shows on the tablet.
 
 In outline:
 

@@ -15,6 +15,7 @@ export type ErrorCode =
   | 'module_unconfigured'
   | 'upstream_unavailable'
   | 'upstream_timeout'
+  | 'live_unavailable'
   | 'internal';
 
 export const ERROR_STATUS: Record<ErrorCode, number> = {
@@ -34,6 +35,7 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   module_unconfigured: 503,
   upstream_unavailable: 502,
   upstream_timeout: 504,
+  live_unavailable: 503,
   internal: 500,
 };
 

@@ -346,3 +346,276 @@ export function onAppChange(): void {
     if (document.visibilityState === 'visible' && Date.now() - lastCheck >= APP_CHECK_INTERVAL_MS) void check();
   });
 }
+
+/** The state of a live subscription. */
+export type LiveStatus = 'connecting' | 'live' | 'offline' | 'forbidden';
+
+/** What a live subscription calls; every handler is optional. */
+export interface LiveHandlers {
+  /** After every (re)connect, before the kept values: clear what you hold for the topic. */
+  reset?(): void;
+  /** A message: an event, or a kept value with its `key`. */
+  message?(data: unknown, key?: string): void;
+  /** The kept value for `key` is gone. */
+  forget?(key: string): void;
+  status?(status: LiveStatus): void;
+}
+
+const LIVE_URL = '/api/hk/live';
+const LIVE_PING_MS = 30_000;
+/** How long a ping may go unanswered before the socket counts as dead. */
+const LIVE_PONG_MS = 10_000;
+/** The same, for the ping sent when the page becomes visible: a phone back from the background often holds a dead socket. */
+const LIVE_VISIBLE_PONG_MS = 5_000;
+/** A socket closed sooner than this after opening doesn't count as a working connection. */
+const LIVE_STABLE_MS = 5_000;
+/** Refused upgrades in a row after which the page waits until it is shown again. */
+const LIVE_MAX_REFUSED = 5;
+const LIVE_MAX_DELAY_MS = 30_000;
+const LIVE_MAX_TOPICS = 32;
+const LIVE_RECONNECT = 4000;
+const LIVE_UNAUTHORIZED = 4401;
+const LIVE_TOO_MANY = 4429;
+
+interface LiveTopicState {
+  handlers: Set<LiveHandlers>;
+  /** Kept values received since the last reset marker, replayed to a handler that joins later. */
+  kept: Map<string, unknown>;
+  status: LiveStatus;
+}
+
+type LiveFrame = { topic?: unknown; reset?: unknown; key?: unknown; data?: unknown; forget?: unknown; error?: unknown };
+
+const liveTopics = new Map<string, LiveTopicState>();
+let liveSocket: WebSocket | null = null;
+let liveOpen = false;
+let liveOpenedAt = 0;
+let liveAttempts = 0;
+let liveRefused = 0;
+let liveRetry: ReturnType<typeof setTimeout> | null = null;
+let livePing: ReturnType<typeof setInterval> | null = null;
+let livePong: ReturnType<typeof setTimeout> | null = null;
+let liveVisibility = false;
+const liveWarned = new Set<string>();
+const livePending = { subscribe: new Set<string>(), unsubscribe: new Set<string>(), queued: false };
+
+function liveWarn(id: string, message: string): void {
+  if (liveWarned.has(id)) return;
+  liveWarned.add(id);
+  console.warn(`housekey: live: ${message}`);
+}
+
+function liveCall<K extends keyof LiveHandlers>(state: LiveTopicState, name: K, ...args: Parameters<NonNullable<LiveHandlers[K]>>): void {
+  for (const handlers of [...state.handlers]) {
+    try {
+      (handlers[name] as ((...a: unknown[]) => void) | undefined)?.(...args);
+    } catch (err) {
+      console.error('housekey: a live handler failed', err);
+    }
+  }
+}
+
+function liveSetStatus(state: LiveTopicState, status: LiveStatus): void {
+  if (state.status === status) return;
+  state.status = status;
+  liveCall(state, 'status', status);
+}
+
+function liveSend(frame: string): void {
+  if (liveSocket && liveOpen) liveSocket.send(frame);
+}
+
+/** Queues a change of subscriptions; all changes of one task go out as at most two frames, as the server limits frames per socket. */
+function liveQueue(kind: 'subscribe' | 'unsubscribe', topic: string): void {
+  if (!liveSocket || !liveOpen) return;
+  if (kind === 'unsubscribe' && livePending.subscribe.delete(topic)) return;
+  livePending[kind].add(topic);
+  if (livePending.queued) return;
+  livePending.queued = true;
+  queueMicrotask(() => {
+    livePending.queued = false;
+    // Unsubscribe first, so a topic dropped and taken again in one task is replayed.
+    for (const kind of ['unsubscribe', 'subscribe'] as const) {
+      if (livePending[kind].size > 0) liveSend(JSON.stringify({ [kind]: [...livePending[kind]] }));
+      livePending[kind].clear();
+    }
+  });
+}
+
+function liveClearTimers(): void {
+  if (liveRetry) clearTimeout(liveRetry);
+  if (livePing) clearInterval(livePing);
+  if (livePong) clearTimeout(livePong);
+  liveRetry = livePing = livePong = null;
+  livePending.subscribe.clear();
+  livePending.unsubscribe.clear();
+}
+
+function liveAwaitPong(socket: WebSocket, ms: number): void {
+  livePong ??= setTimeout(() => {
+    livePong = null;
+    if (liveSocket !== socket) return;
+    // close() waits for the closing handshake, which a dead connection never answers: let go now.
+    socket.close();
+    liveClosed(socket, 1006);
+  }, ms);
+}
+
+function liveConnect(): void {
+  liveClearTimers();
+  if (liveTopics.size === 0 || liveSocket) return;
+  for (const state of liveTopics.values()) if (state.status !== 'forbidden') liveSetStatus(state, 'connecting');
+  const url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${LIVE_URL}`;
+  let socket: WebSocket;
+  try {
+    socket = new WebSocket(url);
+  } catch {
+    liveScheduleRetry(false);
+    return;
+  }
+  liveSocket = socket;
+  liveOpen = false;
+  socket.addEventListener('open', () => {
+    if (liveSocket !== socket) return;
+    liveOpen = true;
+    liveOpenedAt = Date.now();
+    liveRefused = 0;
+    const topics = [...liveTopics.keys()];
+    if (topics.length > 0) socket.send(JSON.stringify({ subscribe: topics }));
+    livePing = setInterval(() => {
+      liveSend('ping');
+      liveAwaitPong(socket, LIVE_PONG_MS);
+    }, LIVE_PING_MS);
+  });
+  socket.addEventListener('message', (event: MessageEvent) => {
+    if (liveSocket !== socket) return;
+    if (livePong) clearTimeout(livePong);
+    livePong = null;
+    if (event.data === 'pong' || typeof event.data !== 'string') return;
+    let frame: LiveFrame;
+    try {
+      frame = JSON.parse(event.data) as LiveFrame;
+    } catch {
+      return;
+    }
+    const state = typeof frame.topic === 'string' ? liveTopics.get(frame.topic) : undefined;
+    if (!state) return;
+    if (frame.reset === true) {
+      state.kept.clear();
+      liveCall(state, 'reset');
+      liveSetStatus(state, 'live');
+    } else if (typeof frame.forget === 'string') {
+      state.kept.delete(frame.forget);
+      liveCall(state, 'forget', frame.forget);
+    } else if (frame.error !== undefined) {
+      if (frame.error !== 'forbidden') console.warn(`housekey: live topic ${String(frame.topic)}: ${String(frame.error)}`);
+      liveSetStatus(state, 'forbidden');
+    } else if ('data' in frame) {
+      if (typeof frame.key === 'string') {
+        state.kept.set(frame.key, frame.data);
+        liveCall(state, 'message', frame.data, frame.key);
+      } else {
+        liveCall(state, 'message', frame.data);
+      }
+    }
+  });
+  socket.addEventListener('close', (event: CloseEvent) => liveClosed(socket, event.code));
+  if (!liveVisibility && typeof document !== 'undefined') {
+    liveVisibility = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || liveTopics.size === 0) return;
+      if (liveSocket) {
+        if (liveOpen) {
+          liveSend('ping');
+          liveAwaitPong(liveSocket, LIVE_VISIBLE_PONG_MS);
+        }
+        return;
+      }
+      liveAttempts = 0;
+      liveRefused = 0;
+      liveConnect();
+    });
+  }
+}
+
+function liveClosed(socket: WebSocket, code: number): void {
+  if (liveSocket !== socket) return;
+  const opened = liveOpen;
+  const stable = opened && Date.now() - liveOpenedAt >= LIVE_STABLE_MS;
+  liveSocket = null;
+  liveOpen = false;
+  liveClearTimers();
+  for (const state of liveTopics.values()) if (state.status !== 'forbidden') liveSetStatus(state, 'offline');
+  if (liveTopics.size === 0) return;
+  if (stable) liveAttempts = 0;
+  // Only a connection that worked for a while reconnects at once, so a server that keeps closing fresh sockets gets the backoff.
+  if (code === LIVE_RECONNECT && stable) {
+    liveConnect();
+    return;
+  }
+  if (code === LIVE_TOO_MANY) liveWarn('too-many', 'the server refused this page: too many open tabs, topics or frames for this device');
+  // The browser hides the status of a refused upgrade; me() runs the usual 401 handling if the session is gone.
+  if (code === LIVE_UNAUTHORIZED || !opened) void me({ refresh: true }).catch(() => {});
+  if (!opened && ++liveRefused >= LIVE_MAX_REFUSED) {
+    liveWarn('refused', `the server refused the connection ${LIVE_MAX_REFUSED} times in a row (see its log); trying again when the page is shown again`);
+    return;
+  }
+  liveScheduleRetry(code === LIVE_TOO_MANY);
+}
+
+function liveScheduleRetry(slow: boolean): void {
+  if (liveRetry) clearTimeout(liveRetry);
+  const base = slow ? LIVE_MAX_DELAY_MS : Math.min(LIVE_MAX_DELAY_MS, 1000 * 2 ** liveAttempts);
+  liveAttempts++;
+  // Spread over the second half of the wait, so the devices of a household don't all return at once.
+  liveRetry = setTimeout(liveConnect, base / 2 + Math.random() * (base / 2));
+}
+
+export const live = {
+  /**
+   * Subscribes to a module's live topic. The page shares one WebSocket for all subscriptions,
+   * opened on the first and closed after the last `stop()`; it reconnects by itself, at once when
+   * the page becomes visible again. After every (re)connect the topic starts with `reset()`, then
+   * every kept value as `message(data, key)`. Returns `stop()`, which may be called more than once.
+   */
+  subscribe(topic: string, handlers: LiveHandlers = {}): () => void {
+    if (typeof topic !== 'string' || topic === '') throw new TypeError('topic must be a non-empty string');
+    let state = liveTopics.get(topic);
+    if (!state) {
+      if (liveTopics.size >= LIVE_MAX_TOPICS) throw new RangeError(`a page can subscribe to at most ${LIVE_MAX_TOPICS} topics`);
+      state = { handlers: new Set(), kept: new Map(), status: liveSocket ? 'connecting' : 'offline' };
+      liveTopics.set(topic, state);
+      liveQueue('subscribe', topic);
+    }
+    const own = { ...handlers };
+    state.handlers.add(own);
+    const current = state;
+    if (current.status === 'live') {
+      try {
+        own.reset?.();
+        for (const [key, data] of current.kept) own.message?.(data, key);
+      } catch (err) {
+        console.error('housekey: a live handler failed', err);
+      }
+    }
+    if (liveSocket) own.status?.(current.status);
+    else liveConnect();
+    let stopped = false;
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      current.handlers.delete(own);
+      if (current.handlers.size > 0 || liveTopics.get(topic) !== current) return;
+      liveTopics.delete(topic);
+      liveQueue('unsubscribe', topic);
+      if (liveTopics.size > 0) return;
+      liveClearTimers();
+      const socket = liveSocket;
+      liveSocket = null;
+      liveOpen = false;
+      liveAttempts = 0;
+      liveRefused = 0;
+      socket?.close(1000);
+    };
+  },
+};

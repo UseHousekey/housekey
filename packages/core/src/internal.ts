@@ -49,6 +49,22 @@ export {
 export { coreMigrations } from './migrations.generated.js';
 export { lintCoreMigrationSql, lintModuleMigrationSql } from './migration-lint.js';
 export {
+  LIVE_CLOSE,
+  LIVE_LIMITS,
+  LIVE_PATH,
+  LiveHub,
+  type CreateLiveHubOptions,
+  type LiveIdentity,
+  type LiveMessage,
+  type LivePlatform,
+  type LiveSocket,
+  type LiveSourceContext,
+  type LiveTimers,
+  type LiveTopic,
+  type ModuleLive,
+} from './live.js';
+export {
+  createLiveHub,
   describeModules,
   localText,
   MODULE_ID_PATTERN,

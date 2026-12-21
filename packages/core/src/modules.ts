@@ -8,6 +8,7 @@ import type { Migration } from './migrator.js';
 import { SingleAdminError, ValidationError } from './services/errors.js';
 import { checkRemote, type RemoteConfig } from './remote.js';
 import { PERMISSION_PATTERN } from './services/permissions.js';
+import { checkLive, LiveHub, livePublisher, type CreateLiveHubOptions, type ModuleLive } from './live.js';
 
 /** Text shown to the admin: one string, or one string per locale (`en` is required and the fallback). */
 export type LocalText = string | ({ en: string } & Record<string, string>);
@@ -59,6 +60,8 @@ export interface HousekeyModule {
    */
   secrets?: readonly ModuleSecret[];
   routes(router: ModuleRouter): void;
+  /** Topics browsers can subscribe to, and optionally a source that publishes to them while someone does. */
+  live?: ModuleLive;
   /**
    * Set by `remoteModule()`: requests to `/api/<id>/…` are forwarded to a separate service
    * instead of handled by routes.
@@ -116,6 +119,15 @@ export interface ModuleContext {
   clientIp: string | null;
   /** Keeps work running after the response has been sent. */
   waitUntil(promise: Promise<unknown>): void;
+  /**
+   * Sends an event to the browsers subscribed to `topic`, one of this module's live topics: only
+   * to people who hold the topic's permission, and with `to` only to those person ids. Events are
+   * never kept, so an app loads the current state with its normal GET on `reset` and applies (or
+   * reloads on) each message. Fire and forget: it returns at once. Does nothing while an admin views
+   * as someone. Throws a `TypeError` for an undeclared topic or data that isn't JSON, and a
+   * `RangeError` for data over 64 KB as JSON.
+   */
+  publish(topic: string, data: unknown, options?: { to?: readonly string[] }): void;
   /**
    * Reads a JSON body: requires `Content-Type: application/json` (else 415), at most `maxBytes`
    * counted while streaming (default 65536; else 413) and valid JSON (else 400). The error
@@ -294,12 +306,13 @@ function checkModule(module: HousekeyModule, problems: string[]): ModuleRoute[] 
     }
   }
   if (module.remote !== undefined) checkRemote(module, fail, declared, secretIds, routes.length);
+  checkLive(module, fail, declared);
   return routes;
 }
 
 /**
  * Checks every module once, at startup: ids, reserved ids, permission ids and prefixes, secret ids,
- * migration ids and SQL, the permission of every route, and a remote module's target and options. Throws a `ModuleError` that lists all problems.
+ * migration ids and SQL, the permission of every route, live topics, and a remote module's target and options. Throws a `ModuleError` that lists all problems.
  */
 export function validateModules(modules: readonly HousekeyModule[]): RegisteredModule[] {
   const problems: string[] = [];
@@ -377,6 +390,14 @@ function redact(err: unknown, values: readonly string[]): unknown {
   return values.reduce((out, value) => out.split(value).join('[redacted]'), text);
 }
 
+/** The values to replace in a module's log lines: each secret as given, trimmed and JSON-escaped, longest first. */
+export function secretRedactions(own: Readonly<Record<string, string>>): string[] {
+  // Longest first, so a value inside a longer one never leaves part of the longer one behind.
+  return [...new Set(Object.values(own).flatMap((v) => [v, v.trim(), JSON.stringify(v).slice(1, -1)]))]
+    .filter((v) => v !== '')
+    .sort((a, b) => b.length - a.length);
+}
+
 function asText(value: unknown): string {
   if (value instanceof Error) return value.stack ?? String(value);
   if (typeof value !== 'object' || value === null) return String(value);
@@ -429,10 +450,7 @@ export function registerModuleRoutes(app: HousekeyApp, deps: CoreDeps, registere
   for (const { module, routes } of registered) {
     const ownSecrets: Readonly<Record<string, string>> = secrets.values.get(module.id) ?? Object.freeze({});
     const unconfigured = secrets.missing.has(module.id);
-    // Longest first, so a value inside a longer one never leaves part of the longer one behind.
-    const redactions = [...new Set(Object.values(ownSecrets).flatMap((v) => [v, v.trim(), JSON.stringify(v).slice(1, -1)]))]
-      .filter((v) => v !== '')
-      .sort((a, b) => b.length - a.length);
+    const redactions = secretRedactions(ownSecrets);
     for (const route of routes) {
       const base = `/api/${module.id}${route.path}`;
       const handler = async (c: Context<HkEnv>) => {
@@ -452,6 +470,7 @@ export function registerModuleRoutes(app: HousekeyApp, deps: CoreDeps, registere
           db: deps.svc.db,
           secrets: ownSecrets,
           clientIp: c.env.platform.clientIp,
+          publish: livePublisher(module, c.env.platform.live, (promise) => c.env.platform.waitUntil(promise), result.readOnly),
           waitUntil: (promise) =>
             c.env.platform.waitUntil(
               redactions.length === 0
@@ -483,4 +502,27 @@ export function registerModuleRoutes(app: HousekeyApp, deps: CoreDeps, registere
       app.on(route.method.toUpperCase(), [base, `${base}/`], handler);
     }
   }
+}
+
+/**
+ * Creates the live hub for an adapter: checks the modules, reads their secrets (a module with a
+ * secret that isn't set gets no running source) and logs source errors with the module's secrets replaced.
+ */
+export function createLiveHub(options: CreateLiveHubOptions): LiveHub {
+  const registered = validateModules(options.modules);
+  const secrets = readModuleSecrets(registered, options.secrets);
+  return new LiveHub({
+    modules: registered.map(({ module }) => module),
+    secrets: secrets.values,
+    unconfigured: new Set(secrets.missing.keys()),
+    db: options.db,
+    redactor: (moduleId) => {
+      const values = secretRedactions(secrets.values.get(moduleId) ?? {});
+      return (err) => redact(loggable(err), values);
+    },
+    ...(options.clock ? { clock: options.clock } : {}),
+    ...(options.timers ? { timers: options.timers } : {}),
+    ...(options.checkSessions ? { checkSessions: options.checkSessions } : {}),
+    ...(options.resetMarginMs !== undefined ? { resetMarginMs: options.resetMarginMs } : {}),
+  });
 }

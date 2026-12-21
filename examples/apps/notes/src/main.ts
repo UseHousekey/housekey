@@ -2,7 +2,7 @@
 // example module. One app serves the whole household and adapts to the person from me(), see
 // https://github.com/UseHousekey/housekey/blob/main/docs/app-contract.md#one-app-for-everyone
 // All person and module data is rendered with textContent, never as HTML.
-import { api, can, HousekeyError, install, me, onAppChange, pairing, signOut, type Me } from '@housekey/client';
+import { api, can, HousekeyError, install, live, me, onAppChange, pairing, signOut, type Me } from '@housekey/client';
 import { formatDate, setLocale, t, type Key } from './i18n';
 import './style.css';
 
@@ -105,6 +105,8 @@ function noteEditor(initial: string, label: string, id: string): HTMLTextAreaEle
 interface View {
   canWrite: boolean;
   simple: boolean;
+  /** Called when an open editor is cancelled. */
+  idle(): void;
 }
 
 function renderNotes(list: HTMLUListElement, notes: Note[], view: View, reload: () => Promise<void>) {
@@ -137,7 +139,13 @@ function renderNotes(list: HTMLUListElement, notes: Note[], view: View, reload: 
         const form = el('form', { class: 'editor' }, area);
         const save = el('button', { class: 'primary', text: t('save') });
         save.type = 'submit';
-        form.append(el('div', { class: 'actions' }, save, button(t('cancel'), show)), errors.node);
+        form.append(
+          el('div', { class: 'actions' }, save, button(t('cancel'), () => {
+            show();
+            view.idle();
+          })),
+          errors.node,
+        );
         form.addEventListener('submit', (event) => {
           event.preventDefault();
           void run(save, errors, async () => {
@@ -210,7 +218,7 @@ async function start() {
   // Settings are free-form JSON the admin edits per person; read them defensively.
   const simple = who.settings.simpleMode === true;
   document.body.classList.toggle('simple', simple);
-  const view: View = { canWrite: can('notes.write') && !readOnly, simple };
+  const view: View = { canWrite: can('notes.write') && !readOnly, simple, idle: () => {} };
   const sections: Node[] = [];
   if (readOnly) sections.push(el('p', { class: 'notice', text: t('viewAs', { admin: who.viewAs!.adminName, name: who.person.name }) }));
   if (can('admin') && !readOnly) sections.push(householdTile());
@@ -219,19 +227,56 @@ async function start() {
   } else {
     const list = el('ul', { class: 'notes' }, el('li', { class: 'muted', text: t('loading') }));
     const loadErrors = errorSlot();
-    const reload = async () => {
+    const load = async () => {
       const { notes } = await api<{ notes: Note[] }>('notes');
       renderNotes(list, notes, view, reload);
+    };
+    // One load at a time, and one more after it for all changes that came in meanwhile, so an older
+    // answer never replaces a newer one.
+    let loading: Promise<void> | null = null;
+    let queued: Promise<void> | null = null;
+    const reload = (): Promise<void> => {
+      if (!loading) {
+        loading = load().finally(() => {
+          loading = null;
+        });
+        return loading;
+      }
+      queued ??= loading
+        .catch(() => {})
+        .then(() => {
+          queued = null;
+          return reload();
+        });
+      return queued;
     };
     if (view.canWrite) sections.push(composer(who, reload));
     else if (!readOnly) sections.push(el('p', { class: 'muted hint', text: t('readOnly') }));
     sections.push(loadErrors.node, list);
     main.replaceChildren(...sections);
-    try {
-      await reload();
-    } catch (err) {
-      loadErrors.show(err);
-    }
+    // A change on another device of this person: load the list again, but not over an open editor;
+    // then once that editor is cancelled (saving reloads anyway).
+    let loaded = false;
+    let missed = false;
+    const refresh = () => {
+      if (list.querySelector('form.editor')) {
+        missed = true;
+        return;
+      }
+      missed = false;
+      loaded = true;
+      reload().then(loadErrors.clear, loadErrors.show);
+    };
+    view.idle = () => missed && refresh();
+    // The first load waits for the topic's reset, so no change slips in between loading and
+    // subscribing; without live updates it loads as soon as that is clear.
+    live.subscribe('notes.changes', {
+      reset: refresh,
+      message: refresh,
+      status: (status) => {
+        if (!loaded && (status === 'offline' || status === 'forbidden')) refresh();
+      },
+    });
   }
 
   // Pairing codes sign in the installed app on iPhone, which doesn't share Safari's cookies. The

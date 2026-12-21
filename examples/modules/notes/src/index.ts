@@ -59,6 +59,10 @@ export const notes: HousekeyModule = {
       description: { en: 'Create, edit and delete their own notes.', nl: 'Eigen notities maken, wijzigen en verwijderen.' },
     },
   ],
+  // Notes are per person, so each change goes only to its writer: their other devices reload the list.
+  live: {
+    topics: [{ id: 'notes.changes', permission: 'notes.read', description: { en: 'A note was added, edited or deleted.', nl: 'Een notitie is toegevoegd, gewijzigd of verwijderd.' } }],
+  },
   migrations: [
     {
       id: '0001_init',
@@ -91,6 +95,7 @@ CREATE INDEX notes_note_person ON notes_note (person_id, updated_at);`,
       const now = Date.now();
       const note: Note = { id: crypto.randomUUID(), body, createdAt: now, updatedAt: now };
       await c.db.orm.insert(notesNote).values({ ...note, personId: c.person.id });
+      c.publish('notes.changes', { id: note.id }, { to: [c.person.id] });
       return c.json({ note }, 201);
     });
 
@@ -102,7 +107,9 @@ CREATE INDEX notes_note_person ON notes_note (person_id, updated_at);`,
         .set({ body, updatedAt: Date.now() })
         .where(and(eq(notesNote.id, c.params.id!), eq(notesNote.personId, c.person.id)))
         .returning(columns);
-      return note ? c.json({ note }) : c.error(404, 'not_found');
+      if (!note) return c.error(404, 'not_found');
+      c.publish('notes.changes', { id: note.id }, { to: [c.person.id] });
+      return c.json({ note });
     });
 
     r.delete('/:id', { permission: 'notes.write' }, async (c) => {
@@ -110,7 +117,9 @@ CREATE INDEX notes_note_person ON notes_note (person_id, updated_at);`,
         .delete(notesNote)
         .where(and(eq(notesNote.id, c.params.id!), eq(notesNote.personId, c.person.id)))
         .returning({ id: notesNote.id });
-      return deleted.length > 0 ? new Response(null, { status: 204 }) : c.error(404, 'not_found');
+      if (deleted.length === 0) return c.error(404, 'not_found');
+      c.publish('notes.changes', { id: c.params.id }, { to: [c.person.id] });
+      return new Response(null, { status: 204 });
     });
   },
 };
