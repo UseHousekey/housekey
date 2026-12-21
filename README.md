@@ -1,6 +1,10 @@
 # Housekey
 
-Housekey is an open-source framework for running a small web app for your family or household on your own domain. Everyone opens the same address and gets **one app that adapts to them**: their name, what they are allowed to do and their own settings. People join with a single-use invite link, stay signed in on that device, and can install the app to their home screen with its own name, icon and colours.
+**AI makes apps easy to build. Housekey makes them easy to share** with the people you choose.
+
+Housekey is an open-source framework that puts your web app on the phones of your household, family or friends, on your own address. You send each person a single-use invite link; they tap **Join**, stay signed in and can add the app to their home screen. You decide what each person may do, and everyone gets **one app that adapts to them**: their name, their permissions and their own settings. Your app and its data stay on your own Cloudflare account or your own machine.
+
+![The same notes app on two phones. Alice, the admin, can write and delete notes and has a "Manage the household" button. Grandma can only read her notes, in larger text, without any buttons.](docs/images/hero.webp)
 
 > **Status: pre-release.** The framework is complete for its first version but has not had a public release yet.
 
@@ -11,10 +15,12 @@ Housekey is an open-source framework for running a small web app for your family
 - **One app, fitted to each person.** Opening `https://your-domain/` shows the household's app, and the app shapes itself to who is signed in: Grandma gets large text and only the buttons she needs, Bob also sees the shopping list he may edit. Need more than that? An instance can also serve [several apps](docs/app-contract.md#several-apps-advanced), with the admin choosing who gets which.
 - **No passwords for family members.** The admin sends a single-use invite link. Opening it and tapping **Join** signs the device in for 400 days (renewed while in use).
 - **Installable.** The app has its own web app manifest, icon and theme colour, so it installs as a proper home-screen app. On iPhone, a short pairing code moves the sign-in from Safari into the installed app.
-- **Apps in any language.** An app is a folder of static files (plain HTML, a Vite build, Blazor WebAssembly, ...). Apps talk to the server through a small JSON API and an optional JavaScript toolkit. Name, icon and colours come from the app's standard [web app manifest](docs/app-contract.md#the-web-app-manifest).
+- **Apps in any language.** An app is a folder of static files (plain HTML, a Vite build, Blazor WebAssembly, ...), written by hand or with an AI coding tool: Housekey doesn't make the app, it shares it. Apps talk to the server through a small JSON API and an optional JavaScript toolkit. Name, icon and colours come from the app's standard [web app manifest](docs/app-contract.md#the-web-app-manifest).
 - **Your own join and welcome pages.** An app can set the greeting and image on its invite page and the look of the public welcome page, or bring its own templates. An invite link shared in a chat shows a preview with the app's name and icon, without the person's name. See [Join page](docs/app-contract.md#join-page).
 - **Server logic in modules.** Modules are TypeScript packages that add API routes, database tables and permissions. An example notes module and a matching notes app (Vite, TypeScript) are included. Modules can declare [secrets](docs/module-contract.md#secrets), such as an access token, and see the [client IP](docs/module-contract.md#client-ip) for coarse checks. A module can live in your instance or in a repository of its own and be [installed from npm or git](docs/module-contract.md#a-module-in-its-own-repository).
 - **Remote modules.** A module can also run as its own service, in any language or on a computer at home. Housekey checks the person's permission and forwards the request with a short-lived signed token. See [Remote modules](docs/module-contract.md#remote-modules).
+- **Live updates and notifications.** A change reaches every open app at once, without a reload. Modules can send push notifications to the people with a given permission, also to the app on an iPhone's home screen. See [Live updates](docs/module-contract.md#live-updates) and [Notifications](docs/module-contract.md#notifications).
+- **Jobs and calls from other systems.** A module can [run jobs](docs/module-contract.md#scheduled-jobs) every few minutes or daily at a set time, and offer a route [protected by a secret](docs/module-contract.md#routes-protected-by-a-secret), so a home automation or another service can call it. The [Home Assistant module](https://github.com/UseHousekey/housekey-home-assistant) uses all of this.
 - **Roles and permissions.** The admin defines roles as bundles of permissions and can allow or deny single permissions per person.
 - **Admin section with passkeys.** One admin manages people, invites, devices, roles and per-person settings. Admin actions require a recent passkey confirmation. The admin can view the app as another person (read-only) to check what they see.
 - **Works offline.** A framework-owned service worker keeps apps available when the connection drops.
@@ -22,7 +28,27 @@ Housekey is an open-source framework for running a small web app for your family
 - **Updates from npm.** The framework comes as `@housekey/*` packages, so your own repository holds only your apps, modules and settings. A weekly pull request, or one command, brings in a new version.
 - **English and Dutch** interface, with room for more translations.
 
+## What it looks like
+
+**Setup.** The first visit asks for the setup code, then creates a passkey for the admin. No password.
+
+![The setup page in two steps: first the setup code, then your name and a button to create a passkey](docs/images/setup.webp)
+
+**People and invites.** The admin adds people, gives them roles and creates their invite link.
+
+![The admin section on a computer: Grandma's page with her name, a fresh invite link to copy, her devices and her roles](docs/images/admin-person-desktop.webp)
+
+**Joining.** The person opens the link on their phone and taps **Join**. On an iPhone, the app on the home screen is signed in once with a pairing code.
+
+<p>
+<img src="docs/images/join-phone.webp" width="240" alt="The join page on a phone: the Notes app icon, &quot;Hi Grandma&quot;, a short explanation and a Join button">
+&nbsp;
+<img src="docs/images/pairing.webp" width="520" alt="Pairing an iPhone in two steps: in Safari the app shows an eight-digit pairing code; the app on the home screen asks for that code">
+</p>
+
 ## How it works
+
+![Phones and computers reach your Housekey, a Cloudflare Worker or a Node server in Docker. App files are served directly. The Housekey core checks who is signed in and what they may do, then calls a module, which keeps its data in the database. The admin section needs a passkey. A remote module can run as its own service, for example at home.](docs/images/architecture.svg)
 
 A Cloudflare Worker sits in front of a set of static files. When a signed-in person opens `/`, the Worker looks up their session and returns the app's entry page, with the right manifest, icon and colours. The app's other files are served directly as static assets. The app calls `/api/me` to learn who is signed in, what they may do and their settings, and calls module APIs under `/api/<module>/`. Data lives in a D1 (SQLite) database, and database migrations run automatically. [With Docker](https://github.com/UseHousekey/housekey-starter#run-with-docker), a Node server does the same job, with the database in a SQLite file.
 
@@ -74,7 +100,7 @@ Housekey is built to stay within Cloudflare's free plan for a family:
 - **Durable Objects:** live updates use one object per instance, which is billed for the time it is awake: 13 000 GB-s a day are free. It sleeps while nobody has an app open, and when only route changes are sent (as in the notes example) it wakes only briefly for each. A module with a source (a connection to another service) keeps it awake while someone has the app open, plus a minute: a household uses roughly 1 000 to 2 000 GB-s a day, and a wall tablet that never closes the app about 11 000. Each change a route publishes counts as one Worker request, and messages from browsers as 1/20 of one.
 - **Cron triggers:** module jobs run from one of the five cron triggers an account has, once a minute: 1 440 of the daily requests. Without module jobs each run ends at once, without touching the database. All jobs due in the same minute run in one invocation and share its 10 ms of CPU time; waiting on the network doesn't count. If the account's cron triggers are all in use, a deploy with another one can fail: remove `triggers` from `wrangler.jsonc` when no module has a job.
 - **Notifications** go to the browsers' push services, which cost nothing. A free Worker invocation may make 50 outgoing requests, shared with the module's own, so all `notify` calls of one request or tick reach at most 40 devices together on Cloudflare (each call of a live source 40), plenty for a household; encrypting for each device takes some of the invocation's CPU time.
-- **Logs** are kept for 7 days; the free plan takes up to 0.5 GB of logs a day.
+- **Logs** are kept for a few days, with a daily limit on the free plan; see Cloudflare's pricing page for the current numbers.
 
 When a daily limit is reached, the instance stops answering until the next day (UTC). Cloudflare's current limits are on its pricing pages.
 

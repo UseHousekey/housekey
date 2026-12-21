@@ -23,6 +23,8 @@ A pattern that works well:
 
 The notes example greets the person by name, shows the editor only with `notes.write`, shows a **Manage the household** tile only with the `admin` permission, and switches to a simple mode (larger text, no dates, no delete or sign-out buttons) when the person's settings contain `"simpleMode": true`:
 
+![The notes example for two people. Alice has the family role and the admin permission: a "Manage the household" tile, the editor, and Edit and Delete on each note. Grandma has only notes.read and simple mode: larger text and her notes, without buttons.](images/hero.webp)
+
 ```ts
 const who = await me();
 const simple = who.settings.simpleMode === true;
@@ -140,7 +142,9 @@ Earlier versions read an `app.json` file. The build now stops with an error when
 
 The join page (`/join/<token>`) holds the invite token, so the framework renders it and no app code ever runs on it. An app can dress it in two ways: declaratively through the `"housekey"` member, or with a `join.html` template. Either way the framework keeps the Join form, the notice for in-app browsers ("This link is open inside another app…") and the notice that the device is signed in as someone else.
 
-Without any options the page shows the built-in "Hi {name}" greeting, with the app's icon, name and colours.
+Without any options the page shows the built-in "Hi {name}" greeting, with the app's icon, name and colours:
+
+<img src="images/join-phone.webp" width="240" alt="The join page of the notes example on a phone: the Notes app icon, &quot;Hi Grandma&quot;, a short explanation and a Join button in the app's colour">
 
 ### Greeting and image
 
@@ -442,6 +446,8 @@ Several people can use the same device one after another, and the admin can view
 ## Pairing an installed iPhone app
 
 On iPhone, an app added to the home screen does not share Safari's cookies, so it starts signed out. Show a pairing button in your app when `install.platform()` is `'ios-safari'` and call `pairing.show()`: it displays the code with the text "Type this into the app on this phone. Never read it out or send it to anyone." in the instance language. (If you build your own dialog with `pairing.createCode()`, show that same warning.) The installed app opens on the framework's welcome page, which in standalone mode shows a code field (also with a [`welcome.html`](#welcome-page), at its `{{pair}}`). A correct code signs the installed app in as the same person. Codes are valid for 10 minutes and work once.
+
+![Pairing an iPhone in two steps: in Safari the notes example shows an eight-digit pairing code in the framework's dialog; the app on the home screen asks for that code on the welcome page](images/pairing.webp)
 
 iOS keeps the name and icon an app had when it was added to the home screen. With several apps, after the admin gives someone a different app, the installed icon opens the new app but keeps the old name and icon until the person removes it and adds it again.
 

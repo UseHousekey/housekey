@@ -27,15 +27,16 @@ npm run start:node     # runs the Node server bundle; configured by environment 
 npm run seed:local     # example people in the local database, prints invite links (add -- --database <file> for the Node server's database)
 npm run db:generate    # after changing the framework's Drizzle schema: new migration plus the bundled SQL module
 npm run test:starter   # the packages as an owner gets them, in a copy of the starter (a few minutes; see "The install test")
+npm run screenshots    # the README images in docs/images, from a fresh local instance (see "README images")
 ```
 
 Run `npm run typecheck`, `npm test` and `npm run e2e` before opening a pull request. CI (`.github/workflows/ci.yml`) runs the same commands, then `npm run build`, and in a second job `npm run test:starter` against the starter's `main` (skipped with a warning while the starter is private).
 
 ## Tests
 
-- **Node project** (`test/node`, `packages/build/test`, `packages/client/test`, `packages/create/test`, `packages/testing/test`): the build CLI, the client toolkit, `npm create @housekey` (arguments, safe unpacking, folder rules), repository and configuration checks, and what each package would publish (`test/node/packages.test.ts` runs `npm pack --dry-run` and checks the file list, the entry points and the versions).
+- **Node project** (`test/node`, `packages/build/test`, `packages/client/test`, `packages/create/test`, `packages/testing/test`, `examples/services/*/test`): the build CLI, the client toolkit, the example service's token check, `npm create @housekey` (arguments, safe unpacking, folder rules), repository and configuration checks, and what each package would publish (`test/node/packages.test.ts` runs `npm pack --dry-run` and checks the file list, the entry points and the versions).
 - **Node project** also runs the Node adapter's tests (`packages/node/test`): the static file server, client address and proxy trust, configuration, the SQLite port (including several processes migrating one file at once) and graceful shutdown.
-- **Workers project** (`packages/core/test`, `packages/cloudflare/test`, `examples/modules/*/test`, `test/workers`): runs inside workerd through `@cloudflare/vitest-plugin`, with a local D1 database isolated per test file. The helpers are the sources of `@housekey/testing` (`packages/testing/src`); module tests import the package, the framework's own tests also use helpers it doesn't export.
+- **Workers project** (`packages/core/test`, `packages/cloudflare/test`, `examples/modules/*/test`): runs inside workerd through `@cloudflare/vitest-plugin`, with a local D1 database isolated per test file. The helpers are the sources of `@housekey/testing` (`packages/testing/src`); module tests import the package, the framework's own tests also use helpers it doesn't export.
 - **core-node project**: the same core and module tests on Node, against an in-memory SQLite database through the Node adapter. The helpers import their database as `#database`, which `vitest.config.ts` maps to D1 for the Workers project (`test/support/db-d1.ts`) and to the package's own SQLite database elsewhere. Tests that only make sense on Cloudflare (the Worker entry, the Workers CPU budget) live in `packages/cloudflare/test`.
 - Vitest and the type check of the tests map `@housekey/*` to the packages' sources, so `npx vitest` in watch mode picks up changes at once. Everything else (the builds, `npm run dev`, the end-to-end tests) uses the built `dist` folders; run `npm run build:packages` after changing a package if you call those tools directly.
 - The tests never use the instance files (`src/worker.ts`, `housekey.apps.json`). They run their own Worker (`test/worker.ts`, `test/wrangler.jsonc`) with the example and two small fixture apps from `test/housekey.apps.json`, built by `npm run build:test` (run automatically by `npm test`) into `dist/test/assets` and `test/generated/`. `test/wrangler.jsonc` must keep the same settings as the root `wrangler.jsonc` apart from its entry and asset folder; a test checks that. `test/wrangler.one-app.jsonc` (entry `test/worker-one-app.ts`, the test build with only the notes app) must stay identical to `test/wrangler.jsonc` apart from `main`; a test checks that too.
@@ -70,6 +71,10 @@ For example, in Git Bash or another POSIX shell: `HOUSEKEY_INSECURE_LOCAL=1 npm 
 ### The Docker image
 
 The `Dockerfile` and `compose.example.yaml` live in the [starter](https://github.com/UseHousekey/housekey-starter), because owners build the image from their own copy; its README describes them, including a trial on your own computer with `housekey.localhost`. The image runs `npm ci` and `npm run build:node` in a Node 22 build stage and copies only `dist/server/server.mjs` and `dist/assets` into a `node:22-bookworm-slim` runtime (non-root user `node`, database in the `/data` volume, health check on `GET /api/hk/health`). In such a trial, an automated browser that ignores certificate errors can sign in with a virtual passkey, but the service worker still fails to register on the untrusted certificate, so nothing that depends on it can be tested that way.
+
+### README images
+
+The screenshots in `docs/images` come from `scripts/screenshots.mjs`. `npm run screenshots` builds the Node server, starts it on a free port with an empty database in `dist/screenshots`, does the setup with a virtual passkey, adds Alice (the admin), Bob and Grandma (simple mode) with a few notes, and photographs the pages in Chromium. It writes WebP files; the hero, setup, admin-on-a-phone and pairing images are composites drawn in the same browser. Run it again after a change to a page that one of the images shows, look at every image, and commit them. `docs/images/architecture.svg` is drawn by hand.
 
 ### Testing on a phone
 
