@@ -11,7 +11,10 @@ export {
   type HousekeyOptions,
   type MeResponse,
   type Platform,
+  type TickPlatform,
   CLEAR_SITE_DATA,
+  hasJobs,
+  runScheduled,
 } from './app.js';
 export {
   APP_ID_PATTERN,
@@ -30,7 +33,18 @@ export {
 } from './apps.js';
 export type { HkBatchItems, HkDb, HkOrm } from './db.js';
 export { escapeAttr, escapeHtml, html, rawHtml, SafeHtml } from './escape.js';
-export { base64url, defaultRandom, newId, newToken, sha256Hex, type RandomBytes } from './crypto.js';
+export { base64url, defaultRandom, newId, newToken, secretsEqual, sha256Hex, type RandomBytes } from './crypto.js';
+export { checkJobs, isJobDue, JOB_ID_PATTERN, JOB_LIMITS, JobScheduler, type JobContext, type JobTickOptions, type ModuleJob } from './jobs.js';
+export {
+  canonicalTimeZone,
+  DEFAULT_TIME_ZONE,
+  instanceTimeZone,
+  localTime,
+  storedTimeZone,
+  TIME_ZONE_META,
+  type InstanceTimeZone,
+  type TimeZoneSource,
+} from './timezone.js';
 export { ERROR_STATUS, errorResponse, HkHttpError, jsonError, type ErrorCode } from './http/errors.js';
 export { DEFAULT_MAX_BODY_BYTES, readFormField, readJsonBody } from './http/body.js';
 export { SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, parseCookies } from './http/cookie.js';
@@ -53,6 +67,7 @@ export {
   LIVE_LIMITS,
   LIVE_PATH,
   LiveHub,
+  livePublisher,
   type CreateLiveHubOptions,
   type LiveIdentity,
   type LiveMessage,
@@ -65,8 +80,10 @@ export {
 } from './live.js';
 export {
   createLiveHub,
+  defineModule,
   describeModules,
   localText,
+  moduleRedactor,
   MODULE_ID_PATTERN,
   MODULE_MIGRATION_ID_PATTERN,
   ModuleError,
@@ -75,6 +92,9 @@ export {
   RESERVED_MODULE_IDS,
   RESERVED_SECRET_IDS,
   RESERVED_SECRET_PREFIXES,
+  SECRET_ROUTE_FAILURE_LIMIT,
+  SECRET_ROUTE_FAILURE_WINDOW_MS,
+  SECRET_ROUTE_MIN_LENGTH,
   SIGNED_IN,
   validateModules,
   type HousekeyModule,
@@ -90,7 +110,10 @@ export {
   type ModuleSummary,
   type RegisteredModule,
   type RouteOptions,
+  type SecretRouteContext,
+  type SecretRouteHandler,
   type SecretSource,
+  type SecretValues,
 } from './modules.js';
 export { isInAppBrowser, templateCsp, withoutName } from './pages.js';
 export {

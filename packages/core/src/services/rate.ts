@@ -10,32 +10,32 @@ export interface RateCount {
 }
 
 /** Current counts for the given keys; rows from an expired window count as zero. */
-export async function readRates(svc: ServiceContext, keys: string[]): Promise<Map<string, RateCount>> {
+export async function readRates(svc: ServiceContext, keys: string[], windowMs = RATE_WINDOW_MS): Promise<Map<string, RateCount>> {
   const now = svc.clock();
   const rows = await svc.db.orm.select().from(hkRate).where(inArray(hkRate.key, keys));
   const out = new Map<string, RateCount>();
   for (const row of rows) {
-    if (row.windowStart > now - RATE_WINDOW_MS) out.set(row.key, { count: row.count, windowStart: row.windowStart });
+    if (row.windowStart > now - windowMs) out.set(row.key, { count: row.count, windowStart: row.windowStart });
   }
   return out;
 }
 
 /** Seconds until a full window that started at `windowStart` is over (at least 1). */
-export function retryAfterSeconds(svc: ServiceContext, windowStart: number): number {
-  return Math.max(1, Math.ceil((windowStart + RATE_WINDOW_MS - svc.clock()) / 1000));
+export function retryAfterSeconds(svc: ServiceContext, windowStart: number, windowMs = RATE_WINDOW_MS): number {
+  return Math.max(1, Math.ceil((windowStart + windowMs - svc.clock()) / 1000));
 }
 
 export type RateClaim = { ok: true; count: number; windowStart: number } | { ok: false; retryAfter: number };
 
 /**
- * Takes one slot in a key's fixed one-hour window, starting a new window when the old one is over.
+ * Takes one slot in a key's fixed window (one hour unless `windowMs` says otherwise), starting a new window when the old one is over.
  * The increment and the limit check are one statement, so concurrent requests can't all pass a check
  * made before any of them wrote: once the window holds `limit`, the update doesn't apply and the
  * claim fails without writing.
  */
-export async function claimRate(svc: ServiceContext, key: string, limit: number): Promise<RateClaim> {
+export async function claimRate(svc: ServiceContext, key: string, limit: number, windowMs = RATE_WINDOW_MS): Promise<RateClaim> {
   const now = svc.clock();
-  const expired = now - RATE_WINDOW_MS;
+  const expired = now - windowMs;
   const rows = await svc.db.orm.all<{ count: number; window_start: number }>(sql`INSERT INTO ${hkRate} (key, window_start, count) VALUES (${key}, ${now}, 1)
     ON CONFLICT (key) DO UPDATE SET
       count = CASE WHEN window_start <= ${expired} THEN 1 ELSE count + 1 END,
@@ -44,8 +44,8 @@ export async function claimRate(svc: ServiceContext, key: string, limit: number)
     RETURNING count, window_start`);
   const row = rows[0];
   if (row) return { ok: true, count: row.count, windowStart: row.window_start };
-  const current = (await readRates(svc, [key])).get(key);
-  return { ok: false, retryAfter: retryAfterSeconds(svc, current?.windowStart ?? now) };
+  const current = (await readRates(svc, [key], windowMs)).get(key);
+  return { ok: false, retryAfter: retryAfterSeconds(svc, current?.windowStart ?? now, windowMs) };
 }
 
 /** Gives back a slot taken by `claimRate` (a request that turned out not to be a failure). */

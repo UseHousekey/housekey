@@ -10,6 +10,7 @@ import { clearSessionCookie, readSessionToken, sessionCookie } from './http/cook
 import { appDocumentHeaders, applyApiHeaders, rewrap } from './http/headers.js';
 import { isNavigation } from './http/navigation.js';
 import { isOriginAllowed } from './http/origin.js';
+import { JobScheduler } from './jobs.js';
 import { LIVE_PATH, type LivePlatform } from './live.js';
 import { createMigrationGate, migrate, MigrationError } from './migrator.js';
 import { coreMigrations } from './migrations.generated.js';
@@ -17,8 +18,10 @@ import {
   describeModules,
   logMissingSecrets,
   moduleMigrations,
+  moduleRedactor,
   readModuleSecrets,
   registerModuleRoutes,
+  secretRouteMatcher,
   validateModules,
   type HousekeyModule,
   type ModuleSummary,
@@ -39,6 +42,7 @@ import { configuredSetupCode, SetupState } from './services/setup.js';
 import { ADMIN_PERMISSION } from './services/admins.js';
 import { ADMIN_PAGE_HEADER, checkStepUp, fromAdminPage, STEPUP_HEADER } from './services/stepup.js';
 import { exitViewAs, loadViewAsTarget, type ViewAsTarget } from './services/viewas.js';
+import { canonicalTimeZone, instanceTimeZone } from './timezone.js';
 
 /** Per-request details supplied by the adapter. */
 export interface Platform {
@@ -74,6 +78,11 @@ export interface HousekeyConfig {
    * platforms without service bindings, where such a target is a startup error.
    */
   services?: ServiceSource;
+  /**
+   * The `TIMEZONE` variable: an IANA time zone such as `Europe/Amsterdam` that overrides the one
+   * the admin's browser reported during setup. Daily jobs run by it. An unknown zone is logged and ignored.
+   */
+  timeZone?: string;
 }
 
 export interface HousekeyOptions {
@@ -108,6 +117,8 @@ export interface HkEnv {
     auth: Promise<AuthResult>;
     renewCookie: string;
     admin: ActiveAuth;
+    /** The request is for a module route guarded by a secret: no cookie, no Origin check. */
+    secretRoute: boolean;
   };
 }
 
@@ -142,6 +153,10 @@ export interface CoreDeps {
   assets: AssetFetcher;
   /** Modules and their declared permissions, in the instance locale. */
   modules: ModuleSummary[];
+  /** A valid `TIMEZONE` variable, else null. */
+  configuredTimeZone: string | null;
+  /** A `TIMEZONE` that was given but is no time zone name; it is ignored. */
+  rejectedTimeZone: string | null;
   auth(c: Context<HkEnv>): Promise<AuthResult>;
 }
 
@@ -227,6 +242,17 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   const fetcher = options.fetch ?? ((request: Request) => fetch(request));
   const remotes = resolveRemotes(modules, moduleSecrets, options.config?.services, fetcher);
   const hasRemote = modules.some(({ module }) => module.remote !== undefined);
+  const isSecretRoute = secretRouteMatcher(modules);
+  const configuredTimeZone = timeZoneSetting(options.config?.timeZone);
+  const scheduler = new JobScheduler({
+    modules: modules.map(({ module }) => module),
+    db: options.db,
+    clock: svc.clock,
+    secrets: moduleSecrets.values,
+    unconfigured: new Set(moduleSecrets.missing.keys()),
+    redactor: (id) => moduleRedactor(moduleSecrets.values.get(id) ?? {}),
+  });
+  let warnedDefaultZone = false;
   const signer = tokenSigner(svc);
   const migrations = [...coreMigrations, ...moduleMigrations(modules)];
   let migrationsFailed = false;
@@ -285,6 +311,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     setupCodeSource: options.config?.setupCodeSource ?? 'cloudflare',
     assets: options.assets,
     modules: describeModules(modules, locale, moduleSecrets),
+    configuredTimeZone,
+    rejectedTimeZone: configuredTimeZone === null && (options.config?.timeZone?.trim() ?? '') !== '' ? options.config!.timeZone!.trim() : null,
     auth,
   };
 
@@ -354,8 +382,15 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     await next();
   });
 
+  app.use('/api/*', async (c, next) => {
+    if (await isSecretRoute(c.req.raw)) c.set('secretRoute', true);
+    await next();
+  });
+
+  // A secret route is called by another system with a bearer value, never with a cookie the browser
+  // adds by itself, so a cross-site page has nothing to forge there.
   app.use('*', async (c, next) => {
-    if (!isOriginAllowed(c.req.raw)) return errorResponse('bad_origin');
+    if (!c.get('secretRoute') && !isOriginAllowed(c.req.raw)) return errorResponse('bad_origin');
     await next();
   });
 
@@ -370,7 +405,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   // View-as is read-only for the whole framework, module routes included.
   app.use('*', async (c, next) => {
     const method = c.req.method.toUpperCase();
-    if (method === 'GET' || method === 'HEAD' || isViewAsExempt(method, c.req.path)) return next();
+    if (method === 'GET' || method === 'HEAD' || c.get('secretRoute') || isViewAsExempt(method, c.req.path)) return next();
     const result = await auth(c);
     if (result.status === 'active' && result.readOnly) return errorResponse('view_as_read_only');
     return next();
@@ -573,7 +608,64 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     await runMigrations();
     return (await openSetup(deps)) !== null;
   });
+  schedulers.set(app, {
+    hasJobs: scheduler.hasJobs,
+    async tick(platform) {
+      if (!scheduler.hasJobs) return [];
+      await runMigrations();
+      if (!(await setup.isComplete())) return [];
+      const { zone, source } = await instanceTimeZone(options.db, configuredTimeZone);
+      if (source === 'default' && scheduler.hasDailyJobs && !warnedDefaultZone) {
+        warnedDefaultZone = true;
+        console.warn('housekey: no time zone is known (setup stores the admin\'s, or set TIMEZONE), so daily jobs run by UTC');
+      }
+      return scheduler.tick({ ...platform, timeZone: zone });
+    },
+  });
   return app;
+}
+
+function timeZoneSetting(value: string | undefined): string | null {
+  if (value === undefined || value.trim() === '') return null;
+  const zone = canonicalTimeZone(value);
+  if (!zone) console.error(`housekey: TIMEZONE "${value}" is not a time zone this runtime knows (use a name such as Europe/Amsterdam); it is ignored`);
+  return zone;
+}
+
+/** What an adapter passes to each tick. */
+export interface TickPlatform {
+  live?: LivePlatform;
+  waitUntil(promise: Promise<unknown>): void;
+  /** Aborted when the server stops. */
+  signal?: AbortSignal;
+  /** The time the tick is for (Cloudflare: the cron event's `scheduledTime`); the clock's time when absent. */
+  now?: number;
+  /** The process outlives a run (Node), so it can keep a run that ignores its signal from being started twice. */
+  longLived?: boolean;
+}
+
+interface Scheduler {
+  hasJobs: boolean;
+  tick(platform: TickPlatform): Promise<string[]>;
+}
+
+const schedulers = new WeakMap<HousekeyApp, Scheduler>();
+
+/** Whether the app has module jobs; an adapter without them needs no timer. */
+export function hasJobs(app: HousekeyApp): boolean {
+  return schedulers.get(app)?.hasJobs ?? false;
+}
+
+/**
+ * The tick an adapter calls once a minute (Cloudflare: the cron trigger; Node: a timer). Without
+ * module jobs it returns at once without touching the database. Otherwise it runs pending
+ * migrations, waits for setup to be finished, and runs every due job; it resolves with their
+ * `<module>/<job>` names once they finished.
+ */
+export function runScheduled(app: HousekeyApp, platform: TickPlatform): Promise<string[]> {
+  const scheduler = schedulers.get(app);
+  if (!scheduler) throw new Error('runScheduled needs an app made by createHousekey');
+  return scheduler.tick(platform);
 }
 
 const setupAnnouncers = new WeakMap<HousekeyApp, () => Promise<boolean>>();

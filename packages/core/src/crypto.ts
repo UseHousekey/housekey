@@ -36,3 +36,25 @@ export function constantTimeEqual(a: string, b: string): boolean {
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
+
+let comparisonKey: Promise<CryptoKey> | null = null;
+
+/**
+ * Whether a presented secret equals the expected one, in constant time: both are signed with a
+ * random HMAC key made once per process and the two digests are compared, so neither the length nor
+ * the first differing character of the expected value shows in the time taken.
+ */
+export async function secretsEqual(presented: string, expected: string): Promise<boolean> {
+  comparisonKey ??= crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']) as Promise<CryptoKey>;
+  const key = await comparisonKey;
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.sign('HMAC', key, encoder.encode(presented)),
+    crypto.subtle.sign('HMAC', key, encoder.encode(expected)),
+  ]);
+  const left = new Uint8Array(a);
+  const right = new Uint8Array(b);
+  let diff = left.length ^ right.length;
+  for (let i = 0; i < left.length; i++) diff |= left[i]! ^ (right[i] ?? 0);
+  return diff === 0;
+}

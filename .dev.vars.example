@@ -4,3 +4,7 @@
 # Storage & databases > D1 SQL database > your database > Console (SELECT generated_code FROM hk_setup),
 # or under Workers & Pages > your Worker > Observability.
 SETUP_CODE=
+# Optional: the time zone module jobs with a daily time use, such as Europe/Amsterdam. Without it,
+# Housekey uses the time zone of the browser you did the setup with. It stays a comment here, so the
+# Deploy to Cloudflare form doesn't ask for it; add it as a variable when you need it.
+# TIMEZONE=Europe/Amsterdam

@@ -167,7 +167,7 @@ describe('remote module declarations', () => {
           { id: 'lights.read', label: 'lights.read', description: 'See the lights' },
           { id: 'lights.switch', label: 'lights.switch', description: 'Switch the lights' },
         ],
-        secrets: [{ id: 'LIGHTS_URL', description: expect.any(String), set: false }],
+        secrets: [{ id: 'LIGHTS_URL', description: expect.any(String), set: false, optional: false, tooShort: false }],
       },
     ]);
   });

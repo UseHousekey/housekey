@@ -16,6 +16,9 @@
   // Live updates: one object per instance that stores nothing; an unused object costs nothing.
   "durable_objects": { "bindings": [{ "name": "HK_LIVE", "class_name": "HousekeyLive" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HousekeyLive"] }],
+  // The tick of module jobs, once a minute: one of the five cron triggers an account has. Without
+  // module jobs each tick returns at once.
+  "triggers": { "crons": ["* * * * *"] },
   "vars": { "LOCALE": "en" },
   "preview_urls": false,
   // Stored request logs are off because they would record invite links (/join/<token>); the Worker's

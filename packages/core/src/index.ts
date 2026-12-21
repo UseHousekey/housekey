@@ -11,9 +11,11 @@ export {
 export type { HousekeyAppEntry, HousekeyAppIcon, HousekeyAppImage, HousekeyPageOptions, HousekeyPageTemplate } from './apps.js';
 export type { HkBatchItems, HkDb, HkOrm } from './db.js';
 export type { ErrorCode } from './http/errors.js';
+export { JOB_LIMITS, type JobContext, type ModuleJob } from './jobs.js';
 export { LIVE_CLOSE, LIVE_LIMITS, LIVE_PATH, type LiveSourceContext, type LiveTopic, type ModuleLive } from './live.js';
 export { lintModuleMigrationSql } from './migration-lint.js';
 export {
+  defineModule,
   ModuleError,
   RESERVED_MODULE_IDS,
   RESERVED_SECRET_IDS,
@@ -30,7 +32,10 @@ export {
   type ModuleSecret,
   type ModuleRouter,
   type RouteOptions,
+  type SecretRouteContext,
+  type SecretRouteHandler,
   type SecretSource,
+  type SecretValues,
 } from './modules.js';
 export {
   remoteModule,

@@ -8,6 +8,15 @@ const codeForm = document.getElementById('hk-setup-code') as HTMLFormElement | n
 const nameForm = document.getElementById('hk-setup-name') as HTMLFormElement | null;
 const status = document.getElementById('hk-setup-status');
 
+/** The household's time zone as this browser knows it; daily jobs run by it. */
+function browserTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
 function message(name: string, params: Record<string, string> = {}): string {
   const template = root?.dataset[name] ?? '';
   return template.replace(/\{(\w+)\}/g, (m, key: string) => params[key] ?? m);
@@ -90,6 +99,7 @@ nameForm?.addEventListener('submit', async (event) => {
       challengeId: options.data.challengeId,
       response,
       passkeyName: describeDevice(navigator.userAgent) ?? 'Passkey',
+      timeZone: browserTimeZone(),
     });
     if (!done.ok) return show(done.code === 'invalid_body' ? message('msgFailed') : failure(done));
     try {

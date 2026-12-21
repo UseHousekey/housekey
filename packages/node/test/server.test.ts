@@ -453,6 +453,56 @@ describe('the listening server', () => {
   });
 });
 
+describe('module jobs on Node', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('ticks once a minute while listening only when a module has a job, and aborts a running job on shutdown', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const signals: AbortSignal[] = [];
+    const waits: HousekeyModule = {
+      id: 'waits',
+      permissions: [],
+      migrations: [],
+      routes() {},
+      jobs: [
+        {
+          id: 'hold',
+          every: 1,
+          run: (ctx) =>
+            new Promise<void>((resolve) => {
+              signals.push(ctx.signal);
+              ctx.signal.addEventListener('abort', () => resolve());
+            }),
+        },
+      ],
+    };
+    const plain = server({ DATABASE_PATH: join(dir, 'plain.db') });
+    const before = vi.getTimerCount();
+    await plain.listen();
+    const withoutJobs = vi.getTimerCount() - before;
+    await plain.close({ drainMs: 100 });
+
+    const s = server({ TIMEZONE: 'Europe/Amsterdam' }, [waits]);
+    const start = vi.getTimerCount();
+    await s.listen();
+    expect(vi.getTimerCount() - start).toBe(withoutJobs + 1);
+    await completeSetup(s);
+    await vi.advanceTimersByTimeAsync(61_000);
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0]!.aborted).toBe(false);
+    await s.close({ drainMs: 100 });
+    expect(signals[0]!.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(signals).toHaveLength(1);
+  });
+
+  it('refuses a TIMEZONE that is not a time zone at startup', () => {
+    expect(() => server({ TIMEZONE: 'Mars/Base' })).toThrow(ConfigError);
+  });
+});
+
 describe('module secrets and the client IP on Node', () => {
   const modules = [probe, unconfigured];
 

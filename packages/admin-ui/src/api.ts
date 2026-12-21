@@ -208,6 +208,9 @@ export interface AdminState {
   defaultAppId: string | null;
   permissions: string[];
   modules: ModuleSummary[];
+  /** The zone daily jobs run by: from the TIMEZONE variable, from setup, or the UTC default. */
+  /** `invalid`: TIMEZONE was set to `rejected`, which is no time zone name; `zone` is the one used instead. */
+  timeZone: { zone: string; source: 'variable' | 'setup' | 'default' } | { zone: string; source: 'invalid'; rejected: string };
   locale: string;
 }
 
@@ -215,7 +218,7 @@ export interface ModuleSummary {
   id: string;
   name: string;
   permissions: { id: string; label: string; description: string }[];
-  secrets: { id: string; description: string; set: boolean }[];
+  secrets: { id: string; description: string; set: boolean; optional: boolean; tooShort: boolean }[];
 }
 
 export interface PersonSummary {

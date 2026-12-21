@@ -49,12 +49,14 @@ interface HousekeyModule {
   migrations: { id: string; sql: string }[]; // ordered, forward-only
   secrets?: ModuleSecret[];           // values from the deployment's environment, see Secrets
   live?: ModuleLive;                  // topics apps subscribe to, see Live updates
+  jobs?: ModuleJob[];                 // code that runs on a schedule, see Scheduled jobs
   routes(router: ModuleRouter): void;  // registers routes only: no side effects, may run more than once
 }
 
 interface ModuleSecret {
   id: string;                         // upper case, starts with the upper-cased module id and _
   description: LocalText;             // what it is and where to get it, shown to the admin
+  optional?: boolean;                 // while not set, only the routes it guards answer 503
 }
 
 interface ModulePermission {
@@ -63,23 +65,24 @@ interface ModulePermission {
   description: LocalText;             // what it allows, shown under the label
 }
 
-type ModuleHandler = (c: ModuleContext) => Response | Promise<Response>;
-interface RouteOptions { permission: string } // a declared permission, or "signed-in"
+type RouteOptions =
+  | { permission: string }            // a declared permission, or "signed-in"
+  | { secret: string };               // a declared secret another system sends, see Routes protected by a secret
 
-interface ModuleRouter {
-  get(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  post(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  put(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  patch(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  delete(path: string, opts: RouteOptions, handler: ModuleHandler): void;
+interface ModuleRouter {              // get, post, put, patch and delete, each in two forms:
+  post(path: string, opts: { permission: string }, handler: (c: ModuleContext) => Response | Promise<Response>): void;
+  post(path: string, opts: { secret: string }, handler: (c: SecretRouteContext) => Response | Promise<Response>): void;
 }
 
-interface ModuleContext {
+interface ModuleContext extends SecretRouteContext {
+  person: { id: string; name: string; permissions: string[]; settings: Record<string, unknown> };
+  viewAs: boolean;
+}
+
+interface SecretRouteContext {        // what every route gets; a secret route gets only this
   request: Request;
   url: URL;
   params: Record<string, string>;     // decoded route parameters
-  person: { id: string; name: string; permissions: string[]; settings: Record<string, unknown> };
-  viewAs: boolean;
   db: HkDb;
   secrets: Readonly<Record<string, string>>; // this module's own secrets, see Secrets
   clientIp: string | null;            // the visitor's IP address, see Client IP
@@ -90,6 +93,8 @@ interface ModuleContext {
   error(status: number, code: string, message?: string, options?: { reason?: string }): Response;
 }
 ```
+
+Declare the module with `defineModule({ … })` (also from `@housekey/core`) instead of `const light: HousekeyModule = { … }` and TypeScript knows its secrets: `c.secrets.LIGHT_HA_TOKEN` is a `string`, an optional secret is `string | undefined`, and `{ secret: '…' }` only accepts a declared id. It returns the module unchanged.
 
 - **`id`**: lowercase letters and digits, no dashes (it is also the table prefix). Reserved because framework URLs use them: `me`, `admin`, `setup`, `hk`, `pair`, `join`, `auth`, `apps`, `manifest`. `hk` is also the prefix of the framework's own migration ids (`hk/0000_init`), so a module can never collide with them. New framework endpoints only go under `/api/hk/`, `/api/me/`, `/api/admin/` and `/api/setup/`, so this list won't grow and no future release takes an id you use.
 - **`permissions`**: the permissions the module defines, shown in the admin role editor grouped under the module's `name`. Ids match `^[a-z0-9][a-z0-9._:-]{0,63}$`, start with `<id>.` and are unique. Every permission needs a description. Localised texts need an `en` entry, which is the fallback; the admin sees the instance locale.
@@ -113,10 +118,11 @@ The framework validates all modules when the Worker starts (`createWorker` does 
 - invalid, reserved or duplicate module ids;
 - permission ids that are invalid, duplicated or lack the `<id>.` prefix, and permissions without a description;
 - secret ids that aren't upper case, lack the `<ID>_` prefix, are declared twice or take a name the framework or Node.js uses, and secrets without a description (see [Secrets](#secrets));
-- route paths that don't start with `/`, routes registered twice (also when only the parameter names differ, such as `/items/:id` and `/items/:itemId`), and routes whose permission the module didn't declare (`admin` included: module routes can't require framework permissions);
+- route paths that don't start with `/`, routes registered twice (also when only the parameter names differ, such as `/items/:id` and `/items/:itemId`), routes whose permission the module didn't declare (`admin` included: module routes can't require framework permissions), routes guarded by a secret the module didn't declare, and routes with both or neither of `permission` and `secret`;
+- jobs whose id is invalid or appears twice, that have both or neither of `every` and `at`, an `every` outside 1 to 1440 or an `at` that isn't `HH:MM`, and a `run` that isn't a function (see [Scheduled jobs](#scheduled-jobs));
 - migration ids that don't match `^[0-9]{4}_[a-z0-9_]+$`, appear twice or are not in ascending order, and migration SQL that breaks the rules below;
 - live topics whose id is invalid, lacks the `<id>.` prefix or appears twice, whose permission the module didn't declare or whose description is empty, and a `source` that isn't a function (see [Live updates](#live-updates));
-- for a remote module: its target, its permission gate and its options (see [Remote modules](#remote-modules)). A remote module can't declare `live`.
+- for a remote module: its target, its permission gate and its options (see [Remote modules](#remote-modules)). A remote module can't declare `live`, `jobs` or an optional secret, and has no routes, so none guarded by a secret either.
 
 `validateModules()` and `lintModuleMigrationSql()` are exported, so a module's own tests can run the same checks.
 
@@ -124,8 +130,8 @@ The framework validates all modules when the Worker starts (`createWorker` does 
 
 - Routes are mounted at `/api/<id>`. Paths use Hono syntax (`/:noteId`) relative to that mount; the module root is `/`. Register fixed paths (`/search`) before parameter paths (`/:noteId`) at the same level, because the first match wins.
 - A trailing slash doesn't matter. `HEAD` is answered by the `GET` handler. Unknown paths and methods return a JSON 404.
-- Every route declares a permission: one the module declared, or `"signed-in"` for anyone with a valid session. The framework checks the session and the permission **before** your handler runs, and answers 401 (`unauthenticated` or `revoked`) or 403 `forbidden` otherwise. There are no unauthenticated module routes in v1.
-- Requests that change something (anything other than GET/HEAD) must pass the framework's same-origin check (403 `bad_origin`); this already happens before your handler.
+- Every route declares a permission or a secret. A permission is one the module declared, or `"signed-in"` for anyone with a valid session: the framework checks the session and the permission **before** your handler runs, and answers 401 (`unauthenticated` or `revoked`) or 403 `forbidden` otherwise. A secret is for other systems that can't sign in; see [Routes protected by a secret](#routes-protected-by-a-secret). There are no routes without either.
+- Requests that change something (anything other than GET/HEAD) must pass the framework's same-origin check (403 `bad_origin`); this already happens before your handler. Routes guarded by a secret skip it.
 - **GET handlers must not write.** When the admin views the app as someone, the framework blocks all other methods with 403 `view_as_read_only`, and relies on GET being read-only.
 - Store data per person with `ctx.person.id`.
 - Bound per-person growth (a maximum count or size). D1 limits are per instance, so one person's loop affects everyone.
@@ -135,7 +141,9 @@ The framework validates all modules when the Worker starts (`createWorker` does 
 A module that talks to another service, such as Home Assistant, needs a value that must not be in the code or the database: an access token, a password, an API key. Declare it as a secret and Housekey reads it from the environment of the deployment.
 
 ```ts
-export const light: HousekeyModule = {
+import { defineModule } from '@housekey/core';
+
+export const light = defineModule({
   id: 'light',
   permissions: [{ id: 'light.use', description: 'Switch the lights.' }],
   migrations: [],
@@ -153,15 +161,16 @@ export const light: HousekeyModule = {
       return res.ok ? c.json({ ok: true }) : c.error(502, 'light_unavailable');
     });
   },
-};
+});
 ```
 
 On Cloudflare the Worker runs in Cloudflare's network, so Home Assistant must be reachable from the internet over HTTPS (for example through its remote access or a tunnel); a `.local` name or a LAN address works only on Docker or Node at home.
 
-- **Ids** are environment variable names: upper-case letters, digits and `_`, starting with the module id in upper case and `_` (`LIGHT_` for module `light`), so two modules can never share one. Names the framework or Node.js uses are refused, even when the module id matches: `PUBLIC_ORIGIN`, `HOUSEKEY_INSECURE_LOCAL`, `DATABASE_PATH`, `PORT`, `HOST`, `TRUSTED_PROXIES`, `ASSETS_DIR`, `LOCALE`, `SETUP_CODE`, `DB`, `ASSETS`, `NODE_ENV`, `PATH`, `HOME`, and everything starting with `HOUSEKEY_` or `NODE_`. Every secret needs a description: the admin sees it next to the secret's id.
-- **`c.secrets`** holds only the module's own declared secrets, frozen: it never sees another module's secrets, the framework's settings or anything else in the environment. This keeps modules from using each other's or the framework's values by mistake; it is not a sandbox: module code runs in the same process and can read the whole environment (see [Trust model](#trust-model)). Values are read once, when the instance starts (Cloudflare: on the first request of each Worker instance), and kept exactly as set; an empty or whitespace-only value counts as not set.
-- **A missing secret** doesn't stop the instance. Every route of that module answers `503` with `{"error":"module_unconfigured"}`, after the session and permission checks (so only people who may use the module learn that it isn't configured); other modules, the apps and the admin section keep working. The server logs one line naming the module and the missing secret ids when it starts (Cloudflare: on the first request of each Worker instance, in Workers & Pages → your Worker → Observability or `npx wrangler tail`; Docker: `docker compose logs housekey`). Your handler never runs without all its secrets.
-- **The admin section** lists each module's secrets under Roles, with "set" or "not set". It never shows a value, and no API returns one.
+- **Ids** are environment variable names: upper-case letters, digits and `_`, starting with the module id in upper case and `_` (`LIGHT_` for module `light`), so two modules can never share one. Names the framework or Node.js uses are refused, even when the module id matches: `PUBLIC_ORIGIN`, `HOUSEKEY_INSECURE_LOCAL`, `DATABASE_PATH`, `PORT`, `HOST`, `TRUSTED_PROXIES`, `ASSETS_DIR`, `LOCALE`, `SETUP_CODE`, `TIMEZONE`, `DB`, `ASSETS`, `NODE_ENV`, `PATH`, `HOME`, and everything starting with `HOUSEKEY_` or `NODE_`. Every secret needs a description: the admin sees it next to the secret's id.
+- **`c.secrets`** holds only the module's own declared secrets, frozen: it never sees another module's secrets, the framework's settings or anything else in the environment. This keeps modules from using each other's or the framework's values by mistake; it is not a sandbox: module code runs in the same process and can read the whole environment (see [Trust model](#trust-model)). Values are read once, when the instance starts (Cloudflare: on the first request of each Worker instance), and kept exactly as set (a secret that guards a route without spaces or line breaks around it); an empty or whitespace-only value counts as not set.
+- **A missing secret** doesn't stop the instance. Every route of that module answers `503` with `{"error":"module_unconfigured"}`, after the session and permission checks (so only people who may use the module learn that it isn't configured); other modules, the apps and the admin section keep working, and the module's jobs don't run. The server logs one line naming the module and the missing secret ids when it starts (Cloudflare: on the first request of each Worker instance, in Workers & Pages → your Worker → Observability or `npx wrangler tail`; Docker: `docker compose logs housekey`). Your handler never runs without all its required secrets.
+- **An optional secret** (`optional: true`) is for a feature the module can do without, such as a route another system calls. While it is not set, only the routes it guards answer 503 `module_unconfigured`; the module's other routes and its jobs keep working, and `c.secrets` simply doesn't have it (`string | undefined` with `defineModule`). Check for it in code that uses it outside such a route.
+- **The admin section** lists each module's secrets under Roles, with "set", "not set" or "not set (optional)", and "too short" for a value under 32 characters on a secret that guards a route. It never shows a value, and no API returns one.
 - **Never leak a value.** Don't return it in a response, don't log it and don't put it in an error message. If a handler throws anyway, the framework answers `500 internal` and logs the error as text (message, stack and one level of `cause`) with the module's secret values replaced by `[redacted]` (also when trimmed or JSON-escaped, and for work passed to `waitUntil()`). This is best effort: encoded forms (URL-encoded, Base64 in `Basic` auth) are not recognised, and neither are errors from a response body that streams after the handler returned, or your own `console.log` calls.
 - **Never commit a value.** Keep secrets out of the repository, `wrangler.jsonc`, `compose.yaml` and the code.
 
@@ -190,7 +199,7 @@ The Node server reads module secrets from its environment variables when it star
 
 ### Changing a secret
 
-Set the new value, then restart or redeploy. On Cloudflare, `wrangler secret put` deploys the new value at once and new Worker instances use it; new requests use it as soon as the new version is live. On Node, environment variables are read at startup: restart the server (`docker compose up -d` after changing `.env`, which recreates the container; `systemctl restart` for systemd). Revoke the old token at the other service afterwards.
+Set the new value, then restart or redeploy. For a secret that guards a route, give the new value to every caller at once: a caller that keeps sending the old one gets its address refused after 10 tries (see [Routes protected by a secret](#routes-protected-by-a-secret)). On Cloudflare, `wrangler secret put` deploys the new value at once and new Worker instances use it; new requests use it as soon as the new version is live. On Node, environment variables are read at startup: restart the server (`docker compose up -d` after changing `.env`, which recreates the container; `systemctl restart` for systemd). Revoke the old token at the other service afterwards.
 
 ## Client IP
 
@@ -300,6 +309,100 @@ live: {
 On Cloudflare the sockets and sources live in one Durable Object per instance (`HousekeyLive`), on Node in the server process. On Cloudflare's free plan the object is billed for the time it is awake, which is while a source runs: while someone has an app with its topic open, plus 60 seconds. A household stays well within the free allowance, but a wall tablet that never closes the app keeps a source running all day, which uses most of it; say so in your module's README if it has a source. Messages from browsers count as 1/20 of a request, each `publish` from a route as one request. Without the object's binding, live updates are off: `/api/hk/live` answers 503 `live_unavailable` and `publish` does nothing.
 
 The limits per socket and session, and what an app sees, are in the [app contract](app-contract.md#live-updates).
+
+## Routes protected by a secret
+
+Other systems can't sign in: a Home Assistant automation, a webhook from another service, an iPhone Shortcut. They prove themselves with a secret instead, sent as `Authorization: Bearer <value>`:
+
+```ts
+import { defineModule } from '@housekey/core';
+
+export const doorbell = defineModule({
+  id: 'doorbell',
+  permissions: [{ id: 'doorbell.see', description: 'See who is at the door.' }],
+  migrations: [],
+  secrets: [
+    { id: 'DOORBELL_HOOK_SECRET', description: 'Any long random value; the doorbell sends it with each ring.', optional: true },
+  ],
+  live: { topics: [{ id: 'doorbell.rings', permission: 'doorbell.see' }] },
+  routes(r) {
+    r.post('/ring', { secret: 'DOORBELL_HOOK_SECRET' }, async (c) => {
+      const body = await c.readJson<{ camera?: unknown } | null>();
+      c.publish('doorbell.rings', { camera: typeof body?.camera === 'string' ? body.camera : null });
+      return c.json({ ok: true });
+    });
+  },
+});
+```
+
+The other system then calls `POST https://home.example.com/api/doorbell/ring` with the header `Authorization: Bearer <the value>` (in Home Assistant, for example, a `rest_command` with that header).
+
+- **The secret** must be one the module declares; the startup check refuses any other. Its value must be random and at least 32 characters long: `openssl rand -hex 32` makes one. Only the length is checked, so don't make one up (`homeassistant-notify-secret-2026` is long enough but easy to guess). A shorter value counts as not set, and the server logs a line saying why. Spaces and line breaks around the value are ignored. Make it `optional` when the rest of the module works without it.
+- **Checks before your handler**, in this order: the setup gate (503 `setup_required` until setup is finished); 503 `module_unconfigured` while this secret, or a required one, is not set; 429 `rate_limited` (with `Retry-After` and a message) once the caller's address sent 10 wrong values for this secret within 10 minutes, counted over all routes this secret guards and refused even with the right value until those 10 minutes are over; then 401 `unauthenticated` (with `WWW-Authenticate: Bearer`) for a missing or wrong value. A request without an `Authorization: Bearer` header is not counted. The server logs a refused call (at most once a minute per route, never the value) and one line when an address reaches the limit, naming the module, the secret and until when. The comparison takes the same time whatever the value, so it can't be guessed character by character. A successful call writes nothing to the database.
+- **No cookie and no session**: the framework never reads the session cookie for these routes, and the context has no `person` or `viewAs`. The same-origin check is skipped, because there is nothing a cross-site page could forge: the browser doesn't add the bearer value by itself. Body limits, API headers and error handling are as for every module route.
+- **`c.publish`** reaches everyone subscribed who holds the topic's permission (or the people in `to`). `clientIp` is the caller's address.
+- **Treat the value like a password**: anyone who has it can call the route. Change it (see [Changing a secret](#changing-a-secret)) when it may have leaked, and declare one secret per caller rather than sharing one. After changing a value, update every caller at once: callers in one household usually share one public address, so a caller that still sends the old value locks out every caller of that secret from the same address. On Node behind a reverse proxy, set `TRUSTED_PROXIES` (see [Client IP](#client-ip)): without it every caller seems to come from the proxy, and anyone could keep a secret's callers locked out.
+
+## Scheduled jobs
+
+A job is module code that runs on its own: every few minutes, or once a day at a set time.
+
+```ts
+interface ModuleJob {
+  id: string;                         // ^[a-z0-9][a-z0-9_-]{0,63}$, unique within the module
+  every?: number;                     // minutes, 1 to 1440
+  at?: string;                        // "HH:MM", daily, in the instance time zone
+  run(ctx: JobContext): Promise<void>;
+}
+
+interface JobContext {
+  secrets: Readonly<Record<string, string>>;
+  db: HkDb;
+  publish(topic: string, data: unknown, options?: { to?: string[] }): void; // as c.publish
+  now: number;                        // the tick's time, milliseconds since the epoch
+  timeZone: string;                   // the instance time zone, such as "Europe/Amsterdam"
+  signal: AbortSignal;                // aborted when the server stops or the run reaches 15 minutes
+}
+```
+
+```ts
+jobs: [
+  { id: 'refresh', every: 10, run: async (ctx) => { /* fetch the other service's state and store it */ } },
+  { id: 'evening', at: '19:00', run: async (ctx) => { /* … */ } },
+],
+```
+
+- **One tick a minute** runs every job that is due. Give exactly one of `every` or `at`. `every` counts whole minutes from the minute the last run started. An `at` job runs at the first tick at or after its time on a day it hasn't run yet; on the day the clocks skip that time, it runs just after the change. A new `at` job whose time already passed today first runs tomorrow; a new `every` job runs at the first tick. After downtime a job runs once, never once per missed time: an `at` job whose time passed while the server was down runs at the first tick that day, and not at all once the day is over.
+- **One run at a time**: each run is recorded in the `hk_job` table and claimed with one conditional update, so two ticks (two Worker invocations, or several Node processes on one database) never run a job twice, and a job that is still running is not started again. If the server dies during a run, the job is free again 15 minutes after the run began, and the server logs that it runs it again. On Cloudflare a run that ignores `ctx.signal` is stopped at 15 minutes; on Node it keeps running, and the same process doesn't start the job again until it ends (another process on the same database would).
+- **A run that throws** is logged with the module's secrets replaced and waits for its next due time; there is no retry. A run should stop when `ctx.signal` is aborted.
+- **No jobs before setup**, and none for a module whose required secrets aren't all set (logged once when the server starts). A module with only an optional secret missing runs its jobs; check `ctx.secrets` yourself.
+- **The instance time zone**: setup stores the time zone of the admin's browser; the `TIMEZONE` variable (an IANA name such as `Europe/Amsterdam`) overrides it. Without either, jobs use UTC and the server logs a warning. The admin section shows the zone in use, and where it comes from, under Roles. `ctx.timeZone` has it for times you work out yourself.
+- **Keep a job light.** On Cloudflare's free plan an invocation gets about 10 ms of CPU time, and all jobs due in the same minute run in one invocation and share it. Waiting on the network or the database doesn't count, but parsing a large response or a long loop does. Fetch only what you need, spread big work over several runs, and give jobs that do real work different times.
+- **On Cloudflare** the tick is a cron trigger in `wrangler.jsonc` (`"triggers": { "crons": ["* * * * *"] }`, already in the starter). It uses one of the five cron triggers a Cloudflare account has, worth knowing if you run several Workers, and 1,440 of the 100,000 requests a day of the free plan. Jobs run through `ctx.waitUntil`, for at most 15 minutes. `wrangler dev` doesn't run the cron trigger by itself: start a tick with `curl http://localhost:8787/cdn-cgi/local/scheduled`. **On Node** a timer runs the tick just after each full minute; stopping the server aborts `ctx.signal` and waits briefly for running jobs. Without any module job the tick returns at once, without touching the database.
+
+There are no cron expressions and no per-person schedules in the framework. For reminders at a time each person chooses, run a job every minute that checks a table of your own:
+
+```ts
+import { sql } from '@housekey/core/drizzle';
+
+// In the module's jobs:
+{
+  id: 'reminders',
+  every: 1,
+  run: async (ctx) => {
+    const due = await ctx.db.orm.all<{ id: string; person_id: string; text: string }>(
+      sql`SELECT id, person_id, text FROM reminders_reminder WHERE due_at <= ${ctx.now} AND sent_at IS NULL LIMIT 50`,
+    );
+    for (const reminder of due) {
+      // Claim it first, so a reminder is never sent twice.
+      const claimed = await ctx.db.orm.all(sql`UPDATE reminders_reminder SET sent_at = ${ctx.now} WHERE id = ${reminder.id} AND sent_at IS NULL RETURNING id`);
+      if (claimed.length > 0) ctx.publish('reminders.due', { id: reminder.id, text: reminder.text }, { to: [reminder.person_id] });
+    }
+  },
+},
+```
+
+Store each reminder's `due_at` as a moment in time (milliseconds), and index it. Let the app work it out in the browser from the local time the person picks (`new Date(2026, 5, 10, 7, 30).getTime()`) and send it with the reminder: the person's device knows their time zone, also while they travel, and a route has no time zone of its own. The query then reads one small range a minute, which stays far within the free plan.
 
 ## Remote modules
 
@@ -660,7 +763,7 @@ You can define tables with Drizzle's `sqliteTable` and let `drizzle-kit generate
 
 ## Testing a module
 
-`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For live updates, `core.published` lists every event routes published (`{ topic, data, to }`), and `await core.live.connect(person)` opens a socket through the real upgrade checks: `socket.subscribe('notes.changes')`, `socket.frames` (parsed), `await socket.waitFor((frame) => …)` for what a source sends later, and `socket.closed`. A source starts as in production; its restarts and the 60 seconds before it stops follow `core.clock.advance(ms)`. End such a test with `core.live.close()`. For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. The notes module's tests (`modules/notes/test` in the starter) show how.
+`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For live updates, `core.published` lists every event routes published (`{ topic, data, to }`), and `await core.live.connect(person)` opens a socket through the real upgrade checks: `socket.subscribe('notes.changes')`, `socket.frames` (parsed), `await socket.waitFor((frame) => …)` for what a source sends later, and `socket.closed`. A source starts as in production; its restarts and the 60 seconds before it stops follow `core.clock.advance(ms)`. End such a test with `core.live.close()`. For a route guarded by a secret, `callSecretRoute(core, '/api/doorbell/ring', { bearer: value, json: { … } })` calls it as another system would (no cookie, no `Origin`; leave `bearer` out to send none, `clientIp` for the rate limit), and `bearerHeader(value)` gives the header for `core.request`. For jobs, `await core.jobs.tick()` runs the tick at `core.clock`'s time, as in production (claims, `every`, `at`), and resolves with the `module/job` names that ran; set `core.clock.now` or call `core.clock.advance(ms)` between ticks, and pass `makeCore({ timeZone: 'Europe/Amsterdam' })` for the `TIMEZONE` variable (UTC otherwise). `await core.jobs.run('doorbell', 'cleanup')` runs one job at once, due or not, and rejects with what it threw (or, without running it, when a required secret of the module is not set). To try a job in a running instance, `npm run start:node` ticks by itself; under `wrangler dev`, `curl http://localhost:8787/cdn-cgi/local/scheduled` runs one tick. What jobs and secret routes publish lands in `core.published` too. For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. The notes module's tests (`modules/notes/test` in the starter) show how.
 
 ## A module in its own repository
 

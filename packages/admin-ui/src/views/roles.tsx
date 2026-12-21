@@ -1,5 +1,5 @@
 import { useRef, useState } from 'preact/hooks';
-import { api, type AdminState, type Role } from '../api';
+import { api, type AdminState, type ModuleSummary, type Role } from '../api';
 import { t } from '../i18n';
 import { Notice, Section, useAction, useLoad } from '../ui';
 
@@ -129,6 +129,29 @@ function RoleEditor({ role, state, onSaved }: { role: Role; state: AdminState; o
   );
 }
 
+function secretState(s: ModuleSummary['secrets'][number]): string {
+  if (s.set) return t('roles.secretSet');
+  if (s.tooShort) return t('roles.secretTooShort');
+  return s.optional ? t('roles.secretOptional') : t('roles.secretNotSet');
+}
+
+/** The instance time zone and where it comes from. */
+function TimeZone({ state }: { state: AdminState }) {
+  const tz = state.timeZone;
+  const { zone, source } = tz;
+  const text =
+    tz.source === 'invalid'
+      ? t('roles.timeZoneInvalid', { value: tz.rejected, zone })
+      : t(source === 'variable' ? 'roles.timeZoneVariable' : source === 'setup' ? 'roles.timeZoneSetup' : 'roles.timeZoneDefault', { zone });
+  return (
+    <Section title={t('roles.timeZone')} hint={t('roles.timeZoneHint')}>
+      <p data-time-zone={zone} data-source={source}>
+        {text}
+      </p>
+    </Section>
+  );
+}
+
 /** Whether each module secret is set; the server never sends the values. Hidden when no module declares one. */
 function ModuleSecrets({ state }: { state: AdminState }) {
   const modules = state.modules.filter((m) => m.secrets.length > 0);
@@ -142,7 +165,7 @@ function ModuleSecrets({ state }: { state: AdminState }) {
             {m.secrets.map((s) => (
               <li data-secret={s.id}>
                 <code>{s.id}</code>
-                <span class={s.set ? 'tag' : 'tag warn'}>{s.set ? t('roles.secretSet') : t('roles.secretNotSet')}</span>
+                <span class={s.set || (s.optional && !s.tooShort) ? 'tag' : 'tag warn'}>{secretState(s)}</span>
                 <span class="muted small description">{s.description}</span>
               </li>
             ))}
@@ -175,6 +198,7 @@ export function RolesView({ state, reloadState }: { state: AdminState; reloadSta
       <h1>{t('roles.heading')}</h1>
       <p class="muted">{t('roles.hint')}</p>
       <ModuleSecrets state={state} />
+      <TimeZone state={state} />
       <Notice error={roles.error} />
       {roles.data?.roles.length === 0 ? <p class="muted">{t('roles.empty')}</p> : null}
       {roles.data?.roles.map((role) => <RoleEditor key={role.id} role={role} state={state} onSaved={() => void refresh()} />)}

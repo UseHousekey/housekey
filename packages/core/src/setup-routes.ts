@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import type { CoreDeps, HousekeyApp, HkEnv } from './app.js';
+import { loggable, type CoreDeps, type HousekeyApp, type HkEnv } from './app.js';
 import { newId, sha256Hex } from './crypto.js';
 import { readJsonBody } from './http/body.js';
 import { readSessionToken, sessionCookie } from './http/cookie.js';
@@ -17,6 +17,7 @@ import {
   type SetupCodeCheck,
   type SetupMode,
 } from './services/setup.js';
+import { canonicalTimeZone, storeTimeZone } from './timezone.js';
 import { consumeChallenge, passkeyName, registrationOptions, relyingParty, storeChallenge, verifyRegistration } from './services/webauthn.js';
 
 type Body = Record<string, unknown>;
@@ -105,6 +106,15 @@ export function registerSetupRoutes(app: HousekeyApp, deps: CoreDeps): void {
     });
     if (!done) return errorResponse('not_found', 'Setup is already complete');
     deps.setup.markComplete();
+    // The admin's browser knows the household's time zone; daily jobs run by it unless TIMEZONE says otherwise.
+    const zone = canonicalTimeZone(body.timeZone);
+    if (zone) {
+      // Best effort: setup is already complete, so a failed write must not cost the admin their session cookie.
+      await storeTimeZone(svc.db, zone).catch((err: unknown) =>
+        console.error('housekey: storing the time zone from setup failed; daily jobs run by UTC unless TIMEZONE is set', loggable(err)),
+      );
+    }
+    else if (body.timeZone !== undefined) console.warn('housekey: setup reported a time zone this runtime does not know; daily jobs run by UTC unless TIMEZONE is set');
     c.set('renewCookie', '');
     return c.json({ stepupToken: done.stepupToken, stepupUntil: done.stepupUntil }, 200, { 'Set-Cookie': sessionCookie(done.sessionToken) });
   });

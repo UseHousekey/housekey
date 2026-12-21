@@ -33,6 +33,7 @@ describe('readConfig', () => {
       trustedProxies: null,
       locale: undefined,
       setupCode: undefined,
+      timeZone: undefined,
     });
     const custom = readConfig(
       { PUBLIC_ORIGIN: 'https://home.example.com:8443', DATABASE_PATH: '/x/hk.db', PORT: '9000', HOST: '0.0.0.0', ASSETS_DIR: '/a', LOCALE: 'nl', SETUP_CODE: 'abcdefghjkmnpq', TRUSTED_PROXIES: '172.16.0.0/12' },
@@ -40,6 +41,14 @@ describe('readConfig', () => {
     );
     expect(custom).toMatchObject({ publicOrigin: 'https://home.example.com:8443', databasePath: resolve('/x/hk.db'), port: 9000, host: '0.0.0.0', assetsDir: '/a', locale: 'nl', setupCode: 'abcdefghjkmnpq' });
     expect(custom.trustedProxies?.has('172.20.0.3')).toBe(true);
+  });
+
+  it('reads TIMEZONE as an IANA time zone and refuses anything else', () => {
+    const base = { PUBLIC_ORIGIN: 'https://home.example.com' };
+    expect(readConfig(base, defaults).timeZone).toBeUndefined();
+    expect(readConfig({ ...base, TIMEZONE: ' Europe/Amsterdam ' }, defaults).timeZone).toBe('Europe/Amsterdam');
+    expect(readConfig({ ...base, TIMEZONE: '' }, defaults).timeZone).toBeUndefined();
+    expect(() => readConfig({ ...base, TIMEZONE: 'Amsterdam' }, defaults)).toThrow(/TIMEZONE "Amsterdam" is not a time zone; use an IANA name such as Europe\/Amsterdam/);
   });
 
   it('allows plain HTTP only on the loopback address with HOUSEKEY_INSECURE_LOCAL=1', () => {

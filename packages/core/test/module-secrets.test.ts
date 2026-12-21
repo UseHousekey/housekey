@@ -313,11 +313,11 @@ describe('module secrets at runtime', () => {
       [
         'light',
         [
-          { id: 'LIGHT_HA_TOKEN', description: 'Home Assistant access token', set: true },
-          { id: 'LIGHT_HA_URL', description: 'Home Assistant address', set: false },
+          { id: 'LIGHT_HA_TOKEN', description: 'Home Assistant access token', set: true, optional: false, tooShort: false },
+          { id: 'LIGHT_HA_URL', description: 'Home Assistant address', set: false, optional: false, tooShort: false },
         ],
       ],
-      ['weather', [{ id: 'WEATHER_KEY', description: 'API key', set: true }]],
+      ['weather', [{ id: 'WEATHER_KEY', description: 'API key', set: true, optional: false, tooShort: false }]],
       ['plain', []],
     ]);
 

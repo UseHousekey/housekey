@@ -1,4 +1,4 @@
-import type { Context } from 'hono';
+import { Hono, type Context } from 'hono';
 import { loggable, viewedPerson, type CoreDeps, type HkEnv, type HousekeyApp } from './app.js';
 import type { HkDb } from './db.js';
 import { readJsonBody, DEFAULT_MAX_BODY_BYTES } from './http/body.js';
@@ -9,6 +9,9 @@ import { SingleAdminError, ValidationError } from './services/errors.js';
 import { checkRemote, type RemoteConfig } from './remote.js';
 import { PERMISSION_PATTERN } from './services/permissions.js';
 import { checkLive, LiveHub, livePublisher, type CreateLiveHubOptions, type ModuleLive } from './live.js';
+import { secretsEqual } from './crypto.js';
+import { checkJobs, type ModuleJob } from './jobs.js';
+import { claimRate, ipBucket, readRates, retryAfterSeconds } from './services/rate.js';
 
 /** Text shown to the admin: one string, or one string per locale (`en` is required and the fallback). */
 export type LocalText = string | ({ en: string } & Record<string, string>);
@@ -42,10 +45,31 @@ export interface ModuleSecret {
   id: string;
   /** What the value is and where to get it, shown to the admin next to "set" or "not set". */
   description: LocalText;
+  /**
+   * While an optional secret is not set, only the routes it guards answer 503 `module_unconfigured`;
+   * the module's other routes and jobs keep working, and `c.secrets` simply lacks it. A missing
+   * secret that isn't optional makes the whole module answer 503.
+   */
+  optional?: boolean;
 }
 
-/** Server code added to Housekey: API routes under `/api/<id>`, own tables and own permissions. */
-export interface HousekeyModule {
+/**
+ * The type of `c.secrets` for a module made with `defineModule`: each declared id, `string` for a
+ * required secret and `string | undefined` for an optional one.
+ */
+export type SecretValues<S extends readonly ModuleSecret[]> = {
+  readonly [K in S[number] as K extends { optional: true } ? never : K['id']]: string;
+} & {
+  readonly [K in S[number] as K extends { optional: true } ? K['id'] : never]?: string;
+};
+
+type AnySecrets = Readonly<Record<string, string>>;
+
+/**
+ * Server code added to Housekey: API routes under `/api/<id>`, own tables and own permissions.
+ * Declare it with `defineModule({ … })` to have `c.secrets` typed by the secrets it declares.
+ */
+export interface HousekeyModule<S extends readonly ModuleSecret[] = readonly ModuleSecret[]> {
   /** `^[a-z][a-z0-9]{1,31}$` (no dash: it is also the table prefix), not a reserved id. */
   id: string;
   /** Name shown in the admin role editor; the id when absent. */
@@ -55,11 +79,13 @@ export interface HousekeyModule {
   migrations: readonly ModuleMigration[];
   /**
    * Values the module reads from the deployment's environment, available as `c.secrets`. While one
-   * of them is not set (or empty), every route of the module answers 503 `module_unconfigured`; the
-   * rest of the instance keeps working.
+   * that isn't `optional` is not set (or empty), every route of the module answers 503
+   * `module_unconfigured` and its jobs don't run; the rest of the instance keeps working.
    */
-  secrets?: readonly ModuleSecret[];
-  routes(router: ModuleRouter): void;
+  secrets?: S;
+  routes(router: ModuleRouter<SecretValues<S>>): void;
+  /** Code that runs on its own every few minutes or daily at a set time; see `ModuleJob`. */
+  jobs?: readonly ModuleJob<SecretValues<S>>[];
   /** Topics browsers can subscribe to, and optionally a source that publishes to them while someone does. */
   live?: ModuleLive;
   /**
@@ -69,20 +95,40 @@ export interface HousekeyModule {
   remote?: RemoteConfig;
 }
 
-export type ModuleHandler = (c: ModuleContext) => Response | Promise<Response>;
-
-export interface RouteOptions {
-  /** A permission the module declared, or `"signed-in"` for anyone with a valid session. */
-  permission: string;
+/**
+ * Declares a module, inferring its secrets so that `c.secrets` (and a job's `ctx.secrets`) knows each
+ * id: `string` for a required secret, `string | undefined` for an optional one. Returns the module as given.
+ */
+export function defineModule<const S extends readonly ModuleSecret[] = readonly []>(module: HousekeyModule<S>): HousekeyModule<S> {
+  return module;
 }
 
-/** Registers routes. Paths use Hono syntax (`/:id`) relative to `/api/<moduleId>`; the module root is `/`. */
-export interface ModuleRouter {
-  get(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  post(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  put(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  patch(path: string, opts: RouteOptions, handler: ModuleHandler): void;
-  delete(path: string, opts: RouteOptions, handler: ModuleHandler): void;
+export type ModuleHandler<Secrets = AnySecrets> = (c: ModuleContext<Secrets>) => Response | Promise<Response>;
+export type SecretRouteHandler<Secrets = AnySecrets> = (c: SecretRouteContext<Secrets>) => Response | Promise<Response>;
+
+/**
+ * Who may call a route: people with a permission the module declared (`"signed-in"` for anyone with
+ * a valid session), or another system that sends one of the module's secrets as
+ * `Authorization: Bearer <value>`. Every route has exactly one of the two.
+ */
+export type RouteOptions = { permission: string; secret?: never } | { secret: string; permission?: never };
+
+/**
+ * Registers routes. Paths use Hono syntax (`/:id`) relative to `/api/<moduleId>`; the module root is `/`.
+ * With `{ permission }` the handler gets a `ModuleContext` (the signed-in person); with `{ secret }`
+ * a `SecretRouteContext` (no person).
+ */
+export interface ModuleRouter<Secrets = AnySecrets> {
+  get(path: string, opts: { permission: string }, handler: ModuleHandler<Secrets>): void;
+  get(path: string, opts: { secret: keyof Secrets & string }, handler: SecretRouteHandler<Secrets>): void;
+  post(path: string, opts: { permission: string }, handler: ModuleHandler<Secrets>): void;
+  post(path: string, opts: { secret: keyof Secrets & string }, handler: SecretRouteHandler<Secrets>): void;
+  put(path: string, opts: { permission: string }, handler: ModuleHandler<Secrets>): void;
+  put(path: string, opts: { secret: keyof Secrets & string }, handler: SecretRouteHandler<Secrets>): void;
+  patch(path: string, opts: { permission: string }, handler: ModuleHandler<Secrets>): void;
+  patch(path: string, opts: { secret: keyof Secrets & string }, handler: SecretRouteHandler<Secrets>): void;
+  delete(path: string, opts: { permission: string }, handler: ModuleHandler<Secrets>): void;
+  delete(path: string, opts: { secret: keyof Secrets & string }, handler: SecretRouteHandler<Secrets>): void;
 }
 
 /** The person a module request acts for: the signed-in person, or the person an admin views as. */
@@ -93,24 +139,23 @@ export interface ModulePerson {
   settings: Record<string, unknown>;
 }
 
-export interface ModuleContext {
+/**
+ * The context of a route guarded by a secret (`{ secret }`): called by another system, so there is
+ * no person and no session. `publish` reaches everyone subscribed who holds the topic's permission.
+ * Routes for signed-in people get all of this too (`ModuleContext`).
+ */
+export interface SecretRouteContext<Secrets = AnySecrets> {
   request: Request;
   url: URL;
   /** Route parameters, decoded. */
   params: Record<string, string>;
-  person: ModulePerson;
-  /**
-   * True while an admin views the app as this person. The framework then refuses every method but
-   * GET and HEAD before the handler runs, so GET handlers must never write.
-   */
-  viewAs: boolean;
   db: HkDb;
   /**
-   * This module's declared secrets by id, frozen. Every declared secret is in it: while one is not
-   * set, the framework answers 503 `module_unconfigured` before the handler runs. Never put a value
-   * in a response or a log message.
+   * This module's declared secrets by id, frozen. Every required secret is in it: while one is not
+   * set, the framework answers 503 `module_unconfigured` before the handler runs. An optional secret
+   * that is not set is absent. Never put a value in a response or a log message.
    */
-  secrets: Readonly<Record<string, string>>;
+  secrets: Secrets;
   /**
    * The visitor's IP address as the adapter sees it (Cloudflare: `CF-Connecting-IP`; Node: the socket
    * peer, or the forwarded address when the peer is a trusted proxy); `null` when unknown. A coarse
@@ -124,8 +169,8 @@ export interface ModuleContext {
    * to people who hold the topic's permission, and with `to` only to those person ids. Events are
    * never kept, so an app loads the current state with its normal GET on `reset` and applies (or
    * reloads on) each message. Fire and forget: it returns at once. Does nothing while an admin views
-   * as someone. Throws a `TypeError` for an undeclared topic or data that isn't JSON, and a
-   * `RangeError` for data over 64 KB as JSON.
+   * as someone. Throws a `TypeError` for an undeclared topic or a malformed `to`; data that isn't
+   * JSON or is over 64 KB as JSON is logged and dropped.
    */
   publish(topic: string, data: unknown, options?: { to?: readonly string[] }): void;
   /**
@@ -140,6 +185,16 @@ export interface ModuleContext {
    * custom headers, return your own `Response`; the framework headers are still added.
    */
   error(status: number, code: string, message?: string, options?: { reason?: string }): Response;
+}
+
+/** The context of a route for signed-in people (`{ permission }`). */
+export interface ModuleContext<Secrets = AnySecrets> extends SecretRouteContext<Secrets> {
+  person: ModulePerson;
+  /**
+   * True while an admin views the app as this person. The framework then refuses every method but
+   * GET and HEAD before the handler runs, so GET handlers must never write.
+   */
+  viewAs: boolean;
 }
 
 /** Route permission that only requires a valid session. */
@@ -167,6 +222,7 @@ export const RESERVED_SECRET_IDS: readonly string[] = [
   'ASSETS_DIR',
   'LOCALE',
   'SETUP_CODE',
+  'TIMEZONE',
   'DB',
   'ASSETS',
   'NODE_ENV',
@@ -192,13 +248,11 @@ export class ModuleError extends Error {
   }
 }
 
-interface ModuleRoute {
+type ModuleRoute = {
   method: Method;
   /** Normalised: no trailing slash, `''` for the module root. */
   path: string;
-  permission: string;
-  handler: ModuleHandler;
-}
+} & ({ permission: string; handler: ModuleHandler } | { secret: string; handler: SecretRouteHandler });
 
 export interface RegisteredModule {
   module: HousekeyModule;
@@ -253,6 +307,7 @@ function checkModule(module: HousekeyModule, problems: string[]): ModuleRoute[] 
     else if (secretIds.has(id)) fail(`secret "${id}" is declared twice`);
     else secretIds.add(id);
     if (!isLocalText(secret.description)) fail(`secret "${String(id)}" needs a description`);
+    if (secret.optional !== undefined && typeof secret.optional !== 'boolean') fail(`secret "${String(id)}": optional must be true or false`);
   }
   if (module.secrets !== undefined && !Array.isArray(module.secrets)) fail('secrets must be a list');
 
@@ -278,23 +333,35 @@ function checkModule(module: HousekeyModule, problems: string[]): ModuleRoute[] 
 
   const routes: ModuleRoute[] = [];
   const seen = new Set<string>();
-  const add = (method: Method) => (path: string, opts: RouteOptions, handler: ModuleHandler) => {
+  const add = (method: Method) => (path: string, opts: RouteOptions, handler: ModuleHandler | SecretRouteHandler) => {
     const label = `${method.toUpperCase()} ${String(path)}`;
     if (typeof path !== 'string' || !ROUTE_PATH.test(path) || path.includes('//')) {
       fail(`route ${label}: the path must start with "/"`);
       return;
     }
     const normalised = path.replace(/\/+$/, '');
-    const permission = opts?.permission;
-    if (permission !== SIGNED_IN && !declared.has(permission)) {
-      fail(`route ${label}: permission "${String(permission)}" is not declared by the module (or use "${SIGNED_IN}")`);
+    const hasPermission = opts?.permission !== undefined;
+    const hasSecret = opts?.secret !== undefined;
+    if (hasPermission === hasSecret) {
+      fail(`route ${label}: give exactly one of { permission } (people who are signed in) or { secret } (another system with a secret)`);
+      return;
     }
     if (typeof handler !== 'function') fail(`route ${label}: the handler must be a function`);
     // /items/:id and /items/:itemId match the same requests.
     const key = `${method} ${normalised.replace(/:\w+/g, ':')}`;
     if (seen.has(key)) fail(`route ${label} is registered twice`);
     seen.add(key);
-    routes.push({ method, path: normalised, permission, handler });
+    if (hasSecret) {
+      const secret = opts.secret;
+      if (!secretIds.has(secret as string)) fail(`route ${label}: secret "${String(secret)}" is not one of the module's secrets`);
+      routes.push({ method, path: normalised, secret: secret as string, handler: handler as SecretRouteHandler });
+    } else {
+      const permission = opts.permission;
+      if (permission !== SIGNED_IN && !declared.has(permission as string)) {
+        fail(`route ${label}: permission "${String(permission)}" is not declared by the module (or use "${SIGNED_IN}")`);
+      }
+      routes.push({ method, path: normalised, permission: permission as string, handler: handler as ModuleHandler });
+    }
   };
   const router = Object.fromEntries(METHODS.map((m) => [m, add(m)])) as unknown as ModuleRouter;
   if (typeof module.routes !== 'function') fail('routes must be a function');
@@ -305,14 +372,20 @@ function checkModule(module: HousekeyModule, problems: string[]): ModuleRoute[] 
       fail(`routes() threw: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  if (module.remote !== undefined) checkRemote(module, fail, declared, secretIds, routes.length);
+  if (module.remote !== undefined) {
+    checkRemote(module, fail, declared, secretIds, routes.length);
+    if (module.jobs !== undefined) fail('a remote module has no jobs: its service runs its own schedule');
+    if ((module.secrets ?? []).some((secret) => secret?.optional === true)) fail('a remote module\'s target secret can\'t be optional');
+  }
   checkLive(module, fail, declared);
+  checkJobs(module, fail);
   return routes;
 }
 
 /**
  * Checks every module once, at startup: ids, reserved ids, permission ids and prefixes, secret ids,
- * migration ids and SQL, the permission of every route, live topics, and a remote module's target and options. Throws a `ModuleError` that lists all problems.
+ * migration ids and SQL, the permission or secret of every route, live topics, jobs, and a remote
+ * module's target and options. Throws a `ModuleError` that lists all problems.
  */
 export function validateModules(modules: readonly HousekeyModule[]): RegisteredModule[] {
   const problems: string[] = [];
@@ -337,42 +410,91 @@ export function moduleMigrations(registered: readonly RegisteredModule[]): Migra
   return registered.flatMap(({ module }) => module.migrations.map((m) => ({ id: `${module.id}/${m.id}`, sql: m.sql })));
 }
 
+/** The shortest value a secret that guards a route may have; a shorter one counts as not set. */
+export const SECRET_ROUTE_MIN_LENGTH = 32;
+
 /** Each module's own secrets, read once; a module never gets the environment itself. */
 export interface ModuleSecrets {
   /** By module id: the declared secrets that are set, frozen. */
   values: ReadonlyMap<string, Readonly<Record<string, string>>>;
-  /** By module id: the declared secrets that are not set. Such a module answers 503. */
+  /** By module id: the required secrets that are not set. Such a module answers 503 and runs no jobs. */
   missing: ReadonlyMap<string, readonly string[]>;
+  /** By module id: the optional secrets that are not set; only the routes they guard answer 503. */
+  optionalMissing: ReadonlyMap<string, readonly string[]>;
+  /** By module id: secrets that guard a route and were given a value too short to count. */
+  tooShort: ReadonlyMap<string, readonly string[]>;
+  /** By module id: the secrets that guard one of its routes. */
+  guarded: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /**
  * Copies each module's declared secrets from `source` into a frozen object of its own. An empty or
  * whitespace-only value counts as not set (an empty deploy-form field or Compose variable gives an
- * empty string); any other value is kept exactly as given.
+ * empty string). A secret that guards a route is trimmed (a bearer value arrives trimmed) and
+ * counts as not set under 32 characters; any other value is kept exactly as given.
  */
 export function readModuleSecrets(registered: readonly RegisteredModule[], source: SecretSource | undefined): ModuleSecrets {
   const values = new Map<string, Readonly<Record<string, string>>>();
   const missing = new Map<string, readonly string[]>();
-  for (const { module } of registered) {
+  const optionalMissing = new Map<string, readonly string[]>();
+  const tooShort = new Map<string, readonly string[]>();
+  const guarded = new Map<string, ReadonlySet<string>>();
+  for (const { module, routes } of registered) {
+    const guards = new Set(routes.flatMap((route) => ('secret' in route ? [route.secret] : [])));
     const own: Record<string, string> = {};
     const unset: string[] = [];
-    for (const { id } of module.secrets ?? []) {
-      const value = source?.(id);
-      if (typeof value === 'string' && value.trim() !== '') own[id] = value;
-      else unset.push(id);
+    const unsetOptional: string[] = [];
+    const short: string[] = [];
+    for (const { id, optional } of module.secrets ?? []) {
+      const raw = source?.(id);
+      const value = typeof raw === 'string' && guards.has(id) ? raw.trim() : raw;
+      const given = typeof value === 'string' && value.trim() !== '';
+      if (given && guards.has(id) && value.length < SECRET_ROUTE_MIN_LENGTH) short.push(id);
+      else if (given) {
+        own[id] = value;
+        continue;
+      }
+      (optional === true ? unsetOptional : unset).push(id);
     }
     values.set(module.id, Object.freeze(own));
+    guarded.set(module.id, guards);
     if (unset.length > 0) missing.set(module.id, unset);
+    if (unsetOptional.length > 0) optionalMissing.set(module.id, unsetOptional);
+    if (short.length > 0) tooShort.set(module.id, short);
   }
-  return { values, missing };
+  return { values, missing, optionalMissing, tooShort, guarded };
 }
 
-/** Logs one line per module with a missing secret, naming the ids, never a value. */
+/** Logs one line per module with a missing or too short secret, naming the ids, never a value. */
 export function logMissingSecrets(secrets: ModuleSecrets): void {
-  for (const [id, unset] of secrets.missing) {
+  const notGiven = (id: string, ids: readonly string[]) => ids.filter((secret) => !secrets.tooShort.get(id)?.includes(secret));
+  for (const [id, short] of secrets.tooShort) {
+    for (const secret of short) {
+      console.error(
+        `housekey: module "${id}": secret ${secret} is shorter than ${SECRET_ROUTE_MIN_LENGTH} characters, so it counts as not set; it guards routes other systems call, so use a long random value (for example the output of \`openssl rand -hex 32\`)`,
+      );
+    }
+  }
+  for (const [id, all] of secrets.missing) {
+    const unset = notGiven(id, all);
+    if (unset.length === 0) {
+      console.error(`housekey: module "${id}" is not configured until the secrets above are long enough, so its routes answer 503 module_unconfigured`);
+      continue;
+    }
     const one = unset.length === 1;
     console.error(
       `housekey: module "${id}" is not configured: ${one ? 'secret' : 'secrets'} ${unset.join(', ')} ${one ? 'is' : 'are'} not set (or empty), so its routes answer 503 module_unconfigured; set ${one ? 'it as a Worker secret or environment variable' : 'them as Worker secrets or environment variables'} and restart or redeploy (the admin section lists them under Roles)`,
+    );
+  }
+  for (const [id, all] of secrets.optionalMissing) {
+    const unset = notGiven(id, all);
+    if (unset.length === 0) continue;
+    const one = unset.length === 1;
+    const guards = unset.some((secret) => secrets.guarded.get(id)?.has(secret));
+    console.log(
+      `housekey: module "${id}": optional ${one ? 'secret' : 'secrets'} ${unset.join(', ')} ${one ? 'is' : 'are'} not set, so ${
+        guards ? `the routes ${one ? 'it guards' : 'they guard'} answer 503 module_unconfigured; the module's other routes work` : `the module works without ${one ? 'it' : 'them'}`
+      }`,
     );
   }
 }
@@ -412,14 +534,15 @@ export interface ModuleSummary {
   id: string;
   name: string;
   permissions: { id: string; label: string; description: string }[];
-  /** The declared secrets and whether each is set; never a value. */
-  secrets: { id: string; description: string; set: boolean }[];
+  /** The declared secrets and whether each is set (`tooShort`: given, but too short to count); never a value. */
+  secrets: { id: string; description: string; set: boolean; optional: boolean; tooShort: boolean }[];
 }
 
 /** Modules, their declared permissions and whether their secrets are set, in the instance locale, for the admin section. */
 export function describeModules(registered: readonly RegisteredModule[], locale: string, secrets: ModuleSecrets): ModuleSummary[] {
   return registered.map(({ module }) => {
-    const unset = secrets.missing.get(module.id) ?? [];
+    const own = secrets.values.get(module.id) ?? {};
+    const short = secrets.tooShort.get(module.id) ?? [];
     return {
       id: module.id,
       name: module.name === undefined ? module.id : localText(module.name, locale),
@@ -428,7 +551,13 @@ export function describeModules(registered: readonly RegisteredModule[], locale:
         label: p.label === undefined ? p.id : localText(p.label, locale),
         description: localText(p.description, locale),
       })),
-      secrets: (module.secrets ?? []).map((s) => ({ id: s.id, description: localText(s.description, locale), set: !unset.includes(s.id) })),
+      secrets: (module.secrets ?? []).map((s) => ({
+        id: s.id,
+        description: localText(s.description, locale),
+        set: Object.hasOwn(own, s.id),
+        optional: s.optional === true,
+        tooShort: short.includes(s.id),
+      })),
     };
   });
 }
@@ -437,68 +566,163 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
 }
 
+/** Wrong bearer values per client address and secret before the routes it guards answer 429, and the window they are counted in. */
+export const SECRET_ROUTE_FAILURE_LIMIT = 10;
+export const SECRET_ROUTE_FAILURE_WINDOW_MS = 10 * 60_000;
+
+function bearerValue(request: Request): string | null {
+  const match = /^Bearer +(.+)$/i.exec(request.headers.get('Authorization') ?? '');
+  return match ? match[1]! : null;
+}
+
+/** Logs a module's error with its secret values replaced. */
+export function moduleRedactor(own: Readonly<Record<string, string>>): (err: unknown) => unknown {
+  const values = secretRedactions(own);
+  return (err) => redact(loggable(err), values);
+}
+
 /**
- * Mounts module routes at `/api/<id>`. Each route first resolves the session and checks its
- * permission against the person the request acts for (401 or 403 before the handler runs), then
- * answers 503 `module_unconfigured` while one of the module's secrets is not set; in that order,
- * only people who may use the module learn that it isn't configured.
+ * Whether a request is for a module route guarded by a secret. Such a request carries no cookie the
+ * browser added on its own, so the framework skips the Origin check and the view-as rule for it.
+ * Routes are matched in registration order, as the app itself matches them.
+ */
+export function secretRouteMatcher(registered: readonly RegisteredModule[]): (request: Request) => Promise<boolean> {
+  if (!registered.some(({ routes }) => routes.some((route) => 'secret' in route))) return async () => false;
+  const router = new Hono();
+  for (const { module, routes } of registered) {
+    for (const route of routes) {
+      const base = `/api/${module.id}${route.path}`;
+      const status = 'secret' in route ? 200 : 204;
+      router.on(route.method.toUpperCase(), [base, `${base}/`], () => new Response(null, { status }));
+    }
+  }
+  const methods = new Set(['GET', 'HEAD', ...METHODS.map((m) => m.toUpperCase())]);
+  return async (request) => {
+    // Other methods (TRACE, CONNECT, …) never reach a module route, and some can't even make a Request.
+    if (!methods.has(request.method.toUpperCase())) return false;
+    return (await router.fetch(new Request(request.url, { method: request.method }))).status === 200;
+  };
+}
+
+/**
+ * Mounts module routes at `/api/<id>`. A route for signed-in people first resolves the session and
+ * checks its permission against the person the request acts for (401 or 403 before the handler
+ * runs), then answers 503 `module_unconfigured` while one of the module's secrets is not set; in that
+ * order, only people who may use the module learn that it isn't configured. A route guarded by a
+ * secret answers 503 while that secret (or a required one) is not set, 429 once its client address
+ * sent 10 wrong values for that secret in 10 minutes (even for the right value, until the window
+ * ends), and 401 for a missing or wrong bearer value (only a wrong one counts); it never reads the
+ * session cookie.
  * Trailing slashes don't matter; HEAD is answered by the GET handler; the Origin check and the
  * view-as read-only rule already ran in the framework middleware. An error a handler throws is
  * answered with 500 `internal` and logged with the module's secret values replaced.
  */
 export function registerModuleRoutes(app: HousekeyApp, deps: CoreDeps, registered: readonly RegisteredModule[], secrets: ModuleSecrets): void {
+  const { svc } = deps;
   for (const { module, routes } of registered) {
     const ownSecrets: Readonly<Record<string, string>> = secrets.values.get(module.id) ?? Object.freeze({});
     const unconfigured = secrets.missing.has(module.id);
     const redactions = secretRedactions(ownSecrets);
+    const requestContext = (c: Context<HkEnv>, readOnly: boolean): SecretRouteContext => {
+      const request = c.req.raw;
+      return {
+        request,
+        url: new URL(request.url),
+        params: c.req.param() as Record<string, string>,
+        db: svc.db,
+        secrets: ownSecrets,
+        clientIp: c.env.platform.clientIp,
+        publish: livePublisher(module, c.env.platform.live, (promise) => c.env.platform.waitUntil(promise), readOnly),
+        waitUntil: (promise) =>
+          c.env.platform.waitUntil(
+            redactions.length === 0
+              ? promise
+              : promise.catch((err: unknown) => console.error(`housekey: module ${module.id}: background task failed`, redact(loggable(err), redactions))),
+          ),
+        readJson: <T>(opts: { maxBytes?: number } = {}) => {
+          const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BODY_BYTES;
+          if (!Number.isInteger(maxBytes) || maxBytes <= 0) throw new TypeError('maxBytes must be a positive integer');
+          return readJsonBody<T>(request, maxBytes);
+        },
+        json: jsonResponse,
+        error: (status, code, message, options) => jsonError(status, code, message, {}, options?.reason),
+      };
+    };
+    const answer = async (route: ModuleRoute, run: () => Response | Promise<Response>): Promise<Response> => {
+      let response: Response;
+      try {
+        response = await run();
+      } catch (err) {
+        // Framework errors keep their status (readJson's 400, 413 and 415) and carry framework-written messages.
+        if (err instanceof HkHttpError || err instanceof ValidationError || err instanceof SingleAdminError) throw err;
+        console.error(`housekey: module ${module.id}: ${route.method.toUpperCase()} ${route.path || '/'} failed`, redact(loggable(err), redactions));
+        return errorResponse('internal');
+      }
+      if (!(response instanceof Response)) {
+        throw new Error(`module ${module.id}: ${route.method.toUpperCase()} ${route.path || '/'} did not return a Response`);
+      }
+      return response;
+    };
     for (const route of routes) {
       const base = `/api/${module.id}${route.path}`;
-      const handler = async (c: Context<HkEnv>) => {
-        const result = await deps.auth(c);
-        if (result.status === 'none') return errorResponse('unauthenticated');
-        if (result.status === 'revoked') return errorResponse('revoked');
-        const viewed = viewedPerson(result);
-        if (route.permission !== SIGNED_IN && !viewed.permissions.includes(route.permission)) return errorResponse('forbidden');
-        if (unconfigured) return errorResponse('module_unconfigured');
-        const request = c.req.raw;
-        const ctx: ModuleContext = {
-          request,
-          url: new URL(request.url),
-          params: c.req.param() as Record<string, string>,
-          person: { id: viewed.person.id, name: viewed.person.name, permissions: [...viewed.permissions], settings: viewed.person.settings },
-          viewAs: result.readOnly,
-          db: deps.svc.db,
-          secrets: ownSecrets,
-          clientIp: c.env.platform.clientIp,
-          publish: livePublisher(module, c.env.platform.live, (promise) => c.env.platform.waitUntil(promise), result.readOnly),
-          waitUntil: (promise) =>
-            c.env.platform.waitUntil(
-              redactions.length === 0
-                ? promise
-                : promise.catch((err: unknown) => console.error(`housekey: module ${module.id}: background task failed`, redact(loggable(err), redactions))),
-            ),
-          readJson: <T>(opts: { maxBytes?: number } = {}) => {
-            const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BODY_BYTES;
-            if (!Number.isInteger(maxBytes) || maxBytes <= 0) throw new TypeError('maxBytes must be a positive integer');
-            return readJsonBody<T>(request, maxBytes);
-          },
-          json: jsonResponse,
-          error: (status, code, message, options) => jsonError(status, code, message, {}, options?.reason),
+      let handler: (c: Context<HkEnv>) => Promise<Response>;
+      if ('secret' in route) {
+        const expected = ownSecrets[route.secret];
+        const where = `${route.method.toUpperCase()} ${base}`;
+        let lastRefusalLog = Number.NEGATIVE_INFINITY;
+        const refuse = (reason: string): Response => {
+          const now = svc.clock();
+          if (now - lastRefusalLog >= 60_000) {
+            lastRefusalLog = now;
+            console.warn(`housekey: module "${module.id}": ${where} refused: ${reason} (logged at most once a minute)`);
+          }
+          return errorResponse('unauthenticated', 'Send the secret as Authorization: Bearer <value>', { 'WWW-Authenticate': 'Bearer' });
         };
-        let response: Response;
-        try {
-          response = await route.handler(ctx);
-        } catch (err) {
-          // Framework errors keep their status (readJson's 400, 413 and 415) and carry framework-written messages.
-          if (err instanceof HkHttpError || err instanceof ValidationError || err instanceof SingleAdminError) throw err;
-          console.error(`housekey: module ${module.id}: ${route.method.toUpperCase()} ${route.path || '/'} failed`, redact(loggable(err), redactions));
-          return errorResponse('internal');
-        }
-        if (!(response instanceof Response)) {
-          throw new Error(`module ${module.id}: ${route.method.toUpperCase()} ${route.path || '/'} did not return a Response`);
-        }
-        return response;
-      };
+        const locked = (retryAfter: number): Response =>
+          errorResponse('rate_limited', 'Too many wrong values from this address; try again after Retry-After seconds', {
+            'Retry-After': String(retryAfter),
+          });
+        handler = async (c) => {
+          if (unconfigured || expected === undefined) return errorResponse('module_unconfigured');
+          const presented = bearerValue(c.req.raw);
+          // A request without a bearer value is no guess at the secret, so it doesn't count toward the lockout.
+          if (presented === null) return refuse('no Authorization: Bearer header');
+          const bucket = (await deps.key.hmacHex(`ip:${ipBucket(c.env.platform.clientIp)}`)).slice(0, 32);
+          const key = `secret-route:${module.id}/${route.secret}:${bucket}`;
+          const failures = (await readRates(svc, [key], SECRET_ROUTE_FAILURE_WINDOW_MS)).get(key);
+          if (failures && failures.count >= SECRET_ROUTE_FAILURE_LIMIT) {
+            return locked(retryAfterSeconds(svc, failures.windowStart, SECRET_ROUTE_FAILURE_WINDOW_MS));
+          }
+          if (!(await secretsEqual(presented, expected))) {
+            const claim = await claimRate(svc, key, SECRET_ROUTE_FAILURE_LIMIT, SECRET_ROUTE_FAILURE_WINDOW_MS);
+            if (!claim.ok) return locked(claim.retryAfter);
+            if (claim.count === SECRET_ROUTE_FAILURE_LIMIT) {
+              const until = new Date(claim.windowStart + SECRET_ROUTE_FAILURE_WINDOW_MS).toISOString();
+              console.warn(
+                `housekey: module "${module.id}": an address sent ${SECRET_ROUTE_FAILURE_LIMIT} wrong values for secret ${route.secret}, so the routes it guards refuse that address until ${until}, even with the right value; a caller still sending an old value is the usual cause`,
+              );
+            }
+            return refuse('wrong value');
+          }
+          const ctx = requestContext(c, false);
+          return answer(route, () => route.handler(ctx));
+        };
+      } else {
+        handler = async (c) => {
+          const result = await deps.auth(c);
+          if (result.status === 'none') return errorResponse('unauthenticated');
+          if (result.status === 'revoked') return errorResponse('revoked');
+          const viewed = viewedPerson(result);
+          if (route.permission !== SIGNED_IN && !viewed.permissions.includes(route.permission)) return errorResponse('forbidden');
+          if (unconfigured) return errorResponse('module_unconfigured');
+          const ctx: ModuleContext = {
+            ...requestContext(c, result.readOnly),
+            person: { id: viewed.person.id, name: viewed.person.name, permissions: [...viewed.permissions], settings: viewed.person.settings },
+            viewAs: result.readOnly,
+          };
+          return answer(route, () => route.handler(ctx));
+        };
+      }
       app.on(route.method.toUpperCase(), [base, `${base}/`], handler);
     }
   }

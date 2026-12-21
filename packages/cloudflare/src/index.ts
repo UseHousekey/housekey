@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createHousekey, validateModules, type HkDb, type HousekeyApp, type HousekeyOptions, type ServiceFetcher } from '@housekey/core';
-import { createLiveHub, schema, type LiveHub, type LiveIdentity, type LiveMessage, type LivePlatform, type LiveSocket } from '@housekey/core/internal';
+import { createLiveHub, runScheduled, schema, type LiveHub, type LiveIdentity, type LiveMessage, type LivePlatform, type LiveSocket } from '@housekey/core/internal';
 import { d1Drizzle as drizzle } from '@housekey/core/drivers';
 
 /** The bindings and variables the Worker reads (see `wrangler.jsonc`). */
@@ -9,6 +9,8 @@ export interface CloudflareEnv {
   ASSETS: Fetcher;
   LOCALE?: string;
   SETUP_CODE?: string;
+  /** An IANA time zone such as `Europe/Amsterdam` for daily jobs, instead of the one stored at setup. */
+  TIMEZONE?: string;
   /** The `HousekeyLive` Durable Object; without it live updates are off. */
   HK_LIVE?: DurableObjectNamespace<HousekeyLive>;
 }
@@ -76,15 +78,45 @@ function serviceBinding(env: CloudflareEnv, name: string): ServiceFetcher | unde
  * at startup. The core instance is built lazily on the first request of an isolate (the core then
  * runs pending migrations itself), with module secrets and the service bindings of remote modules read
  * from the Worker's environment (both are fixed per deployment). Plain HTTP is redirected to HTTPS first. Per request it passes the
- * client IP from `CF-Connecting-IP` and `ctx.waitUntil`.
+ * client IP from `CF-Connecting-IP` and `ctx.waitUntil`. Its `scheduled` handler is the tick of module jobs:
+ * `"triggers": { "crons": ["* * * * *"] }` in `wrangler.jsonc` calls it once a minute, and it returns
+ * at once when no module has a job.
  */
 export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler<CloudflareEnv> {
   validateModules(options.modules ?? []);
+  const anyJobs = (options.modules ?? []).some((module) => (module.jobs?.length ?? 0) > 0);
   recorded = options;
   let app: HousekeyApp | null = null;
   let live: LivePlatform | undefined;
+  const instance = (env: CloudflareEnv): HousekeyApp => {
+    if (!app) live = livePlatform(env);
+    app ??= createHousekey({
+      ...options,
+      db: d1Db(env.DB),
+      assets: { fetch: (req) => env.ASSETS.fetch(req) },
+      config: {
+        locale: env.LOCALE,
+        setupCode: env.SETUP_CODE,
+        secrets: (id) => stringVar(env, id),
+        services: (name) => serviceBinding(env, name),
+        timeZone: stringVar(env, 'TIMEZONE'),
+      },
+    });
+    return app;
+  };
 
   return {
+    scheduled(controller, env, ctx) {
+      // The cron fires every minute on every deploy; without jobs, don't spend CPU building the core.
+      if (!anyJobs) return;
+      const app = instance(env);
+      const tick = runScheduled(app, {
+        waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise),
+        now: controller.scheduledTime,
+        ...(live ? { live } : {}),
+      });
+      ctx.waitUntil(tick.catch((err: unknown) => console.error('housekey: scheduled jobs failed', err)));
+    },
     async fetch(request, env, ctx) {
       const insecure = plainHttpResponse(request);
       if (insecure) return insecure;
@@ -93,18 +125,7 @@ export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler
         headers.delete(LIVE_IDENTITY_HEADER);
         request = new Request(request, { headers });
       }
-      if (!app) live = livePlatform(env);
-      app ??= createHousekey({
-        ...options,
-        db: d1Db(env.DB),
-        assets: { fetch: (req) => env.ASSETS.fetch(req) },
-        config: {
-          locale: env.LOCALE,
-          setupCode: env.SETUP_CODE,
-          secrets: (id) => stringVar(env, id),
-          services: (name) => serviceBinding(env, name),
-        },
-      });
+      const app = instance(env);
       return app.fetch(request, {
         platform: {
           clientIp: request.headers.get('CF-Connecting-IP'),

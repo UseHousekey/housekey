@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { announceSetup } from '@housekey/core';
-import { ADMIN_PAGE_HEADER, hkAudit, hkInvite, hkPairCode, hkPasskey, hkPerson, hkRate, hkSession, hkSetup, invites, SETUP_CODE_MIN_LENGTH } from '@housekey/core/internal';
+import { ADMIN_PAGE_HEADER, hkAudit, hkInvite, hkMeta, hkPairCode, hkPasskey, hkPerson, hkRate, hkSession, hkSetup, invites, SETUP_CODE_MIN_LENGTH, TIME_ZONE_META } from '@housekey/core/internal';
 import { adminApi, adminHeaders, adminPageNonceFor, makeAdmin, postJson } from '../../testing/src/admin';
 import { cookieHeader, makeCore, ORIGIN, sessionTokenFrom, type TestCore } from '../../testing/src/helpers';
 import { softPasskey, type SoftPasskey } from '../../testing/src/webauthn';
@@ -44,8 +44,8 @@ async function runSetup(core: TestCore, code: string, passkey: SoftPasskey, name
     challengeId,
     options,
     complete: () => postJson(core, '/api/setup/complete', { code, name, challengeId, passkeyName: 'Phone', response: null }, headers),
-    finish: async () =>
-      postJson(core, '/api/setup/complete', { code, name, challengeId, passkeyName: 'Phone', response: await passkey.register(options) }, headers),
+    finish: async (extra: Record<string, unknown> = {}) =>
+      postJson(core, '/api/setup/complete', { code, name, challengeId, passkeyName: 'Phone', response: await passkey.register(options), ...extra }, headers),
   };
 }
 
@@ -319,6 +319,45 @@ describe('setup completion', () => {
     expect(bad.status).toBe(400);
     expect((await setup.finish()).status).toBe(400);
     expect(await people(core)).toEqual([]);
+  });
+
+  it('stores the time zone the admin\'s browser reports, and the admin state shows it and where it comes from', async () => {
+    const core = await makeCore({ setupComplete: false, setupCode: CONFIGURED });
+    const res = await (await runSetup(core, CONFIGURED, await softPasskey(ORIGIN))).finish({ timeZone: 'Europe/Amsterdam' });
+    expect(res.status).toBe(200);
+    const stored = await core.db.orm.select().from(hkMeta).where(eq(hkMeta.key, TIME_ZONE_META));
+    expect(stored).toEqual([{ key: TIME_ZONE_META, value: 'Europe/Amsterdam' }]);
+    const token = sessionTokenFrom(res);
+    const { stepupToken } = (await res.json()) as { stepupToken: string };
+    const headers = { ...cookieHeader(token), 'X-HK-Stepup': stepupToken, [ADMIN_PAGE_HEADER]: await adminPageNonceFor(core, token) };
+    const state = (await (await core.request('/api/admin/state', { headers })).json()) as { timeZone: unknown };
+    expect(state.timeZone).toEqual({ zone: 'Europe/Amsterdam', source: 'setup' });
+  });
+
+  it('completes setup with its session cookie when storing the time zone fails, and logs it', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const core = await makeCore({ setupComplete: false, setupCode: CONFIGURED });
+    const setup = await runSetup(core, CONFIGURED, await softPasskey(ORIGIN));
+    const run = core.db.orm.run.bind(core.db.orm);
+    const text = (query: unknown) =>
+      ((query as { queryChunks?: unknown[] }).queryChunks ?? []).map((chunk) => String((chunk as { value?: unknown } | null)?.value ?? '')).join('');
+    vi.spyOn(core.db.orm, 'run').mockImplementation(((query: Parameters<typeof run>[0]) =>
+      text(query).includes('DO UPDATE SET value = excluded.value') ? Promise.reject(new Error('D1 hiccup')) : run(query)) as typeof run);
+    const res = await setup.finish({ timeZone: 'Europe/Amsterdam' });
+    expect(res.status).toBe(200);
+    expect(sessionTokenFrom(res)).toBeTruthy();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('storing the time zone from setup failed'), expect.anything());
+  });
+
+  it('completes setup but stores nothing for a time zone that is not a real one', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const timeZone of ['Mars/Olympus_Mons', 'Europe/Amsterdam; DROP TABLE', 42, '']) {
+      const core = await makeCore({ setupComplete: false, setupCode: CONFIGURED });
+      const res = await (await runSetup(core, CONFIGURED, await softPasskey(ORIGIN))).finish({ timeZone });
+      expect(res.status).toBe(200);
+      expect(await core.db.orm.select().from(hkMeta).where(eq(hkMeta.key, TIME_ZONE_META))).toEqual([]);
+    }
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('setup reported a time zone this runtime does not know'));
   });
 
   it('answers 400 invalid_body for a missing name', async () => {

@@ -4,11 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { createAdaptorServer, type HttpBindings } from '@hono/node-server';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { announceSetup, createHousekey, ModuleError, validateModules, type HousekeyOptions } from '@housekey/core';
-import { createLiveHub, LIVE_CLOSE, LIVE_PATH, type LiveIdentity, type LivePlatform, type LiveSocket, type Platform } from '@housekey/core/internal';
+import { createLiveHub, hasJobs, LIVE_CLOSE, LIVE_PATH, runScheduled, type LiveIdentity, type LivePlatform, type LiveSocket, type Platform } from '@housekey/core/internal';
 import { staticAssets } from './assets.js';
 import { clientIp, normalizeIp } from './client-ip.js';
 import { ConfigError, readConfig, type NodeConfig, type NodeEnv } from './config.js';
 import { openDatabase, sqliteDb } from './db.js';
+import { startMinuteTicker, type MinuteTicker } from './ticker.js';
 
 /** Core options other than the ones the adapter builds from the environment; passed through as is. */
 export interface CreateNodeServerOptions extends Omit<HousekeyOptions, 'db' | 'assets' | 'config'> {
@@ -29,8 +30,9 @@ export interface NodeServer {
   listen(): Promise<AddressInfo>;
   /**
    * Stops accepting connections, lets requests in flight finish (open connections are cut after
-   * `drainMs`), waits for requests still running and work handed to `waitUntil` for at most one
-   * more second, then closes the database. Safe to call twice.
+   * `drainMs`), aborts the `signal` of running module jobs, waits for requests and jobs still
+   * running and work handed to `waitUntil` for at most one more second, then closes the database.
+   * Safe to call twice.
    */
   close(options?: { drainMs?: number }): Promise<void>;
 }
@@ -107,7 +109,7 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
     ...coreOptions,
     db,
     assets,
-    config: { locale: config.locale, setupCode: config.setupCode, setupCodeSource: 'server-output', secrets },
+    config: { locale: config.locale, setupCode: config.setupCode, setupCodeSource: 'server-output', secrets, timeZone: config.timeZone },
   });
 
   if (!config.insecureLocal && !config.trustedProxies) {
@@ -144,6 +146,12 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
   });
   // A request that isn't an upgrade but asks for one (an Upgrade header without Connection: upgrade).
   const sharedLive = live(async () => new Response(null, { status: 400 }));
+
+  const jobsStopped = new AbortController();
+  let ticker: MinuteTicker | null = null;
+  function tickJobs(): void {
+    track(runScheduled(app, { live: sharedLive, waitUntil, signal: jobsStopped.signal, longLived: true }), (error) => console.error('housekey: scheduled jobs failed', error));
+  }
 
   let origin = config.publicOrigin;
   let server: Server | null = null;
@@ -254,6 +262,8 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
   async function shutdown(drainMs: number): Promise<void> {
     const deadline = Date.now() + drainMs + SETTLE_MS;
     if (liveTimer) clearInterval(liveTimer);
+    ticker?.stop();
+    jobsStopped.abort();
     hub.close(LIVE_CLOSE.goingAway);
     // Sockets that don't finish the closing handshake would keep the server from closing.
     const cut = setTimeout(() => {
@@ -307,6 +317,7 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
       s.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => void upgrade(req, socket, head));
       liveTimer ??= setInterval(liveHousekeeping, LIVE_PING_MS);
       liveTimer.unref();
+      if (hasJobs(app)) ticker ??= startMinuteTicker(tickJobs);
       return new Promise((resolve, reject) => {
         const failed = (error: Error) => {
           server = null;

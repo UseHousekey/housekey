@@ -1,5 +1,7 @@
 export { adminApi, makeAdmin, type TestAdmin } from './admin.js';
 export {
+  bearerHeader,
+  callSecretRoute,
   cookieHeader,
   joinAs,
   makeCore,
@@ -13,4 +15,6 @@ export {
   type TestClock,
   type TestCore,
   type TestPerson,
+  type SecretRouteRequest,
+  type TestJobs,
 } from './helpers.js';

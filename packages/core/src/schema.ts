@@ -172,6 +172,18 @@ export const hkSetup = sqliteTable('hk_setup', {
   configuredRetiredAt: integer('configured_retired_at'),
 });
 
+/** One row per scheduled job of a module: when it last started and until when its current run holds it. */
+export const hkJob = sqliteTable(
+  'hk_job',
+  {
+    module: text('module').notNull(),
+    job: text('job').notNull(),
+    lastRun: integer('last_run'),
+    runningUntil: integer('running_until'),
+  },
+  (t) => [primaryKey({ columns: [t.module, t.job] })],
+);
+
 export const schema = {
   hkMeta,
   hkPerson,
@@ -186,6 +198,7 @@ export const schema = {
   hkRate,
   hkAudit,
   hkSetup,
+  hkJob,
 };
 
 export type HkSchema = typeof schema;

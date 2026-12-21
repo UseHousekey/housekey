@@ -1,18 +1,25 @@
 import {
+  canonicalTimeZone,
   createHousekey,
   createLiveHub,
-  LIVE_PATH,
   defaultRandom,
   hkSetup,
+  instanceTimeZone,
   invites,
+  LIVE_PATH,
+  livePublisher,
   migrate,
   people,
+  readModuleSecrets,
   roles,
+  runScheduled,
   SESSION_COOKIE,
+  validateModules,
   type HkDb,
   type HousekeyAppEntry,
   type HousekeyApp,
   type HousekeyModule,
+  type JobContext,
   type LiveHub,
   type LiveIdentity,
   type LivePlatform,
@@ -98,6 +105,23 @@ export interface TestCore {
   published: PublishedEvent[];
   /** Live updates of the instance: connect as a person, subscribe and read what arrives. */
   live: TestLive;
+  /** Module jobs: run the instance's tick, or one job right away. */
+  jobs: TestJobs;
+}
+
+export interface TestJobs {
+  /**
+   * Runs the tick the platform runs once a minute, at `core.clock`'s time: every due job runs, as in
+   * production (claims, `every` and `at` in the instance time zone). Resolves with the
+   * `<module>/<job>` names that ran, once they finished. Move the clock with `core.clock.advance(ms)`.
+   */
+  tick(options?: { signal?: AbortSignal }): Promise<string[]>;
+  /**
+   * Runs one job now, whether or not it is due, with the context the scheduler gives it (`now` is
+   * `core.clock`'s time). Its `publish` calls land in `core.published`. Rejects with what the job threw,
+   * or before running when a required secret of the module is not set (the instance would skip the job).
+   */
+  run(moduleId: string, jobId: string, options?: { signal?: AbortSignal }): Promise<void>;
 }
 
 /** An event published from a route, with `data` parsed back from JSON. */
@@ -165,6 +189,8 @@ export interface MakeCoreOptions {
   shared?: Pick<TestCore, 'svc' | 'clock'>;
   /** False models a platform without live updates (Cloudflare without its binding). */
   live?: boolean;
+  /** The `TIMEZONE` variable; without it daily jobs use the zone stored at setup (none by default: UTC). */
+  timeZone?: string;
 }
 
 /**
@@ -177,6 +203,7 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
   const svc = options.shared?.svc ?? serviceContext(await migratedDb(), clock);
   const db = svc.db;
   if (!options.shared && options.setupComplete !== false) await completeSetup(svc);
+  const secretSource = (id: string) => (options.secrets && Object.hasOwn(options.secrets, id) ? options.secrets[id] : undefined);
   const app = createHousekey({
     db,
     clock,
@@ -190,8 +217,9 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
       locale: options.locale ?? 'en',
       setupCode: options.setupCode,
       setupCodeSource: options.setupCodeSource,
-      secrets: (id) => (options.secrets && Object.hasOwn(options.secrets, id) ? options.secrets[id] : undefined),
+      secrets: secretSource,
       ...(options.services ? { services: (name: string) => (Object.hasOwn(options.services!, name) ? options.services![name] : undefined) } : {}),
+      ...(options.timeZone !== undefined ? { timeZone: options.timeZone } : {}),
     },
     ...(options.fetch ? { fetch: options.fetch } : {}),
     apps: options.apps ?? [],
@@ -203,7 +231,7 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
     clock,
     resetMarginMs: 0,
     ...(clockTimers.has(clock) ? { timers: clockTimers.get(clock)! } : {}),
-    secrets: (id) => (options.secrets && Object.hasOwn(options.secrets, id) ? options.secrets[id] : undefined),
+    secrets: secretSource,
   });
   const published: PublishedEvent[] = [];
   const livePlatform = (accept: LivePlatform['accept']): LivePlatform | undefined =>
@@ -217,7 +245,7 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
           reset: async () => hub.reset(),
         };
   const refuse: LivePlatform['accept'] = async () => new Response(null, { status: 400 });
-  const send = async (path: string, init: RequestInit | undefined, clientIp: string | null | undefined, accept: LivePlatform['accept']): Promise<Response> => {
+  const recordingLive = (accept: LivePlatform['accept']): LivePlatform | undefined => {
     const live = livePlatform(accept);
     if (live) {
       const publish = live.publish;
@@ -226,6 +254,10 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
         return publish(message);
       };
     }
+    return live;
+  };
+  const send = async (path: string, init: RequestInit | undefined, clientIp: string | null | undefined, accept: LivePlatform['accept']): Promise<Response> => {
+    const live = recordingLive(accept);
     return app.fetch(new Request(ORIGIN + path, init), {
       platform: { clientIp: clientIp === undefined ? '203.0.113.7' : clientIp, waitUntil: () => {}, ...(live ? { live } : {}) },
     });
@@ -256,7 +288,74 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
       reset: () => hub.reset(),
       close: () => hub.close(),
     },
+    jobs: {
+      async tick(tickOptions = {}) {
+        const live = recordingLive(refuse);
+        const pending: Promise<unknown>[] = [];
+        const ran = await runScheduled(app, {
+          waitUntil: (promise) => pending.push(promise),
+          ...(live ? { live } : {}),
+          ...(tickOptions.signal ? { signal: tickOptions.signal } : {}),
+        });
+        await Promise.allSettled(pending);
+        return ran;
+      },
+      async run(moduleId, jobId, runOptions = {}) {
+        const registered = validateModules(options.modules ?? []);
+        const module = registered.find((r) => r.module.id === moduleId)?.module;
+        const job = module?.jobs?.find((j) => j.id === jobId);
+        if (!module || !job) throw new Error(`module "${moduleId}" has no job "${jobId}"`);
+        const read = readModuleSecrets(registered, secretSource);
+        const unset = read.missing.get(moduleId);
+        if (unset) throw new Error(`module "${moduleId}" is not configured: secret ${unset.join(', ')} not set, so the instance would not run its jobs`);
+        const secrets = read.values.get(moduleId) ?? {};
+        const zone = await instanceTimeZone(db, canonicalTimeZone(options.timeZone));
+        const live = recordingLive(refuse);
+        const pending: Promise<unknown>[] = [];
+        const ctx: JobContext = {
+          secrets,
+          db,
+          publish: livePublisher(module, live, (promise) => pending.push(promise), false),
+          now: clock(),
+          timeZone: zone.zone,
+          signal: runOptions.signal ?? new AbortController().signal,
+        };
+        await job.run(ctx);
+        await Promise.allSettled(pending);
+      },
+    },
   };
+}
+
+/** The `Authorization` header another system sends to a route guarded by a secret. */
+export function bearerHeader(value: string): Record<string, string> {
+  return { Authorization: `Bearer ${value}` };
+}
+
+export interface SecretRouteRequest {
+  /** The secret value to send as `Authorization: Bearer …`; leave it out to send none. */
+  bearer?: string;
+  /** `POST` by default. */
+  method?: string;
+  /** Sent as a JSON body with `Content-Type: application/json`. */
+  json?: unknown;
+  headers?: Record<string, string>;
+  /** The caller's address, for the rate limit; `203.0.113.7` by default. */
+  clientIp?: string | null;
+}
+
+/**
+ * Calls a route guarded by a secret as another system would: no cookie and no `Origin`, the secret
+ * (when given) as a bearer value.
+ */
+export function callSecretRoute(core: TestCore, path: string, request: SecretRouteRequest = {}): Promise<Response> {
+  const headers: Record<string, string> = { ...(request.bearer !== undefined ? bearerHeader(request.bearer) : {}), ...request.headers };
+  const init: RequestInit = { method: request.method ?? 'POST', headers };
+  if (request.json !== undefined) {
+    headers['Content-Type'] ??= 'application/json';
+    init.body = JSON.stringify(request.json);
+  }
+  return core.request(path, init, request.clientIp === undefined ? {} : { clientIp: request.clientIp });
 }
 
 function testSocket(hub: LiveHub, identity: LiveIdentity): TestLiveSocket {

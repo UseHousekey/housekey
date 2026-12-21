@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { resolve } from 'node:path';
+import { canonicalTimeZone } from '@housekey/core/internal';
 import { TrustedProxies } from './client-ip.js';
 
 export type NodeEnv = Readonly<Record<string, string | undefined>>;
@@ -19,6 +20,8 @@ export interface NodeConfig {
   assetsDir: string;
   locale: string | undefined;
   setupCode: string | undefined;
+  /** `TIMEZONE`: the time zone daily jobs run by instead of the one stored at setup. */
+  timeZone: string | undefined;
 }
 
 /** A configuration problem; the message tells the operator what to change. */
@@ -77,7 +80,7 @@ function isLoopback(host: string): boolean {
 
 /**
  * Reads the configuration from environment variables: `PUBLIC_ORIGIN`, `HOUSEKEY_INSECURE_LOCAL`,
- * `DATABASE_PATH`, `PORT`, `HOST`, `TRUSTED_PROXIES`, `ASSETS_DIR`, `LOCALE` and `SETUP_CODE`.
+ * `DATABASE_PATH`, `PORT`, `HOST`, `TRUSTED_PROXIES`, `ASSETS_DIR`, `LOCALE`, `SETUP_CODE` and `TIMEZONE`.
  * Throws a {@link ConfigError} that explains what to change.
  */
 export function readConfig(env: NodeEnv, defaults: { assetsDir: string }): NodeConfig {
@@ -112,6 +115,10 @@ export function readConfig(env: NodeEnv, defaults: { assetsDir: string }): NodeC
     }
   }
 
+  const zoneValue = value('TIMEZONE');
+  const timeZone = zoneValue === undefined ? undefined : canonicalTimeZone(zoneValue);
+  if (timeZone === null) throw new ConfigError(`TIMEZONE "${zoneValue}" is not a time zone; use an IANA name such as Europe/Amsterdam or UTC`);
+
   const databasePath = value('DATABASE_PATH') ?? (originValue === undefined ? LOCAL_DATABASE_PATH : DEFAULT_DATABASE_PATH);
   return {
     databasePath: databasePath === ':memory:' ? databasePath : resolve(databasePath),
@@ -123,5 +130,6 @@ export function readConfig(env: NodeEnv, defaults: { assetsDir: string }): NodeC
     assetsDir: value('ASSETS_DIR') ?? defaults.assetsDir,
     locale: value('LOCALE'),
     setupCode: env.SETUP_CODE,
+    timeZone,
   };
 }
