@@ -26,4 +26,6 @@ export type Checks = [
   Assert<Equal<Shipped.LiveStatus, Real.LiveStatus>>,
   Assert<Equal<Shipped.LiveHandlers, Real.LiveHandlers>>,
   Assert<Equal<typeof Shipped.live, typeof Real.live>>,
+  Assert<Equal<Shipped.PushState, Real.PushState>>,
+  Assert<Equal<typeof Shipped.push, typeof Real.push>>,
 ];

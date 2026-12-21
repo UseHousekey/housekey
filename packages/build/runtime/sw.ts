@@ -4,6 +4,8 @@ import { ExpirationPlugin } from 'workbox-expiration';
 import { matchPrecache, precacheAndRoute } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
 import { NetworkFirst } from 'workbox-strategies';
+import { catalogs, DEFAULT_LOCALE } from '@housekey/core/i18n';
+import { clickTarget, isAppWindow, readNotification } from './notification';
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<string | { url: string; revision: string | null }> };
 
@@ -81,3 +83,49 @@ registerRoute(
     plugins: [new ExpirationPlugin({ maxEntries: 500, purgeOnQuotaError: true })],
   }),
 );
+
+function genericText(): { title: string; body: string } {
+  const language = (self.navigator.language || DEFAULT_LOCALE).toLowerCase().split('-')[0]!;
+  const catalog = catalogs[language] ?? catalogs[DEFAULT_LOCALE]!;
+  return { title: catalog['push.genericTitle']!, body: catalog['push.genericBody']! };
+}
+
+self.addEventListener('push', (event) => {
+  let text: string | null = null;
+  try {
+    text = event.data?.text() ?? null;
+  } catch {
+    // Undecodable data still gets a notification below.
+  }
+  const shown = readNotification(text, self.location.origin);
+  const options: NotificationOptions = shown
+    ? {
+        body: shown.body,
+        data: { url: shown.url },
+        // A newer notification with the same tag replaces the old one, and still alerts.
+        ...(shown.tag ? ({ tag: shown.tag, renotify: true } as NotificationOptions) : {}),
+        ...(shown.icon ? { icon: shown.icon } : {}),
+      }
+    : { body: genericText().body, data: { url: `${self.location.origin}/` } };
+  event.waitUntil(self.registration.showNotification(shown?.title ?? genericText().title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = clickTarget(event.notification.data, self.location.origin);
+  event.waitUntil(openWindow(target));
+});
+
+/** Focuses an open app window of the instance and shows `target` in it, or opens a new one. */
+async function openWindow(target: string): Promise<void> {
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const open = windows.find((w) => isAppWindow(w.url, self.location.origin));
+  if (open) {
+    const focused = await open.focus().catch(() => open);
+    if (focused.url === target) return;
+    // navigate() only works on a window this worker controls.
+    const navigated = await focused.navigate(target).catch(() => null);
+    if (navigated) return;
+  }
+  await self.clients.openWindow(target);
+}

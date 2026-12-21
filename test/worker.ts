@@ -4,6 +4,7 @@ import { createWorker } from '@housekey/cloudflare';
 import { notes } from '@housekey/example-notes-module';
 import { apps } from './generated/registry';
 import { hello, probe, unconfigured } from './probe-modules';
+import { pushStandIn } from './push-stand-in';
 
-export default createWorker({ apps, modules: [notes, probe, unconfigured, hello] });
+export default createWorker({ apps, modules: [notes, probe, unconfigured, hello], ...pushStandIn });
 export { HousekeyLive } from '@housekey/cloudflare';

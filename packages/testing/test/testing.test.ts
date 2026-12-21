@@ -98,4 +98,34 @@ describe('@housekey/testing', () => {
       core.live.close();
     }
   });
+
+  it('captures notifications: recipients, payload, and what a device receives', async () => {
+    const doorbell: HousekeyModule = {
+      id: 'doorbell',
+      permissions: [{ id: 'doorbell.hear', description: 'Hear the doorbell.' }],
+      migrations: [],
+      routes(r) {
+        r.post('/ring', { permission: 'signed-in' }, async (c) => c.json(await c.notify({ title: 'Ding dong', tag: 'door', to: { permissions: ['doorbell.hear'] } })));
+      },
+    };
+    const core = await makeCore({ modules: [doorbell] });
+    const alice = await joinAs(core, 'Alice', { permissions: ['doorbell.hear'] });
+    const bob = await joinAs(core, 'Bob');
+    const phone = await core.push.subscribe(alice);
+    await core.push.subscribe(bob);
+    const res = await core.request('/api/doorbell/ring', { method: 'POST', headers: { ...cookieHeader(bob.token), Origin: ORIGIN } });
+    expect(await res.json()).toEqual({ sent: 1, dropped: 0 });
+    expect(core.notified).toEqual([
+      expect.objectContaining({
+        module: 'doorbell',
+        notification: expect.objectContaining({ title: 'Ding dong', tag: 'door' }),
+        deliveries: [expect.objectContaining({ personId: alice.personId, outcome: 201, payload: { title: 'Ding dong', body: '', url: '/', tag: 'door' } })],
+        result: { sent: 1, dropped: 0 },
+      }),
+    ]);
+    expect(await phone.received()).toEqual([{ title: 'Ding dong', body: '', url: '/', tag: 'door' }]);
+    core.push.answer(410);
+    await core.request('/api/doorbell/ring', { method: 'POST', headers: { ...cookieHeader(bob.token), Origin: ORIGIN } });
+    expect(core.notified.at(-1)?.result).toEqual({ sent: 0, dropped: 1 });
+  });
 });

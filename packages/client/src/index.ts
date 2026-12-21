@@ -1,35 +1,11 @@
 import type { MeResponse } from '@housekey/core';
 import { catalogs, DEFAULT_LOCALE, type MessageKey } from '@housekey/core/i18n';
+import { errorOfResponse, HousekeyError } from './error.js';
 
 export type { MeResponse };
 export type Me = MeResponse;
-
-/**
- * Error thrown by the toolkit. `status` is the HTTP status; 0 means the request never got an
- * answer (`network`) or was not sent (`not_ready`). `message` always starts with the code, so it
- * stays useful where only the message survives (for example a Blazor `JSException`).
- */
-export class HousekeyError extends Error {
-  /** Seconds to wait before trying again, from `Retry-After` (with `rate_limited`). */
-  readonly retryAfter?: number;
-  /** Stable detail code from the server, when it sent one. */
-  readonly reason?: string;
-  /** The server's own message, without the code prefix. */
-  readonly detail?: string;
-
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message?: string,
-    extra: { retryAfter?: number; reason?: string } = {},
-  ) {
-    super(message ? `${code}: ${message}` : code);
-    this.name = 'HousekeyError';
-    if (message !== undefined) this.detail = message;
-    if (extra.retryAfter !== undefined) this.retryAfter = extra.retryAfter;
-    if (extra.reason !== undefined) this.reason = extra.reason;
-  }
-}
+export { HousekeyError };
+export { push, type PushState } from './push.js';
 
 /** `fetch` options plus `json`: a value sent as the JSON body (the method then defaults to POST). */
 export type ApiInit = RequestInit & { json?: unknown };
@@ -125,25 +101,10 @@ export async function handleStatus(status: number, body?: { error?: unknown } | 
   }
 }
 
-function retryAfterOf(res: Response): number | undefined {
-  const value = Number(res.headers.get('Retry-After'));
-  return Number.isFinite(value) && value >= 0 && res.headers.has('Retry-After') ? value : undefined;
-}
-
-type ErrorBody = { error?: unknown; message?: unknown; reason?: unknown };
-
 async function errorFrom(res: Response): Promise<HousekeyError> {
-  let data: ErrorBody | null = null;
-  try {
-    data = (await res.json()) as ErrorBody;
-  } catch {
-    // Not a framework error body; keep the generic code.
-  }
-  const code = typeof data?.error === 'string' ? data.error : 'http_error';
-  const message = typeof data?.message === 'string' ? data.message : undefined;
-  const reason = typeof data?.reason === 'string' ? data.reason : undefined;
-  await handleStatus(res.status, data);
-  return new HousekeyError(res.status, code, message, { retryAfter: retryAfterOf(res), reason });
+  const { error, body } = await errorOfResponse(res);
+  await handleStatus(res.status, body);
+  return error;
 }
 
 async function request<T>(url: string, init: ApiInit = {}): Promise<T> {
@@ -231,15 +192,7 @@ export async function signOut(): Promise<void> {
     throw new HousekeyError(0, 'network', err instanceof Error ? err.message : undefined);
   }
   // 401: this device was already signed out or revoked, which is what was asked for.
-  if (!res.ok && res.status !== 401) {
-    let data: ErrorBody | null = null;
-    try {
-      data = (await res.json()) as ErrorBody;
-    } catch {
-      // keep the generic code
-    }
-    throw new HousekeyError(res.status, typeof data?.error === 'string' ? data.error : 'http_error', typeof data?.message === 'string' ? data.message : undefined);
-  }
+  if (!res.ok && res.status !== 401) throw (await errorOfResponse(res)).error;
   meValue = null;
   mePromise = null;
   await clearAppCaches();

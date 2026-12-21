@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createAdaptorServer, type HttpBindings } from '@hono/node-server';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { announceSetup, createHousekey, ModuleError, validateModules, type HousekeyOptions } from '@housekey/core';
-import { createLiveHub, hasJobs, LIVE_CLOSE, LIVE_PATH, runScheduled, type LiveIdentity, type LivePlatform, type LiveSocket, type Platform } from '@housekey/core/internal';
+import { createLiveHub, hasJobs, testPushTransportOption, LIVE_CLOSE, LIVE_PATH, runScheduled, type LiveIdentity, type LivePlatform, type LiveSocket, type Platform } from '@housekey/core/internal';
 import { staticAssets } from './assets.js';
 import { clientIp, normalizeIp } from './client-ip.js';
 import { ConfigError, readConfig, type NodeConfig, type NodeEnv } from './config.js';
@@ -135,7 +135,15 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
   }
 
   // The core and the hub share this process's clock: 1 ms only covers a check in the same millisecond as a reset.
-  const hub = createLiveHub({ modules: coreOptions.modules ?? [], db, secrets, resetMarginMs: 1, ...(coreOptions.clock ? { clock: coreOptions.clock } : {}) });
+  const hub = createLiveHub({
+    modules: coreOptions.modules ?? [],
+    db,
+    secrets,
+    resetMarginMs: 1,
+    apps: coreOptions.apps ?? [],
+    ...(coreOptions.clock ? { clock: coreOptions.clock } : {}),
+    ...testPushTransportOption(coreOptions),
+  });
   const wss = new WebSocketServer({ noServer: true, maxPayload: LIVE_MAX_PAYLOAD });
   const alive = new WeakSet<WebSocket>();
   let liveTimer: NodeJS.Timeout | null = null;

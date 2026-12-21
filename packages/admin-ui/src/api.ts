@@ -251,6 +251,8 @@ export interface Session {
   userAgent: string | null;
   label: string | null;
   active?: boolean;
+  /** The device receives notifications. */
+  notifications: boolean;
 }
 
 export interface Invite {

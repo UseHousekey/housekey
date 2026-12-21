@@ -1,7 +1,8 @@
 // Test-only modules loaded by test/worker.ts and test/server.ts: they show what the framework hands a
-// module (its client IP and its own secrets), how a module with a missing secret answers, and a
-// remote module in front of the example service.
+// module (its client IP and its own secrets), how a module with a missing secret answers, a
+// remote module in front of the example service, and notifications to the caller's own devices.
 import { remoteModule, type HousekeyModule } from '@housekey/core';
+import { capturedPushes } from './push-stand-in';
 
 /** Its secret `PROBE_TOKEN` is set in every test environment. */
 export const probe: HousekeyModule = {
@@ -13,6 +14,11 @@ export const probe: HousekeyModule = {
   routes(r) {
     r.get('/', { permission: 'signed-in' }, (c) => c.json({ clientIp: c.clientIp, secrets: Object.keys(c.secrets) }));
     r.get('/live-identity', { permission: 'signed-in' }, (c) => c.json({ header: c.request.headers.get('X-Hk-Live-Identity') }));
+    r.post('/notify', { permission: 'signed-in' }, async (c) => {
+      const { title, body, url, tag, people } = await c.readJson<{ title: string; body?: string; url?: string; tag?: string; people?: string[] }>();
+      return c.json(await c.notify({ title, body, url, tag, to: { people: people ?? [c.person.id] } }));
+    });
+    r.get('/pushes', { permission: 'signed-in' }, (c) => c.json({ pushes: capturedPushes }));
     r.get('/fail', { permission: 'signed-in' }, (c) => {
       throw new Error(`the other service refused ${c.secrets.PROBE_TOKEN}`);
     });

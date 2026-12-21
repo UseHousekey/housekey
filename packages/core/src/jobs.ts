@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { HkDb } from './db.js';
 import { livePublisher, type LivePlatform } from './live.js';
 import type { HousekeyModule } from './modules.js';
+import { notifier, pushBudget, type Notifier, type Notify, type PushBudget } from './notify.js';
 import { hkJob } from './schema.js';
 import { localTime } from './timezone.js';
 
@@ -41,6 +42,11 @@ export interface JobContext<Secrets = Readonly<Record<string, string>>> {
    * those person ids.
    */
   publish(topic: string, data: unknown, options?: { to?: readonly string[] }): void;
+  /**
+   * Sends a notification to people's phones and computers, as `c.notify` in a route does; await it.
+   * Throws a `TypeError` for wrong options.
+   */
+  notify: Notify;
   /** The time of the tick that started this run, in milliseconds since the epoch. */
   now: number;
   /** The instance time zone (an IANA name such as `Europe/Amsterdam`), for working out local times yourself. */
@@ -121,6 +127,8 @@ export interface JobTickOptions {
    * even after its claim ran out because the run ignores `signal`.
    */
   longLived?: boolean;
+  /** Devices all `notify` calls of one tick may send to together; unlimited when absent. */
+  pushDeviceLimit?: number;
 }
 
 interface ScheduledJob {
@@ -138,6 +146,7 @@ export interface JobSchedulerOptions {
   /** Modules with a required secret that isn't set: their jobs don't run. */
   unconfigured: ReadonlySet<string>;
   redactor: (moduleId: string) => (err: unknown) => unknown;
+  notifier?: Notifier;
 }
 
 /**
@@ -149,12 +158,14 @@ export class JobScheduler {
   readonly #jobs: ScheduledJob[];
   readonly #db: HkDb;
   readonly #clock: () => number;
+  readonly #notifier: Notifier | undefined;
   readonly #running = new Set<string>();
   readonly #warnedOverrun = new Set<string>();
 
   constructor(options: JobSchedulerOptions) {
     this.#db = options.db;
     this.#clock = options.clock;
+    this.#notifier = options.notifier;
     this.#jobs = [];
     for (const module of options.modules) {
       const jobs = module.jobs ?? [];
@@ -186,6 +197,7 @@ export class JobScheduler {
     const rows = await orm.select().from(hkJob);
     const known = new Map(rows.map((row) => [`${row.module}/${row.job}`, row]));
     const runs: Promise<string | null>[] = [];
+    const budget = pushBudget(options.pushDeviceLimit);
     for (const scheduled of this.#jobs) {
       const { module, job } = scheduled;
       const name = `${module.id}/${job.id}`;
@@ -205,7 +217,7 @@ export class JobScheduler {
       const lastRun = row?.lastRun ?? null;
       if (!isJobDue(job, lastRun, now, options.timeZone)) continue;
       const takeover = row?.runningUntil != null;
-      runs.push(this.#claimAndRun(scheduled, row === undefined, lastRun, takeover, now, options).then((ran) => (ran ? name : null)));
+      runs.push(this.#claimAndRun(scheduled, row === undefined, lastRun, takeover, now, options, budget).then((ran) => (ran ? name : null)));
     }
     return (await Promise.all(runs)).filter((name): name is string => name !== null);
   }
@@ -219,7 +231,7 @@ export class JobScheduler {
     }
   }
 
-  async #claimAndRun(scheduled: ScheduledJob, insert: boolean, lastRun: number | null, takeover: boolean, now: number, options: JobTickOptions): Promise<boolean> {
+  async #claimAndRun(scheduled: ScheduledJob, insert: boolean, lastRun: number | null, takeover: boolean, now: number, options: JobTickOptions, budget: PushBudget | undefined): Promise<boolean> {
     const { module, job } = scheduled;
     const { orm } = this.#db;
     const name = `${module.id}/${job.id}`;
@@ -239,7 +251,7 @@ export class JobScheduler {
     if (takeover) console.warn(`housekey: module ${module.id}: job ${job.id}'s previous run did not finish (stopped or crashed); running it again`);
     this.#running.add(name);
     try {
-      await this.#run(scheduled, now, options);
+      await this.#run(scheduled, now, options, budget);
     } finally {
       this.#running.delete(name);
       this.#warnedOverrun.delete(name);
@@ -255,7 +267,7 @@ export class JobScheduler {
     return true;
   }
 
-  async #run(scheduled: ScheduledJob, now: number, options: JobTickOptions): Promise<void> {
+  async #run(scheduled: ScheduledJob, now: number, options: JobTickOptions, budget: PushBudget | undefined): Promise<void> {
     const { module, job } = scheduled;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -267,6 +279,7 @@ export class JobScheduler {
         secrets: scheduled.secrets,
         db: this.#db,
         publish: livePublisher(module, options.live, options.waitUntil, false),
+        notify: notifier(module, this.#notifier, { budget }),
         now,
         timeZone: options.timeZone,
         signal: controller.signal,

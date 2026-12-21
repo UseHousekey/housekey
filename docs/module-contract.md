@@ -88,6 +88,7 @@ interface SecretRouteContext {        // what every route gets; a secret route g
   clientIp: string | null;            // the visitor's IP address, see Client IP
   waitUntil(p: Promise<unknown>): void;
   publish(topic: string, data: unknown, options?: { to?: string[] }): void; // see Live updates
+  notify(options: NotifyOptions): Promise<{ sent: number; dropped: number }>; // see Notifications
   readJson<T = unknown>(opts?: { maxBytes?: number }): Promise<T>;
   json(body: unknown, status?: number): Response;
   error(status: number, code: string, message?: string, options?: { reason?: string }): Response;
@@ -106,6 +107,7 @@ Declare the module with `defineModule({ … })` (also from `@housekey/core`) ins
 - **`clientIp`**: the visitor's IP address, or `null` when unknown. A coarse hint, never proof of identity; see [Client IP](#client-ip).
 - **`waitUntil()`**: run work after the response is sent.
 - **`publish()`**: tell open apps that something changed; see [Live updates](#live-updates).
+- **`notify()`**: send a notification to people's phones and computers; see [Notifications](#notifications).
 - **`json()`**: a JSON response; framework security headers are added to every module response. Responses are per person: never mark them `Cache-Control: public`.
 - **`error()`**: returns the standard error JSON `{ "error": code, "reason"?: …, "message"?: … }`. Use the framework codes where they fit (`invalid_body`, `not_found`, `payload_too_large`, `forbidden`) so apps can handle them in one place, and `reason` for a machine-readable detail apps can translate. For custom headers, return your own `Response`; the framework headers are still added.
 
@@ -267,6 +269,7 @@ interface LiveSourceContext {
   signal: AbortSignal;
   secrets: Readonly<Record<string, string>>;
   db: HkDb;
+  notify(options: NotifyOptions): Promise<{ sent: number; dropped: number }>; // never throws here, see Notifications
 }
 ```
 
@@ -359,6 +362,7 @@ interface JobContext {
   secrets: Readonly<Record<string, string>>;
   db: HkDb;
   publish(topic: string, data: unknown, options?: { to?: string[] }): void; // as c.publish
+  notify(options: NotifyOptions): Promise<{ sent: number; dropped: number }>; // as c.notify; await it
   now: number;                        // the tick's time, milliseconds since the epoch
   timeZone: string;                   // the instance time zone, such as "Europe/Amsterdam"
   signal: AbortSignal;                // aborted when the server stops or the run reaches 15 minutes
@@ -403,6 +407,45 @@ import { sql } from '@housekey/core/drizzle';
 ```
 
 Store each reminder's `due_at` as a moment in time (milliseconds), and index it. Let the app work it out in the browser from the local time the person picks (`new Date(2026, 5, 10, 7, 30).getTime()`) and send it with the reminder: the person's device knows their time zone, also while they travel, and a route has no time zone of its own. The query then reads one small range a minute, which stays far within the free plan.
+
+## Notifications
+
+A module can send a notification to the phones and computers of people who turned notifications on in their app (see the [app contract](app-contract.md#notifications)). It works the same from a route, a route protected by a secret, a job and a live source:
+
+```ts
+const { sent, dropped } = await c.notify({
+  title: 'Front door',
+  body: 'The front door has been open for 10 minutes.',
+  url: '/',
+  tag: 'lock.front_door',
+  to: { permissions: ['doors.alerts'] },
+  urgency: 'high',
+  ttl: 3600,
+});
+```
+
+```ts
+interface NotifyOptions {
+  title: string;                      // 1 to 120 characters
+  body?: string;                      // at most 1,000 characters
+  url?: string;                       // a path on the instance, opened on a tap: '/' (default), '/apps/…', '/?x=1'; at most 512 characters
+  tag?: string;                       // 1 to 64 characters; a newer notification with the same tag replaces the older one
+  to: { permissions?: string[]; people?: string[] }; // see Recipients
+  urgency?: 'normal' | 'high';        // 'normal' by default; 'high' asks for delivery at once, even to a phone saving battery
+  ttl?: number;                       // seconds a push service keeps it for an offline device: 0 to 2,419,200 (28 days), one day by default
+}
+```
+
+Besides the limits per field, title, body, url and tag together may take at most 3,993 bytes as JSON. Latin text stays far below that; 1,000 characters of Chinese or Japanese text take three bytes each, and control characters six, so long non-Latin text with a long `url` can exceed it within the character limits.
+
+- **Recipients**: people who hold any of `to.permissions` (permissions this module declares) and/or are in `to.people` (person ids); with both, only people who match both. Only active people, on devices with an active session that turned notifications on, get it. A device belongs to one session: signing out, revoking the device and disabling the person remove it. To notify everyone in the house (a doorbell, say), declare a permission such as `doorbell.ring` and give it to the household's roles; `signed-in` is not a permission you can send to.
+- **What arrives**: the title, the body and the recipient's app icon. A tap opens `url` in an open app window of the instance, or a new one. A newer notification with the same `tag` replaces the older one and alerts again (sound or vibration, where the device allows). Keep personal details out of the text: it can show on a locked screen.
+- **Best effort**: `sent` counts devices whose push service accepted the message, `dropped` the rest. `{ sent: 0, dropped: 0 }` means no device matched: nobody holds the permission, nobody turned notifications on, or the admin is viewing as someone; in tests, `core.notified` shows which devices a call resolved to. A push service that says the device is gone (404 or 410) makes the framework delete it; other failures, a redirect included, are logged and counted on the device. Nothing is retried or queued, and a device that is off gets the message only while `ttl` lasts.
+- **A cap against loops**: 30 notifications per person per module per hour. Beyond it they are dropped (and counted in `dropped`), logged once per hour with the person's id.
+- **In routes** `c.notify` runs through `waitUntil`: the response doesn't wait for the push services, and you only need to `await` it for the counts. **In jobs and sources** await it. While the admin views the app as someone, it does nothing (`{ sent: 0, dropped: 0 }`).
+- **Mistakes** throw a `TypeError` at once, before `notify` returns its promise, so the first test finds them; `.catch()` on the promise doesn't see them, and in a route an uncaught one answers 500. Mistakes are: a title, body, url or tag outside its limits, a `url` that isn't a path (such as `/apps/…`), a permission the module didn't declare, a `to` without `permissions` or `people`, and a notification over the byte limit. In a live source `ctx.notify` never throws, like `ctx.publish`: a wrong call is logged and sends nothing. When the text comes from elsewhere (another system's message), shorten it to the limits yourself.
+- **Free plan**: push services cost nothing, but a free Worker may make 50 outgoing requests per invocation, shared by everything the invocation does: the module's own `fetch` calls and every `notify`. So on Cloudflare all `notify` calls of one request, or of one tick of jobs, reach at most 40 devices together, and each call of a live source at most 40; more are dropped and logged. A household doesn't get near it. Encrypting costs some CPU time per device, which counts toward the 10 ms of an invocation on the free plan.
+- **Security**: the framework only sends to the browsers' own push services (Google, Apple, Mozilla, Microsoft) over HTTPS and never follows a redirect, so a device can't make the server post to another address, such as one on the home network. Messages are encrypted for each device (RFC 8291) and signed with the instance's key (VAPID, RFC 8292); no dependency is involved.
 
 ## Remote modules
 
@@ -763,7 +806,7 @@ You can define tables with Drizzle's `sqliteTable` and let `drizzle-kit generate
 
 ## Testing a module
 
-`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For live updates, `core.published` lists every event routes published (`{ topic, data, to }`), and `await core.live.connect(person)` opens a socket through the real upgrade checks: `socket.subscribe('notes.changes')`, `socket.frames` (parsed), `await socket.waitFor((frame) => …)` for what a source sends later, and `socket.closed`. A source starts as in production; its restarts and the 60 seconds before it stops follow `core.clock.advance(ms)`. End such a test with `core.live.close()`. For a route guarded by a secret, `callSecretRoute(core, '/api/doorbell/ring', { bearer: value, json: { … } })` calls it as another system would (no cookie, no `Origin`; leave `bearer` out to send none, `clientIp` for the rate limit), and `bearerHeader(value)` gives the header for `core.request`. For jobs, `await core.jobs.tick()` runs the tick at `core.clock`'s time, as in production (claims, `every`, `at`), and resolves with the `module/job` names that ran; set `core.clock.now` or call `core.clock.advance(ms)` between ticks, and pass `makeCore({ timeZone: 'Europe/Amsterdam' })` for the `TIMEZONE` variable (UTC otherwise). `await core.jobs.run('doorbell', 'cleanup')` runs one job at once, due or not, and rejects with what it threw (or, without running it, when a required secret of the module is not set). To try a job in a running instance, `npm run start:node` ticks by itself; under `wrangler dev`, `curl http://localhost:8787/cdn-cgi/local/scheduled` runs one tick. What jobs and secret routes publish lands in `core.published` too. For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. The notes module's tests (`modules/notes/test` in the starter) show how.
+`@housekey/testing` (a devDependency) gives a module's tests a complete Housekey instance on Node with an in-memory SQLite database, in any test runner: `makeCore({ modules })`, `joinAs(core, 'Alice', { permissions: ['notes.read'] })`, `makeAdmin`, `adminApi`, `cookieHeader` and `ORIGIN`. All instances in one test process share the database and every `makeCore` call empties it, so use one instance at a time. `core.db` is the database and `core.clock.advance(ms)` moves the instance's clock (not `Date.now()`). Pass secrets as `makeCore({ modules, secrets: { LIGHT_HA_TOKEN: 'test-token' } })` (nothing is set otherwise, so a module with secrets answers 503); `core.request(path, init, { clientIp })` sets the client IP of one request (`203.0.113.7` by default, `null` for unknown). For live updates, `core.published` lists every event routes published (`{ topic, data, to }`), and `await core.live.connect(person)` opens a socket through the real upgrade checks: `socket.subscribe('notes.changes')`, `socket.frames` (parsed), `await socket.waitFor((frame) => …)` for what a source sends later, and `socket.closed`. A source starts as in production; its restarts and the 60 seconds before it stops follow `core.clock.advance(ms)`. End such a test with `core.live.close()`. For a route guarded by a secret, `callSecretRoute(core, '/api/doorbell/ring', { bearer: value, json: { … } })` calls it as another system would (no cookie, no `Origin`; leave `bearer` out to send none, `clientIp` for the rate limit), and `bearerHeader(value)` gives the header for `core.request`. For jobs, `await core.jobs.tick()` runs the tick at `core.clock`'s time, as in production (claims, `every`, `at`), and resolves with the `module/job` names that ran; set `core.clock.now` or call `core.clock.advance(ms)` between ticks, and pass `makeCore({ timeZone: 'Europe/Amsterdam' })` for the `TIMEZONE` variable (UTC otherwise). `await core.jobs.run('doorbell', 'cleanup')` runs one job at once, due or not, and rejects with what it threw (or, without running it, when a required secret of the module is not set). To try a job in a running instance, `npm run start:node` ticks by itself; under `wrangler dev`, `curl http://localhost:8787/cdn-cgi/local/scheduled` runs one tick. What jobs and secret routes publish lands in `core.published` too. For notifications, `const phone = await core.push.subscribe(alice)` turns them on for Alice's device as the browser would (nothing is sent over the network), `await phone.received()` decrypts what reached it, `core.notified` lists every `notify` call that was sent (not during view-as, not one that threw) with its checked options, the devices it was meant for (person, session, payload, and the push service's status or why it wasn't sent, such as `capped`) and the counts, and `core.push.answer(410)` makes the push services answer differently; `makeCore({ pushDeviceLimit: 40 })` models Cloudflare's limit per request. For a remote module, `makeCore({ modules, fetch })` lets the test answer for the service (`fetch` receives each forwarded `Request`), and `services: { LIGHTS: { fetch } }` stands in for Cloudflare service bindings. The notes module's tests (`modules/notes/test` in the starter) show how.
 
 ## A module in its own repository
 

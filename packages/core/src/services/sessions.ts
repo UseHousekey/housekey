@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import { sha256Hex } from '../crypto.js';
-import { hkPerson, hkPersonPermission, hkPersonRole, hkRole, hkSession } from '../schema.js';
+import { hkPerson, hkPersonPermission, hkPersonRole, hkPushSubscription, hkRole, hkSession } from '../schema.js';
 import { auditInsertWhere } from './audit.js';
 import { SESSION_LIFETIME_MS } from './claim.js';
 import { DAY_MS, type ServiceContext } from './context.js';
@@ -133,7 +133,11 @@ export async function revokeSession(
 ): Promise<boolean> {
   const live = and(eq(hkSession.id, sessionId), isNull(hkSession.revokedAt));
   const update = svc.db.orm.update(hkSession).set({ revokedAt: svc.clock() }).where(live).returning({ id: hkSession.id });
-  if (!options.audit) return (await update).length > 0;
+  const unsubscribe = svc.db.orm.delete(hkPushSubscription).where(eq(hkPushSubscription.sessionId, sessionId));
+  if (!options.audit) {
+    const [rows] = await svc.db.batch([update, unsubscribe]);
+    return rows.length > 0;
+  }
   const [, rows] = await svc.db.batch([
     auditInsertWhere(
       svc,
@@ -141,6 +145,7 @@ export async function revokeSession(
       sql`EXISTS (SELECT 1 FROM ${hkSession} WHERE ${live})`,
     ),
     update,
+    unsubscribe,
   ]);
   return rows.length > 0;
 }
@@ -161,6 +166,9 @@ export async function revokeAllSessions(
   const [, rows] = await svc.db.batch([
     auditInsertWhere(svc, { actorPersonId, action: 'session.revoke_all', target: personId }, sql`EXISTS (SELECT 1 FROM ${hkSession} WHERE ${live})`),
     svc.db.orm.update(hkSession).set({ revokedAt: svc.clock() }).where(live).returning({ id: hkSession.id }),
+    svc.db.orm
+      .delete(hkPushSubscription)
+      .where(and(eq(hkPushSubscription.personId, personId), exceptSessionId === null ? undefined : ne(hkPushSubscription.sessionId, exceptSessionId))),
   ]);
   return rows.length;
 }
@@ -193,18 +201,25 @@ const sessionListColumns = {
   createdVia: hkSession.createdVia,
   userAgent: hkSession.userAgent,
   label: hkSession.label,
+  notifications: sql<number>`EXISTS (SELECT 1 FROM ${hkPushSubscription} WHERE ${hkPushSubscription.sessionId} = ${hkSession.id})`,
 };
 
+/** `notifications`: whether the device receives notifications (has a push subscription). */
+function withNotifications<T extends { notifications: number }>(rows: T[]): (Omit<T, 'notifications'> & { notifications: boolean })[] {
+  return rows.map((row) => ({ ...row, notifications: Boolean(row.notifications) }));
+}
+
 export async function listSessions(svc: ServiceContext, personId: string) {
-  return svc.db.orm.select(sessionListColumns).from(hkSession).where(eq(hkSession.personId, personId)).orderBy(desc(hkSession.lastSeenAt));
+  return withNotifications(await svc.db.orm.select(sessionListColumns).from(hkSession).where(eq(hkSession.personId, personId)).orderBy(desc(hkSession.lastSeenAt)));
 }
 
 /** Every live (not revoked, not expired) session, newest activity first, with the person's name. */
 export async function listActiveSessions(svc: ServiceContext) {
-  return svc.db.orm
+  const rows = await svc.db.orm
     .select({ ...sessionListColumns, personName: hkPerson.name })
     .from(hkSession)
     .innerJoin(hkPerson, eq(hkPerson.id, hkSession.personId))
     .where(and(isNull(hkSession.revokedAt), gt(hkSession.expiresAt, svc.clock()), isNull(hkPerson.disabledAt)))
     .orderBy(desc(hkSession.lastSeenAt));
+  return withNotifications(rows);
 }

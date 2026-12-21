@@ -115,6 +115,37 @@ export {
   type SecretSource,
   type SecretValues,
 } from './modules.js';
+export {
+  checkNotification,
+  INSTANCE_ORIGIN_META,
+  Notifier,
+  notifier,
+  pushBudget,
+  VAPID_KEY_META,
+  type Notify,
+  type NotifyDelivery,
+  type NotifyOptions,
+  type NotifyRecord,
+  type NotifyResult,
+  type ObservingPushTransport,
+  type PushBudget,
+  type PushPayload,
+} from './notify.js';
+export {
+  base64urlDecode,
+  checkSubscription,
+  ecdhParams,
+  encryptPayload,
+  isKnownPushService,
+  PUSH_LIMITS,
+  pushTopic,
+  pushTransportOf,
+  TEST_PUSH_TRANSPORT,
+  testPushTransportOption,
+  vapidToken,
+  type PushSubscriptionInput,
+  type PushTransport,
+} from './push.js';
 export { isInAppBrowser, templateCsp, withoutName } from './pages.js';
 export {
   DEFAULT_REMOTE_MAX_BODY_BYTES,
@@ -138,6 +169,7 @@ export * as pairing from './services/pairing.js';
 export * as people from './services/people.js';
 export { ipBucket, RATE_WINDOW_MS } from './services/rate.js';
 export { instanceKey, type InstanceKey } from './services/secret.js';
+export { metaKeyPair, signEs256 } from './services/meta-key.js';
 export { SIGNING_KEY_META, tokenSigner, type PublicJwk, type TokenSigner } from './services/signing.js';
 export { type Person } from './services/people.js';
 export { SingleAdminError, ValidationError } from './services/errors.js';

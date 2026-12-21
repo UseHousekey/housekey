@@ -36,6 +36,8 @@ export const nl: Partial<Record<MessageKey, string>> = {
   'offline.heading': 'Je bent offline',
   'offline.body': 'Controleer je internetverbinding en probeer het opnieuw.',
   'offline.retry': 'Opnieuw proberen',
+  'push.genericTitle': 'Nieuwe melding',
+  'push.genericBody': 'Open de app om hem te bekijken.',
   'noAccess.heading': 'Geen toegang',
   'noAccess.body': 'Dit apparaat heeft geen toegang meer. Vraag om een nieuwe uitnodigingslink.',
   'noAccess.button': 'OK',

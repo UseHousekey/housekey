@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createHousekey, validateModules, type HkDb, type HousekeyApp, type HousekeyOptions, type ServiceFetcher } from '@housekey/core';
-import { createLiveHub, runScheduled, schema, type LiveHub, type LiveIdentity, type LiveMessage, type LivePlatform, type LiveSocket } from '@housekey/core/internal';
+import { createLiveHub, PUSH_LIMITS, runScheduled, schema, testPushTransportOption, type LiveHub, type LiveIdentity, type LiveMessage, type LivePlatform, type LiveSocket } from '@housekey/core/internal';
 import { d1Drizzle as drizzle } from '@housekey/core/drivers';
 
 /** The bindings and variables the Worker reads (see `wrangler.jsonc`). */
@@ -113,6 +113,7 @@ export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler
       const tick = runScheduled(app, {
         waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise),
         now: controller.scheduledTime,
+        pushDeviceLimit: PUSH_LIMITS.cloudflareDevices,
         ...(live ? { live } : {}),
       });
       ctx.waitUntil(tick.catch((err: unknown) => console.error('housekey: scheduled jobs failed', err)));
@@ -130,6 +131,7 @@ export function createWorker(options: CreateWorkerOptions = {}): ExportedHandler
         platform: {
           clientIp: request.headers.get('CF-Connecting-IP'),
           waitUntil: (promise) => ctx.waitUntil(promise),
+          pushDeviceLimit: PUSH_LIMITS.cloudflareDevices,
           ...(live ? { live } : {}),
         },
       });
@@ -204,7 +206,14 @@ export class HousekeyLive extends DurableObject<CloudflareEnv> {
     super(ctx, env);
     const options = recorded;
     if (!options) throw new Error('housekey: HousekeyLive needs createWorker() in the same Worker entry');
-    this.#hub = createLiveHub({ modules: options.modules ?? [], db: d1Db(env.DB), secrets: (id) => stringVar(env, id) });
+    this.#hub = createLiveHub({
+      modules: options.modules ?? [],
+      db: d1Db(env.DB),
+      secrets: (id) => stringVar(env, id),
+      apps: options.apps ?? [],
+      pushDeviceLimit: PUSH_LIMITS.cloudflareDevices,
+      ...testPushTransportOption(options),
+    });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     for (const ws of ctx.getWebSockets()) this.#hub.restore(this.#wrap(ws));
   }

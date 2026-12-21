@@ -9,6 +9,12 @@ import {
   LIVE_PATH,
   livePublisher,
   migrate,
+  AppRegistry,
+  Notifier,
+  notifier,
+  pushBudget,
+  TEST_PUSH_TRANSPORT,
+  type NotifyRecord,
   people,
   readModuleSecrets,
   roles,
@@ -28,6 +34,7 @@ import {
   type ServiceFetcher,
 } from '@housekey/core/internal';
 import { emptyDb } from '#database';
+import { makePushKeys, pushDevice, pushStandIn, type PushAnswer, type PushRequest, type TestPushDevice } from './push.js';
 
 // node:sqlite, or D1 when the framework's own tests run inside the Workers runtime and swap this module.
 export { emptyDb, execute, queryRows } from '#database';
@@ -107,6 +114,26 @@ export interface TestCore {
   live: TestLive;
   /** Module jobs: run the instance's tick, or one job right away. */
   jobs: TestJobs;
+  /**
+   * Every `notify` call that got past view-as, in order: the module, the checked options, each device
+   * it was meant for (person, session, payload, and the push service's status or why it was not sent)
+   * and `{ sent, dropped }`. Empty it with `notified.length = 0`.
+   */
+  notified: NotifyRecord[];
+  /** Devices with notifications on, and the stand-in for the push services (no network). */
+  push: TestPush;
+}
+
+export interface TestPush {
+  /**
+   * Turns notifications on for a signed-in person's device, as `push.enable()` in the browser does:
+   * fresh device keys, an endpoint on a real push service host (nothing is sent there), `PUT /api/me/push`.
+   */
+  subscribe(person: Pick<TestPerson, 'token'>, options?: { endpoint?: string }): Promise<TestPushDevice>;
+  /** What the push services answer from now on: 201 by default; 404 or 410 mean the device is gone. */
+  answer(answer: PushAnswer): void;
+  /** Every request sent to a push service, encrypted. */
+  requests: PushRequest[];
 }
 
 export interface TestJobs {
@@ -191,6 +218,8 @@ export interface MakeCoreOptions {
   live?: boolean;
   /** The `TIMEZONE` variable; without it daily jobs use the zone stored at setup (none by default: UTC). */
   timeZone?: string;
+  /** Devices all `notify` calls of one request or job run send to at most together, as on Cloudflare (40); unlimited by default, as on Node. */
+  pushDeviceLimit?: number;
 }
 
 /**
@@ -203,6 +232,8 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
   const svc = options.shared?.svc ?? serviceContext(await migratedDb(), clock);
   const db = svc.db;
   if (!options.shared && options.setupComplete !== false) await completeSetup(svc);
+  const standIn = pushStandIn();
+  const testTransport = { [TEST_PUSH_TRANSPORT]: standIn.transport };
   const secretSource = (id: string) => (options.secrets && Object.hasOwn(options.secrets, id) ? options.secrets[id] : undefined);
   const app = createHousekey({
     db,
@@ -224,7 +255,9 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
     ...(options.fetch ? { fetch: options.fetch } : {}),
     apps: options.apps ?? [],
     modules: options.modules ?? [],
+    ...testTransport,
   });
+  const pushLimit = options.pushDeviceLimit !== undefined ? { pushDeviceLimit: options.pushDeviceLimit } : {};
   const hub = createLiveHub({
     modules: options.modules ?? [],
     db,
@@ -232,8 +265,12 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
     resetMarginMs: 0,
     ...(clockTimers.has(clock) ? { timers: clockTimers.get(clock)! } : {}),
     secrets: secretSource,
+    apps: options.apps ?? [],
+    ...pushLimit,
+    ...testTransport,
   });
   const published: PublishedEvent[] = [];
+  const jobNotifier = new Notifier({ svc, registry: new AppRegistry(options.apps ?? []), transport: standIn.transport });
   const livePlatform = (accept: LivePlatform['accept']): LivePlatform | undefined =>
     options.live === false
       ? undefined
@@ -258,9 +295,13 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
   };
   const send = async (path: string, init: RequestInit | undefined, clientIp: string | null | undefined, accept: LivePlatform['accept']): Promise<Response> => {
     const live = recordingLive(accept);
-    return app.fetch(new Request(ORIGIN + path, init), {
-      platform: { clientIp: clientIp === undefined ? '203.0.113.7' : clientIp, waitUntil: () => {}, ...(live ? { live } : {}) },
+    const background: Promise<unknown>[] = [];
+    const response = await app.fetch(new Request(ORIGIN + path, init), {
+      platform: { clientIp: clientIp === undefined ? '203.0.113.7' : clientIp, waitUntil: (promise) => background.push(promise), ...pushLimit, ...(live ? { live } : {}) },
     });
+    // What a route handed to waitUntil (notifications) is done by the time the test reads the response.
+    await Promise.allSettled(background);
+    return response;
   };
   return {
     app,
@@ -269,6 +310,29 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
     clock,
     request: (path, init, platform) => send(path, init, platform?.clientIp, refuse),
     published,
+    notified: standIn.notified,
+    push: {
+      async subscribe(person, subscribeOptions = {}) {
+        const keys = await makePushKeys();
+        const endpoint = subscribeOptions.endpoint ?? `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`;
+        const res = await send(
+          '/api/me/push',
+          {
+            method: 'PUT',
+            headers: { ...cookieHeader(person.token), Origin: ORIGIN, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }),
+          },
+          undefined,
+          refuse,
+        );
+        if (res.status !== 204) throw Object.assign(new Error(`turning notifications on was refused with ${res.status}`), { status: res.status });
+        return pushDevice(standIn, endpoint, keys);
+      },
+      answer(answer) {
+        standIn.answer = answer;
+      },
+      requests: standIn.requests,
+    },
     live: {
       async connect(person, connectOptions = {}) {
         let socket: TestLiveSocket | null = null;
@@ -296,6 +360,7 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
           waitUntil: (promise) => pending.push(promise),
           ...(live ? { live } : {}),
           ...(tickOptions.signal ? { signal: tickOptions.signal } : {}),
+          ...pushLimit,
         });
         await Promise.allSettled(pending);
         return ran;
@@ -312,16 +377,24 @@ export async function makeCore(options: MakeCoreOptions = {}): Promise<TestCore>
         const zone = await instanceTimeZone(db, canonicalTimeZone(options.timeZone));
         const live = recordingLive(refuse);
         const pending: Promise<unknown>[] = [];
+        const notifying: Promise<unknown>[] = [];
+        const notify = notifier(module, jobNotifier, { budget: pushBudget(options.pushDeviceLimit) });
         const ctx: JobContext = {
           secrets,
           db,
           publish: livePublisher(module, live, (promise) => pending.push(promise), false),
+          notify: (n) => {
+            const sending = notify(n);
+            notifying.push(sending);
+            return sending;
+          },
           now: clock(),
           timeZone: zone.zone,
           signal: runOptions.signal ?? new AbortController().signal,
         };
         await job.run(ctx);
         await Promise.allSettled(pending);
+        await Promise.allSettled(notifying);
       },
     },
   };

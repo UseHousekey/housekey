@@ -4,5 +4,5 @@
     "lib": ["ES2023", "WebWorker"],
     "types": []
   },
-  "include": ["sw.ts"]
+  "include": ["sw.ts", "notification.ts"]
 }

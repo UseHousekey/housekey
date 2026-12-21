@@ -42,6 +42,7 @@ The core never imports a specific app or module. The instance passes them in.
    - `GET /api/hk/health` answers `{"status":"ok"}` (`no-store`) for container health checks and uptime monitors. It is handled before migrations, the Origin check and the setup gate, so it answers before setup, and it reveals nothing about the instance. It touches the database only while the migrations fail: it retries them and answers 503 (`{"status":"error"}`) until they succeed, for example after a failed update.
    - `/api/<module>/...` checks the route's permission and calls the module. A route guarded by a secret skips the session, the Origin check and the view-as rule, and checks the `Authorization: Bearer` value instead (see [Routes protected by a secret](module-contract.md#routes-protected-by-a-secret)). For a remote module it checks the module's permission, then forwards the request to the module's service (a URL, or a service binding on Cloudflare) with only a few plain request headers and a 60-second ES256 token naming the person, and passes back the status, the body and a short list of response headers; the public keys are at `GET /api/hk/jwks`. See [Remote modules](module-contract.md#remote-modules).
    - `/api/admin/...` requires the admin permission and a step-up token.
+   - `GET /api/hk/push-key` gives a signed-in device the instance's notification key; `PUT` and `DELETE /api/me/push` turn notifications on and off for the device's session; see [Notifications](#notifications).
    - `GET /api/hk/live` upgrades to a WebSocket for live updates, after the same session check as any API call and an `Origin` that must be the instance's; see [Live updates](#live-updates).
    - `/admin` and `/admin/*` are only served to the admin (everyone else gets a 404): paths with a file extension come from the static assets, every other path gets the admin page (`/admin/index.html`), so deep links survive a reload. `/admin/manifest.webmanifest` is served to anyone, because browsers fetch manifests without cookies. Admin responses are `private, no-store` and carry `Cross-Origin-Opener-Policy: same-origin`.
 
@@ -84,7 +85,8 @@ All framework tables are prefixed `hk_`. Times are milliseconds since the epoch.
 | `hk_challenge` | WebAuthn challenges (single use, 5 minutes). |
 | `hk_rate` | Rate-limit counters. |
 | `hk_audit` | Audit log of admin actions, sign-ins and security events. Never contains tokens or codes. |
-| `hk_setup`, `hk_meta` | Setup state; instance secret used for keyed hashes, the signing key of remote module tokens, the time zone setup reported. |
+| `hk_setup`, `hk_meta` | Setup state; instance secret used for keyed hashes, the signing key of remote module tokens, the notification key (VAPID) and the instance's address it is sent with, the time zone setup reported. |
+| `hk_push_subscription` | One row per device that receives notifications, keyed by its session: the push service address, the device's public keys, when it last got one and how many deliveries failed. |
 | `hk_job` | Per module job: when its last run started and until when a running one holds it. |
 | `hk_migrations` | Applied migrations. |
 
@@ -137,6 +139,20 @@ Housekey owns the only service worker, at `/sw.js` with scope `/`. Apps must not
 - App files are network-first (so an updated app usually gets the new files; on a very slow network old and new can mix until the next reload), cached for offline use with a size cap.
 - API, admin, join, pairing and setup requests bypass the service worker entirely, so they are never cached and admin navigations keep their real Fetch Metadata.
 - When a person's app or app version changes, the toolkit clears the app caches and reloads, when the app is opened or brought back to the foreground.
+- It shows notifications and opens their path on a tap; see [Notifications](#notifications).
+
+## Notifications
+
+Modules call `notify` (see the [module contract](module-contract.md#notifications)); apps turn notifications on per device with the toolkit (see the [app contract](app-contract.md#notifications)).
+
+- **Subscriptions** belong to a session: `PUT /api/me/push` stores the browser's subscription for the calling session (one per session; an address that moves to a newer session leaves the old one), refused while viewing as someone. Signing out, revoking a session, replacing it when joining or pairing, recovery and disabling a person delete the rows in the same batch; the housekeeping that runs after an admin's step-up removes rows of sessions that expired. A send joins active sessions and active people, so a row that outlived its session never receives anything.
+- **Recipients** are worked out per call from roles and overrides, as for every request: holders of any of the given permissions, the given people, or both.
+- **The key** is one P-256 key pair in `hk_meta`, created on first use like the signing key of remote module tokens (same code). Its public half is `GET /api/hk/push-key`. The VAPID subject is the instance's address, which the core stores when a device subscribes, so jobs and the live hub, which have no request, can use it; an `https:` address is never replaced by another kind (development on `http://localhost`), and a non-`https:` subject is logged once, as only Chrome's push service is known to accept it. On Node the request URL, and so the address, comes from `PUBLIC_ORIGIN`. A VAPID token lasts 16 hours and is reused for 12 per push service.
+- **Encryption** is RFC 8291 (`aes128gcm`) with Web Crypto: an ephemeral ECDH key per message, so nothing in the database can decrypt one later. The payload is JSON: title, body, path, tag and icon, at most 3,993 bytes before encryption so one record fits in 4,096.
+- **Allowlist**: subscriptions are accepted, and each send is made, only for `https:` addresses on the push services of the browsers (`fcm.googleapis.com`, `*.push.apple.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`), without a port or credentials, of at most 2 KB. Without that, a signed-in device could make the server post to any address, the home network included. The request never follows a redirect, so a push service address that redirects can't lead the server elsewhere. The p256dh key must be a 65-byte P-256 point, the auth secret 16 bytes. The check runs again before every send, so a row from an older rule is never used.
+- **Delivery** runs with at most 10 requests at once, 10 seconds each, and is best effort: no retries, no queue. A 404 or 410 deletes the subscription, other failures are counted on it. On Cloudflare all calls of one request or one tick share a budget of 40 devices (each call of a live source in the Durable Object has its own), because a free Worker invocation may make 50 outgoing requests, the module's own included. An app icon that would push the payload over its limit is left out. Logs name the module and the push service host, never the address.
+- **The cap**: 30 notifications per person per module per hour, counted in `hk_rate`; the first one dropped in an hour is logged with the module and person id.
+- **The service worker** shows the notification, with a generic text in the browser's language when the payload can't be read (iPhone stops delivering to a site that shows nothing). A newer notification with the same tag replaces the older one and alerts again (`renotify`). A tap opens the path on the instance's origin only, reusing an open app window (`/` or under `/apps/`, never the admin section or setup). Signing out sends `Clear-Site-Data` with `storage`, which removes the service worker and with it the browser's subscription; the next sign-in subscribes again when the app starts.
 
 ## Migrations
 

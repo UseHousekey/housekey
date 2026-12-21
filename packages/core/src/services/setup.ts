@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import { constantTimeEqual, newId, newToken, sha256Hex } from '../crypto.js';
-import { hkAudit, hkInvite, hkPairCode, hkPasskey, hkPerson, hkPersonRole, hkRole, hkSession, hkSetup } from '../schema.js';
+import { hkAudit, hkInvite, hkPairCode, hkPasskey, hkPerson, hkPersonRole, hkPushSubscription, hkRole, hkSession, hkSetup } from '../schema.js';
 import { ADMIN_PERMISSION, adminHolders } from './admins.js';
 import { SESSION_LIFETIME_MS } from './claim.js';
 import type { ServiceContext } from './context.js';
@@ -211,6 +211,7 @@ export async function completeSetup(svc: ServiceContext, input: CompleteSetupInp
         ]),
     ...(input.recovery
       ? [
+          orm.run(sql`DELETE FROM ${hkPushSubscription} WHERE person_id = ${personId} AND ${claimed}`),
           orm.run(sql`UPDATE ${hkSession} SET revoked_at = ${now} WHERE person_id = ${personId} AND revoked_at IS NULL AND ${claimed}`),
           orm.run(sql`DELETE FROM ${hkPasskey} WHERE person_id = ${personId} AND ${claimed}`),
           orm.run(sql`UPDATE ${hkInvite} SET revoked_at = ${now}
@@ -219,6 +220,8 @@ export async function completeSetup(svc: ServiceContext, input: CompleteSetupInp
             WHERE person_id = ${personId} AND used_at IS NULL AND expires_at > ${now} AND ${claimed}`),
         ]
       : []),
+    orm.run(sql`DELETE FROM ${hkPushSubscription}
+      WHERE session_id IN (SELECT id FROM ${hkSession} WHERE token_hash = ${input.replacesTokenHash}) AND ${claimed}`),
     orm.run(sql`UPDATE ${hkSession} SET revoked_at = ${now} WHERE token_hash = ${input.replacesTokenHash} AND revoked_at IS NULL AND ${claimed}`),
     orm.all<{ id: string }>(sql`INSERT INTO ${hkSession}
         (id, person_id, token_hash, created_at, last_seen_at, expires_at, created_via, user_agent, stepup_token_hash, stepup_started_at, stepup_until)

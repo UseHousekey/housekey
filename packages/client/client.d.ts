@@ -89,3 +89,25 @@ export declare const live: {
    */
   subscribe(topic: string, handlers?: LiveHandlers): () => void;
 };
+
+/**
+ * Whether this device gets notifications: `unsupported` (no Web Push), `install-first` (iPhone or
+ * iPad Safari outside the home-screen app), `off`, `on`, or `blocked` (permission refused).
+ */
+export type PushState = 'unsupported' | 'install-first' | 'off' | 'on' | 'blocked';
+
+export declare const push: {
+  /** Whether this device gets notifications. */
+  state(): Promise<PushState>;
+  /**
+   * Asks the permission, subscribes and registers with the server; resolves with the new state.
+   * Call it from a tap, before any other `await`. Rejects with a `HousekeyError`: `network`, the
+   * server's code (such as `view_as_read_only`), or `push_unavailable` when the browser can't subscribe.
+   */
+  enable(): Promise<PushState>;
+  /**
+   * Turns notifications off for this device, here and on the server, until it signs out: after
+   * signing in again they come back while the browser's permission is granted.
+   */
+  disable(): Promise<PushState>;
+};

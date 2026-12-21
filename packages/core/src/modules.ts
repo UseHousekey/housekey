@@ -11,6 +11,10 @@ import { PERMISSION_PATTERN } from './services/permissions.js';
 import { checkLive, LiveHub, livePublisher, type CreateLiveHubOptions, type ModuleLive } from './live.js';
 import { secretsEqual } from './crypto.js';
 import { checkJobs, type ModuleJob } from './jobs.js';
+import { Notifier, notifier, pushBudget, type Notify } from './notify.js';
+import { pushTransportOf } from './push.js';
+import { AppRegistry } from './apps.js';
+import { defaultRandom } from './crypto.js';
 import { claimRate, ipBucket, readRates, retryAfterSeconds } from './services/rate.js';
 
 /** Text shown to the admin: one string, or one string per locale (`en` is required and the fallback). */
@@ -173,6 +177,14 @@ export interface SecretRouteContext<Secrets = AnySecrets> {
    * JSON or is over 64 KB as JSON is logged and dropped.
    */
   publish(topic: string, data: unknown, options?: { to?: readonly string[] }): void;
+  /**
+   * Sends a notification to the phones and computers of people who turned notifications on: by
+   * `to.permissions` (declared by this module) and/or `to.people`. Runs through `waitUntil`, so the
+   * response needn't wait; await it for `{ sent, dropped }`. Best effort, at most 30 per person per
+   * module per hour. Does nothing while an admin views as someone. Throws a `TypeError` for wrong
+   * options (see `NotifyOptions`).
+   */
+  notify: Notify;
   /**
    * Reads a JSON body: requires `Content-Type: application/json` (else 415), at most `maxBytes`
    * counted while streaming (default 65536; else 413) and valid JSON (else 400). The error
@@ -625,6 +637,7 @@ export function registerModuleRoutes(app: HousekeyApp, deps: CoreDeps, registere
     const redactions = secretRedactions(ownSecrets);
     const requestContext = (c: Context<HkEnv>, readOnly: boolean): SecretRouteContext => {
       const request = c.req.raw;
+      const budget = pushBudget(c.env.platform.pushDeviceLimit);
       return {
         request,
         url: new URL(request.url),
@@ -633,6 +646,11 @@ export function registerModuleRoutes(app: HousekeyApp, deps: CoreDeps, registere
         secrets: ownSecrets,
         clientIp: c.env.platform.clientIp,
         publish: livePublisher(module, c.env.platform.live, (promise) => c.env.platform.waitUntil(promise), readOnly),
+        notify: notifier(module, deps.notifier, {
+          skip: readOnly,
+          schedule: (promise) => c.env.platform.waitUntil(promise),
+          budget,
+        }),
         waitUntil: (promise) =>
           c.env.platform.waitUntil(
             redactions.length === 0
@@ -735,7 +753,10 @@ export function registerModuleRoutes(app: HousekeyApp, deps: CoreDeps, registere
 export function createLiveHub(options: CreateLiveHubOptions): LiveHub {
   const registered = validateModules(options.modules);
   const secrets = readModuleSecrets(registered, options.secrets);
+  const clock = options.clock ?? Date.now;
   return new LiveHub({
+    notifier: new Notifier({ svc: { db: options.db, clock, random: defaultRandom }, registry: new AppRegistry(options.apps ?? []), transport: pushTransportOf(options) }),
+    ...(options.pushDeviceLimit !== undefined ? { pushDeviceLimit: options.pushDeviceLimit } : {}),
     modules: registered.map(({ module }) => module),
     secrets: secrets.values,
     unconfigured: new Set(secrets.missing.keys()),

@@ -34,6 +34,8 @@ export const en = {
   'offline.heading': "You're offline",
   'offline.body': 'Check your internet connection and try again.',
   'offline.retry': 'Try again',
+  'push.genericTitle': 'New notification',
+  'push.genericBody': 'Open the app to see it.',
   'noAccess.heading': 'No access',
   'noAccess.body': 'This device no longer has access. Ask for a new invite link.',
   'noAccess.button': 'OK',

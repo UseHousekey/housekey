@@ -1,6 +1,7 @@
 // Served as /_hk/boot.js and inserted by the build before an app's first script, so it runs first.
 import { catalogs, DEFAULT_LOCALE } from '@housekey/core/i18n';
 import { STEPUP_STORAGE_KEY } from '@housekey/core/shared';
+import { repairPush } from './push.js';
 
 // An admin tab that navigates to an app must not carry the admin's step-up token into it. A page
 // restored from the back/forward cache doesn't run this script again, hence the pageshow listener.
@@ -36,6 +37,9 @@ if ('serviceWorker' in navigator) {
     console.warn('housekey: service worker registration failed', err);
   });
 }
+
+// Not while an admin views as someone: the device is the admin's, and the server refuses the write anyway.
+if (document.querySelector('meta[name="hk-runtime"]')?.getAttribute('data-view-as') !== '1') void repairPush();
 
 // The app's base is /apps/<id>/; client routers (Blazor's NavigationManager) need the URL inside it.
 if (appId && APP_ID.test(appId) && location.pathname === '/') {

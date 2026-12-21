@@ -19,6 +19,7 @@ export function SessionRow({ session, current, onChange }: { session: Session; c
         <strong>{deviceName(session.userAgent, session.label)}</strong>
         {current ? <span class="badge">{t('session.current')}</span> : null}
         {!active ? <span class="badge">{t('session.revoked')}</span> : null}
+        {active && session.notifications ? <span class="badge">{t('session.notifications')}</span> : null}
         <span class="muted small">
           {t('session.created', { age: formatAge(session.createdAt) })} · {t(`session.via.${session.createdVia}`)} · {t('session.lastSeen', { age: formatAge(session.lastSeenAt) })}
         </span>

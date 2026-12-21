@@ -3,5 +3,6 @@ import { startNodeServer } from '@housekey/node';
 import { notes } from '@housekey/example-notes-module';
 import { apps } from './generated/registry';
 import { hello, probe, unconfigured } from './probe-modules';
+import { pushStandIn } from './push-stand-in';
 
-await startNodeServer({ apps, modules: [notes, probe, unconfigured, hello] });
+await startNodeServer({ apps, modules: [notes, probe, unconfigured, hello], ...pushStandIn });

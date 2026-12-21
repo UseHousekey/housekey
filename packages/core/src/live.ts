@@ -1,8 +1,10 @@
 import { and, eq, gt, inArray, isNull } from 'drizzle-orm';
+import type { HousekeyAppEntry } from './apps.js';
 import type { HkDb } from './db.js';
 import { hkPerson, hkSession } from './schema.js';
 import { DAY_MS } from './services/context.js';
 import { PERMISSION_PATTERN } from './services/permissions.js';
+import { notifier, pushBudget, type Notifier, type Notify } from './notify.js';
 import { SIGNED_IN, type HousekeyModule, type LocalText, type SecretSource } from './modules.js';
 
 /** The WebSocket endpoint apps subscribe on. */
@@ -86,6 +88,11 @@ export interface LiveSourceContext {
   /** This module's declared secrets by id, frozen. Never put a value in a message or a log line. */
   secrets: Readonly<Record<string, string>>;
   db: HkDb;
+  /**
+   * Sends a notification to people's phones and computers, as `c.notify` in a route does. Never
+   * throws or rejects, like `publish`: wrong options are logged and nothing is sent.
+   */
+  notify: Notify;
 }
 
 /** A module's live updates. */
@@ -307,6 +314,10 @@ export interface LiveHubOptions {
    * runs on another machine with its own clock. 2 seconds by default.
    */
   resetMarginMs?: number;
+  /** Sends what sources `notify`. */
+  notifier?: Notifier;
+  /** Devices one `notify` call of a source may send to; unlimited when absent. */
+  pushDeviceLimit?: number;
 }
 
 /** Session ids, out of `ids`, that are neither revoked nor expired and whose person isn't disabled. */
@@ -339,6 +350,8 @@ export class LiveHub {
   readonly #clock: () => number;
   readonly #timers: LiveTimers;
   readonly #db: HkDb;
+  readonly #notifier: Notifier | undefined;
+  readonly #pushDeviceLimit: number | undefined;
   readonly #checkSessions: (ids: string[]) => Promise<Set<string>>;
   readonly #resetMargin: number;
   #resetAt = Number.NEGATIVE_INFINITY;
@@ -348,6 +361,8 @@ export class LiveHub {
     this.#clock = options.clock ?? Date.now;
     this.#timers = options.timers ?? realTimers;
     this.#db = options.db;
+    this.#notifier = options.notifier;
+    this.#pushDeviceLimit = options.pushDeviceLimit;
     this.#checkSessions = options.checkSessions ?? ((ids) => validSessions(options.db, ids, this.#clock()));
     this.#resetMargin = options.resetMarginMs ?? 2_000;
     for (const module of options.modules) {
@@ -705,6 +720,9 @@ export class LiveHub {
         console.error(`housekey: module ${source.module.id}: live message to ${id} dropped:`, source.redact(err));
       }
     };
+    // A source runs for a long time; each of its calls gets its own budget.
+    const limit = this.#pushDeviceLimit;
+    const sendNotification: Notify = (options) => notifier(source.module, this.#notifier, { budget: pushBudget(limit) })(options);
     const ctx: LiveSourceContext = {
       publish: (topicId, data, options = {}) =>
         guarded(topicId, () => {
@@ -742,6 +760,14 @@ export class LiveHub {
       signal: run.controller.signal,
       secrets: source.secrets,
       db: this.#db,
+      notify: (options) => {
+        try {
+          return sendNotification(options);
+        } catch (err) {
+          console.error(`housekey: module ${source.module.id}: notification dropped:`, source.redact(err));
+          return Promise.resolve({ sent: 0, dropped: 0 });
+        }
+      },
     };
     let running: Promise<void>;
     try {
@@ -809,4 +835,8 @@ export interface CreateLiveHubOptions {
   timers?: LiveTimers;
   checkSessions?: (ids: string[]) => Promise<Set<string>>;
   resetMarginMs?: number;
+  /** The app registry, for the app icon in notifications from sources. */
+  apps?: readonly HousekeyAppEntry[];
+  /** Devices one `notify` call of a source may send to; unlimited when absent. */
+  pushDeviceLimit?: number;
 }

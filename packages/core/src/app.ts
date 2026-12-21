@@ -4,12 +4,14 @@ import { registerAdminRoutes } from './admin-routes.js';
 import { AppRegistry, isAppId, type HousekeyAppEntry } from './apps.js';
 import { defaultRandom, sha256Hex, type RandomBytes } from './crypto.js';
 import type { HkDb } from './db.js';
-import { readFormField } from './http/body.js';
+import { readFormField, readJsonBody } from './http/body.js';
 import { errorResponse, HkHttpError, jsonError } from './http/errors.js';
 import { clearSessionCookie, readSessionToken, sessionCookie } from './http/cookie.js';
 import { appDocumentHeaders, applyApiHeaders, rewrap } from './http/headers.js';
 import { isNavigation } from './http/navigation.js';
 import { isOriginAllowed } from './http/origin.js';
+import { INSTANCE_ORIGIN_META, Notifier } from './notify.js';
+import { checkSubscription, pushTransportOf } from './push.js';
 import { JobScheduler } from './jobs.js';
 import { LIVE_PATH, type LivePlatform } from './live.js';
 import { createMigrationGate, migrate, MigrationError } from './migrator.js';
@@ -42,6 +44,7 @@ import { configuredSetupCode, SetupState } from './services/setup.js';
 import { ADMIN_PERMISSION } from './services/admins.js';
 import { ADMIN_PAGE_HEADER, checkStepUp, fromAdminPage, STEPUP_HEADER } from './services/stepup.js';
 import { exitViewAs, loadViewAsTarget, type ViewAsTarget } from './services/viewas.js';
+import { deleteSubscription, saveSubscription } from './services/push.js';
 import { canonicalTimeZone, instanceTimeZone } from './timezone.js';
 
 /** Per-request details supplied by the adapter. */
@@ -50,6 +53,8 @@ export interface Platform {
   waitUntil(promise: Promise<unknown>): void;
   /** Live updates; absent where the platform has none (Cloudflare without the `HK_LIVE` binding). */
   live?: LivePlatform;
+  /** Devices all `notify` calls of one request may send to together (Cloudflare: 40, as an invocation may make only 50 outgoing requests); unlimited when absent. */
+  pushDeviceLimit?: number;
 }
 
 /** Static file fetcher (Cloudflare: the ASSETS binding). */
@@ -157,11 +162,15 @@ export interface CoreDeps {
   configuredTimeZone: string | null;
   /** A `TIMEZONE` that was given but is no time zone name; it is ignored. */
   rejectedTimeZone: string | null;
+  /** Sends module notifications (Web Push). */
+  notifier: Notifier;
   auth(c: Context<HkEnv>): Promise<AuthResult>;
 }
 
 const HEALTH_PATH = '/api/hk/health';
 const JWKS_PATH = '/api/hk/jwks';
+const PUSH_KEY_PATH = '/api/hk/push-key';
+const PUSH_PATH = '/api/me/push';
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -244,6 +253,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   const hasRemote = modules.some(({ module }) => module.remote !== undefined);
   const isSecretRoute = secretRouteMatcher(modules);
   const configuredTimeZone = timeZoneSetting(options.config?.timeZone);
+  const pushTransport = pushTransportOf(options);
+  const notifier = new Notifier({ svc, registry, transport: pushTransport });
   const scheduler = new JobScheduler({
     modules: modules.map(({ module }) => module),
     db: options.db,
@@ -251,6 +262,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     secrets: moduleSecrets.values,
     unconfigured: new Set(moduleSecrets.missing.keys()),
     redactor: (id) => moduleRedactor(moduleSecrets.values.get(id) ?? {}),
+    notifier,
   });
   let warnedDefaultZone = false;
   const signer = tokenSigner(svc);
@@ -312,6 +324,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     assets: options.assets,
     modules: describeModules(modules, locale, moduleSecrets),
     configuredTimeZone,
+    notifier,
     rejectedTimeZone: configuredTimeZone === null && (options.config?.timeZone?.trim() ?? '') !== '' ? options.config!.timeZone!.trim() : null,
     auth,
   };
@@ -418,6 +431,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     const method = c.req.method.toUpperCase();
     if (method === 'GET' || method === 'HEAD' || c.res.status >= 400) return;
     if (!c.req.path.startsWith('/api/admin/') && !c.req.path.startsWith('/api/me/')) return;
+    // A device turning notifications on or off changes nobody's access, and devices do it on every app start.
+    if (c.req.path === PUSH_PATH) return;
     resetLive(c);
   });
 
@@ -570,6 +585,31 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     });
   });
 
+  app.get(PUSH_KEY_PATH, async (c) => {
+    const result = await auth(c);
+    if (result.status === 'none') return errorResponse('unauthenticated');
+    if (result.status === 'revoked') return errorResponse('revoked');
+    return c.json({ publicKey: await notifier.publicKey() }, 200, { 'Cache-Control': 'no-store' });
+  });
+
+  app.put(PUSH_PATH, async (c) => {
+    const result = await auth(c);
+    if (result.status === 'none') return errorResponse('unauthenticated');
+    if (result.status === 'revoked') return errorResponse('revoked');
+    const checked = checkSubscription(await readJsonBody(c.req.raw, 4096), pushTransport.allowed);
+    if (!checked.ok) return errorResponse('invalid_body', checked.message, undefined, 'invalid_subscription');
+    await saveSubscription(svc, { id: result.session.id, personId: result.person.id }, checked.value, new URL(c.req.url).origin, INSTANCE_ORIGIN_META);
+    return new Response(null, { status: 204 });
+  });
+
+  app.delete(PUSH_PATH, async (c) => {
+    const result = await auth(c);
+    if (result.status === 'none') return errorResponse('unauthenticated');
+    if (result.status === 'revoked') return errorResponse('revoked');
+    await deleteSubscription(svc, result.session.id);
+    return new Response(null, { status: 204 });
+  });
+
   app.get(LIVE_PATH, async (c) => {
     const request = c.req.raw;
     if (c.req.header('Upgrade')?.toLowerCase() !== 'websocket') return jsonError(426, 'upgrade_required', 'Connect with a WebSocket', { Upgrade: 'websocket' });
@@ -642,6 +682,8 @@ export interface TickPlatform {
   now?: number;
   /** The process outlives a run (Node), so it can keep a run that ignores its signal from being started twice. */
   longLived?: boolean;
+  /** Devices all `notify` calls of one tick may send to together; unlimited when absent. */
+  pushDeviceLimit?: number;
 }
 
 interface Scheduler {

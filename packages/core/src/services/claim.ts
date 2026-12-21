@@ -1,6 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { newId, newToken, sha256Hex } from '../crypto.js';
-import { hkAudit, hkInvite, hkPairCode, hkPerson, hkSession } from '../schema.js';
+import { hkAudit, hkInvite, hkPairCode, hkPerson, hkPushSubscription, hkSession } from '../schema.js';
 import { DAY_MS, type ServiceContext } from './context.js';
 
 export const SESSION_LIFETIME_MS = 400 * DAY_MS;
@@ -66,6 +66,9 @@ export async function claimThenInsertSession(svc: ServiceContext, options: Claim
     WHERE token_hash = ${replaces} AND revoked_at IS NULL AND ${newSessionExists}
     RETURNING id AS replaced_id`;
 
+  const unsubscribeReplaced = sql`DELETE FROM ${hkPushSubscription}
+    WHERE session_id IN (SELECT ${hkSession.id} FROM ${hkSession} WHERE ${hkSession.tokenHash} = ${replaces} AND ${hkSession.revokedAt} = ${now})`;
+
   const replacedId = sql`(SELECT ${hkSession.id} FROM ${hkSession} WHERE ${hkSession.tokenHash} = ${replaces} AND ${hkSession.revokedAt} = ${now})`;
   const audit = sql`INSERT INTO ${hkAudit} (id, at, actor_person_id, action, target, detail)
     SELECT ${newId(svc.random)}, ${now}, ${table.personId}, ${options.auditAction}, ${table.id},
@@ -79,6 +82,7 @@ export async function claimThenInsertSession(svc: ServiceContext, options: Claim
     svc.db.orm.all<{ id: string; person_id: string }>(insert),
     svc.db.orm.all<{ replaced_id: string }>(revokeReplaced),
     svc.db.orm.run(audit),
+    svc.db.orm.run(unsubscribeReplaced),
   ]);
   const row = (results[1] as { id: string; person_id: string }[])[0];
   if (!row) return null;

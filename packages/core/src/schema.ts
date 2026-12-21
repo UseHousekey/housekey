@@ -184,6 +184,27 @@ export const hkJob = sqliteTable(
   (t) => [primaryKey({ columns: [t.module, t.job] })],
 );
 
+/**
+ * The Web Push subscription of a signed-in device: one per session. Revoking the session, signing out
+ * and disabling the person delete it; sending also checks that the session and person are still active.
+ */
+export const hkPushSubscription = sqliteTable(
+  'hk_push_subscription',
+  {
+    sessionId: text('session_id').primaryKey(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => hkPerson.id),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    createdAt: integer('created_at').notNull(),
+    lastDeliveredAt: integer('last_delivered_at'),
+    failureCount: integer('failure_count').notNull().default(0),
+  },
+  (t) => [uniqueIndex('hk_push_subscription_endpoint_unique').on(t.endpoint), index('hk_push_subscription_person').on(t.personId)],
+);
+
 export const schema = {
   hkMeta,
   hkPerson,
@@ -199,6 +220,7 @@ export const schema = {
   hkAudit,
   hkSetup,
   hkJob,
+  hkPushSubscription,
 };
 
 export type HkSchema = typeof schema;

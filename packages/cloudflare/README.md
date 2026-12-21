@@ -19,6 +19,8 @@ export { HousekeyLive } from '@housekey/cloudflare';
 
 Without the binding the Worker still runs, with live updates off.
 
+Notifications from modules (`notify`) go out from the Worker, its `scheduled` handler or the object. A free Worker invocation may make 50 outgoing requests, shared with the module's own `fetch` calls, so all `notify` calls of one request or one tick reach at most 40 devices together, and each call of a live source in the object at most 40.
+
 Module jobs run from a cron trigger that calls the Worker's `scheduled` handler once a minute. It returns at once when no module has a job, without building the core, and uses one of the five cron triggers of a Cloudflare account:
 
 ```jsonc

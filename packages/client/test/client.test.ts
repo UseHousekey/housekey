@@ -7,6 +7,7 @@ interface FakeDocument {
   scriptData: Record<string, string> | null;
   listeners: Map<string, () => void>;
   appended: unknown[];
+  viewAs?: boolean;
 }
 
 let doc: FakeDocument;
@@ -65,6 +66,7 @@ beforeEach(() => {
     },
     querySelector: (selector: string) => {
       if (selector === 'script[data-app]') return doc.scriptData ? { dataset: doc.scriptData } : null;
+      if (selector === 'meta[name="hk-runtime"]') return { getAttribute: (name: string) => (name === 'data-view-as' && doc.viewAs ? '1' : null) };
       return null;
     },
     addEventListener: (type: string, fn: () => void) => doc.listeners.set(type, fn),
@@ -617,5 +619,212 @@ describe('live.subscribe()', () => {
     expect(warn).toHaveBeenCalledTimes(2);
     expect(String(warn.mock.calls[1]![0])).toContain('too many open tabs');
     warn.mockRestore();
+  });
+});
+
+describe('push', () => {
+  const ANDROID = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36';
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 Version/18.4 Mobile/15E148 Safari/604.1';
+  const KEY = `B${'A'.repeat(86)}`;
+
+  interface FakePush {
+    permission: NotificationPermission;
+    askAnswer: NotificationPermission;
+    subscription: { endpoint: string; key: Uint8Array; unsubscribe: ReturnType<typeof vi.fn> } | null;
+    subscribed: number;
+    storage: Map<string, string>;
+  }
+
+  function fakePush(ua = ANDROID, options: { standalone?: boolean; supported?: boolean } = {}): FakePush {
+    const state: FakePush = { permission: 'default', askAnswer: 'granted', subscription: null, subscribed: 0, storage: new Map() };
+    const pushManager = {
+      getSubscription: async () =>
+        state.subscription && {
+          options: { applicationServerKey: state.subscription.key.buffer },
+          unsubscribe: state.subscription.unsubscribe,
+          toJSON: () => ({ endpoint: state.subscription!.endpoint, keys: { p256dh: 'p', auth: 'a' } }),
+        },
+      subscribe: async ({ applicationServerKey }: { applicationServerKey: Uint8Array }) => {
+        state.subscribed++;
+        const unsubscribe = vi.fn(async () => {
+          state.subscription = null;
+          return true;
+        });
+        state.subscription = { endpoint: `https://fcm.googleapis.com/fcm/send/${state.subscribed}`, key: applicationServerKey, unsubscribe };
+        return pushManager.getSubscription();
+      },
+    };
+    const registration = { pushManager };
+    const navigatorValue: Record<string, unknown> = { userAgent: ua, maxTouchPoints: ua.includes('iPhone') ? 5 : 0, standalone: options.standalone ?? false };
+    if (options.supported !== false) {
+      navigatorValue.serviceWorker = { getRegistration: async () => registration, register: async () => registration, ready: Promise.resolve(registration) };
+      vi.stubGlobal('PushManager', function PushManager() {});
+      vi.stubGlobal('Notification', {
+        get permission() {
+          return state.permission;
+        },
+        requestPermission: async () => (state.permission = state.askAnswer),
+      });
+    } else {
+      vi.stubGlobal('PushManager', undefined);
+      vi.stubGlobal('Notification', undefined);
+    }
+    vi.stubGlobal('navigator', navigatorValue);
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: options.standalone ?? false }) });
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => state.storage.get(k) ?? null,
+      setItem: (k: string, v: string) => state.storage.set(k, v),
+      removeItem: (k: string) => state.storage.delete(k),
+    });
+    return state;
+  }
+
+  function serverAnswers() {
+    fetchMock.mockImplementation(async (url: string) => (url === '/api/hk/push-key' ? json(200, { publicKey: KEY }) : new Response(null, { status: 204 })));
+  }
+
+  it('says install-first on iPhone Safari outside the home-screen app, and unsupported without Web Push', async () => {
+    const client = await loadClient();
+    fakePush(IPHONE, { supported: false });
+    expect(await client.push.state()).toBe('install-first');
+    expect(await client.push.enable()).toBe('install-first');
+    fakePush(IPHONE, { standalone: true });
+    expect(await client.push.state()).toBe('off');
+    fakePush(ANDROID, { supported: false });
+    expect(await client.push.state()).toBe('unsupported');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('goes from off to on: asks permission, subscribes with the server key and registers', async () => {
+    const client = await loadClient();
+    const state = fakePush();
+    serverAnswers();
+    expect(await client.push.state()).toBe('off');
+    expect(await client.push.enable()).toBe('on');
+    expect(state.subscribed).toBe(1);
+    const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit).method === 'PUT') as [string, RequestInit];
+    expect(put[0]).toBe('/api/me/push');
+    expect(JSON.parse(put[1].body as string)).toEqual({ endpoint: 'https://fcm.googleapis.com/fcm/send/1', keys: { p256dh: 'p', auth: 'a' } });
+    expect(await client.push.state()).toBe('on');
+  });
+
+  it('says blocked when the permission is refused', async () => {
+    const client = await loadClient();
+    const state = fakePush();
+    state.askAnswer = 'denied';
+    expect(await client.push.enable()).toBe('blocked');
+    expect(await client.push.state()).toBe('blocked');
+    expect(state.subscribed).toBe(0);
+    state.permission = 'default';
+    state.askAnswer = 'default';
+    expect(await client.push.enable()).toBe('off');
+  });
+
+  it('turns off here and on the server, and the start-up repair leaves it off', async () => {
+    const client = await loadClient();
+    const state = fakePush();
+    serverAnswers();
+    await client.push.enable();
+    expect(await client.push.disable()).toBe('off');
+    expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/me/push' && (init as RequestInit).method === 'DELETE')).toBe(true);
+    const { repairPush } = await import('../src/push');
+    fetchMock.mockClear();
+    await repairPush();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(state.subscription).toBeNull();
+  });
+
+  it('repairs itself at start-up while permission is granted: subscribes again after a sign-out and when the key changed', async () => {
+    const state = fakePush();
+    serverAnswers();
+    state.permission = 'granted';
+    const { repairPush } = await import('../src/push');
+    await repairPush();
+    expect(state.subscribed).toBe(1);
+    const firstUnsubscribe = state.subscription!.unsubscribe;
+    await repairPush();
+    expect(state.subscribed).toBe(1);
+    fetchMock.mockImplementation(async (url: string) => (url === '/api/hk/push-key' ? json(200, { publicKey: `B${'Q'.repeat(86)}` }) : new Response(null, { status: 204 })));
+    await repairPush();
+    expect(firstUnsubscribe).toHaveBeenCalled();
+    expect(state.subscribed).toBe(2);
+    expect(fetchMock.mock.calls.filter(([url, init]) => url === '/api/me/push' && (init as RequestInit).method === 'PUT')).toHaveLength(3);
+  });
+
+  it('stays off when the server refuses the subscription: the browser subscription made for it is removed', async () => {
+    const client = await loadClient();
+    const state = fakePush();
+    fetchMock.mockImplementation(async (url: string) =>
+      url === '/api/hk/push-key' ? json(200, { publicKey: KEY }) : json(400, { error: 'invalid_body', reason: 'invalid_subscription', message: 'endpoint is not a known push service' }),
+    );
+    await expect(client.push.enable()).rejects.toMatchObject({ name: 'HousekeyError', status: 400, code: 'invalid_body', reason: 'invalid_subscription' });
+    expect(state.subscribed).toBe(1);
+    expect(state.subscription).toBeNull();
+    expect(await client.push.state()).toBe('off');
+  });
+
+  it('keeps a subscription it did not make when the server refuses at start-up', async () => {
+    const state = fakePush();
+    serverAnswers();
+    state.permission = 'granted';
+    const { repairPush } = await import('../src/push');
+    await repairPush();
+    fetchMock.mockImplementation(async (url: string) => (url === '/api/hk/push-key' ? json(200, { publicKey: KEY }) : json(503, { error: 'unavailable' })));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await repairPush();
+    warn.mockRestore();
+    expect(state.subscription).not.toBeNull();
+  });
+
+  it('refuses during view-as before asking or subscribing, so the admin device is never subscribed', async () => {
+    const client = await loadClient();
+    const state = fakePush();
+    serverAnswers();
+    doc.viewAs = true;
+    await expect(client.push.enable()).rejects.toMatchObject({ name: 'HousekeyError', status: 403, code: 'view_as_read_only' });
+    await expect(client.push.disable()).rejects.toMatchObject({ code: 'view_as_read_only' });
+    expect(state.permission).toBe('default');
+    expect(state.subscribed).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects with push_unavailable when the browser cannot subscribe', async () => {
+    const client = await loadClient();
+    const state = fakePush();
+    serverAnswers();
+    const registration = await (navigator as unknown as { serviceWorker: { ready: Promise<{ pushManager: { subscribe: unknown } }> } }).serviceWorker.ready;
+    registration.pushManager.subscribe = async () => {
+      throw new DOMException('Registration failed - push service not available', 'AbortError');
+    };
+    await expect(client.push.enable()).rejects.toMatchObject({ name: 'HousekeyError', status: 0, code: 'push_unavailable' });
+    expect(state.subscription).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
+  it('rejects with push_unavailable when the service worker never starts', async () => {
+    vi.useFakeTimers();
+    const client = await loadClient();
+    fakePush();
+    serverAnswers();
+    (navigator as unknown as { serviceWorker: { ready: Promise<unknown> } }).serviceWorker.ready = new Promise(() => {});
+    const enabling = client.push.enable();
+    const checked = expect(enabling).rejects.toMatchObject({ code: 'push_unavailable' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await checked;
+  });
+
+  it('fetches the key while the permission question is open', async () => {
+    const client = await loadClient();
+    const state = fakePush();
+    serverAnswers();
+    let keyFetchedBeforeAnswer = false;
+    const ask = state;
+    (Notification as unknown as { requestPermission: () => Promise<NotificationPermission> }).requestPermission = async () => {
+      await Promise.resolve();
+      keyFetchedBeforeAnswer = fetchMock.mock.calls.some(([url]) => url === '/api/hk/push-key');
+      return (ask.permission = 'granted');
+    };
+    expect(await client.push.enable()).toBe('on');
+    expect(keyFetchedBeforeAnswer).toBe(true);
   });
 });

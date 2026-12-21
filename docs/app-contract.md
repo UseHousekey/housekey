@@ -324,7 +324,7 @@ import { me, api } from '/_hk/client.js';
 Use one variant per page: a bundled copy and `/_hk/client.js` keep separate state (separate `me()` caches, and `instanceof HousekeyError` only matches errors of its own copy).
 
 ```ts
-import { me, can, api, signOut, pairing, install, onAppChange, live } from '@housekey/client';
+import { me, can, api, signOut, pairing, install, onAppChange, live, push } from '@housekey/client';
 
 onAppChange();                     // once, at startup
 const who = await me();            // cached per page; me({ refresh: true }) to refetch
@@ -350,6 +350,7 @@ await api('notes', `/${id}`, { method: 'PUT', json: { body } });  // PUT /api/no
 | `install.platform()` | `'ios-safari'`, `'ios-standalone'`, `'android'`, `'desktop'`, `'in-app-browser'` or `'other'`, for showing install instructions. |
 | `install.isStandalone()` | Whether the app runs installed. |
 | `live.subscribe(topic, handlers)` | Subscribes to a module's live topic; returns `stop()`. See [Live updates](#live-updates). |
+| `push.state()`, `push.enable()`, `push.disable()` | Whether this device gets notifications, and turning them on and off. See [Notifications](#notifications). |
 | `onAppChange()` | **Call once at startup.** Watches for a different app for this person (only possible with several apps), a new app version, or a different person behind the session (view-as starting or ending, another person joining on this device), on load and when the app returns to the foreground, at most once a minute. On a change it clears the app caches and reloads. Does nothing when the page wasn't served by Housekey (for example a Vite dev server). |
 
 ## Live updates
@@ -391,6 +392,48 @@ The protocol, for apps that don't use the toolkit: `GET /api/hk/live` with `Upgr
 | server → browser | `{"topic":"…","reset":true}`, `{"topic":"…","key":"…","data":…}` (`key` only for kept values), `{"topic":"…","forget":"…"}`, `{"topic":"…","error":"forbidden"}` or `"unknown_topic"`, `pong` |
 
 Close codes: `4000` reconnect now (access changed, or the socket is 24 hours old), `4401` the session is no longer valid, `4429` too many sockets, topics, frames or subscriptions, or the browser doesn't read what it is sent, `1001` the server shuts down (or, on Cloudflare, the socket sent nothing for 90 seconds), `1008` a frame that isn't part of the protocol, `1011` the server couldn't store the socket's state. A socket closed with `4000` soon after opening should reconnect with the usual delay, not at once. Limits: 8 sockets per session, 32 topics per socket and per frame, 64 subscriptions per socket per minute, 4 KB per frame from the browser and 20 frames per 10 seconds; subscribing again to a topic the socket already has changes nothing.
+
+## Notifications
+
+Modules send notifications to people's phones and computers (see the [module contract](module-contract.md#notifications)); the framework's service worker shows them, so an app needs no service worker code. Each device turns them on once, from the app:
+
+```ts
+import { push } from '@housekey/client';
+
+let state = await push.state(); // 'unsupported' | 'install-first' | 'off' | 'on' | 'blocked'
+render(state);
+
+button.addEventListener('click', async () => {
+  try {
+    state = state === 'on' ? await push.disable() : await push.enable();
+  } catch (err) {
+    showError(err); // a HousekeyError, see below
+    state = await push.state();
+  }
+  render(state);
+});
+
+// The person can change the permission in the settings while the app is in the background.
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible') render((state = await push.state()));
+});
+```
+
+| State | Meaning | Show |
+|---|---|---|
+| `off` | Possible, not on | a switch to turn them on |
+| `on` | This device receives notifications | the switch, on |
+| `blocked` | The person said no to the browser's question | where to allow them again: the browser's site settings (on iPhone: Settings → Notifications → the app) |
+| `install-first` | iPhone or iPad in Safari, not the home-screen app | that notifications work once the app is on the home screen, and how to put it there (Share → Add to Home Screen). Housekey shows no such guidance itself; show it where `install.platform()` is `'ios-safari'`, for example next to the pairing button (see [Pairing an installed iPhone app](#pairing-an-installed-iphone-app)) |
+| `unsupported` | The browser has no Web Push | nothing |
+
+- **The app decides where the switch lives**, for example on its settings or welcome screen. Only offer it to people a module notifies.
+- **`enable()` must run from a tap**, as the first thing the click handler awaits: iPhone refuses the permission question otherwise. It asks the permission, subscribes with the instance's key and registers the device, and resolves with the new state (`blocked` when the person said no). It rejects with a `HousekeyError`: `network` when the server can't be reached, the server's code when it refuses (`view_as_read_only` while the admin views the app as someone, before anything is asked or subscribed), and `push_unavailable` (status 0) when the browser can't subscribe, for example when its push service is turned off or the service worker doesn't start. After a rejection the device stays off.
+- **`disable()`** turns them off for this device, in the browser and on the server, and resolves with the new state. It lasts until the device signs out: after signing in again, the app turns them back on while the browser's permission is granted (see below). Blocking them in the browser's or phone's settings is for good.
+- **The device repairs itself.** While the permission is granted and notifications weren't turned off since the device signed in, every app start registers the device again: after signing in again (signing out removes the service worker, and with it the subscription) and after the instance's key changed. Nothing to call.
+- **One device, one session.** The subscription belongs to the device's session: signing out, the admin revoking the device and disabling the person end it. The admin's device list shows which devices receive notifications.
+- **HTTPS only**, as for the rest of Housekey. `http://localhost` works for development in Chrome; other browsers' push services may refuse an instance address that isn't `https:`, which the server logs once.
+- A tap opens the notification's path in an open app window of the instance (never in the admin section), or a new one; a notification that can't be read still shows a generic one, because iPhone requires that.
 
 ## Storing data on the device
 

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { announceSetup } from '@housekey/core';
-import { ADMIN_PAGE_HEADER, hkAudit, hkInvite, hkMeta, hkPairCode, hkPasskey, hkPerson, hkRate, hkSession, hkSetup, invites, SETUP_CODE_MIN_LENGTH, TIME_ZONE_META } from '@housekey/core/internal';
+import { ADMIN_PAGE_HEADER, hkAudit, hkInvite, hkMeta, hkPairCode, hkPasskey, hkPerson, hkPushSubscription, hkRate, hkSession, hkSetup, invites, SETUP_CODE_MIN_LENGTH, TIME_ZONE_META } from '@housekey/core/internal';
 import { adminApi, adminHeaders, adminPageNonceFor, makeAdmin, postJson } from '../../testing/src/admin';
-import { cookieHeader, makeCore, ORIGIN, sessionTokenFrom, type TestCore } from '../../testing/src/helpers';
+import { cookieHeader, joinAs, makeCore, ORIGIN, sessionTokenFrom, type TestCore } from '../../testing/src/helpers';
 import { softPasskey, type SoftPasskey } from '../../testing/src/webauthn';
 
 const CONFIGURED = 'correct-horse-battery';
@@ -375,6 +375,7 @@ describe('recovery', () => {
     const invite = await invites.createInvite(core.svc, admin.personId);
     const pair = await core.request('/api/me/pair-code', { method: 'POST', headers: { ...adminHeaders(admin), Origin: ORIGIN } });
     expect(pair.status).toBe(200);
+    await core.push.subscribe(admin);
     await core.svc.db.orm.update(hkSetup).set({ completedAt: null }).where(eq(hkSetup.id, 1));
     const reopened = await makeCore({ shared: core, setupCode: CONFIGURED });
 
@@ -402,6 +403,20 @@ describe('recovery', () => {
     const codes = await core.svc.db.orm.select().from(hkPairCode).where(eq(hkPairCode.personId, admin.personId));
     expect(codes).toHaveLength(1);
     expect(codes[0]!.expiresAt).toBe(core.clock.now);
+    expect(await core.svc.db.orm.select().from(hkPushSubscription)).toEqual([]);
+  });
+
+  it('removes the notifications of the session the recovering device carried', async () => {
+    const core = await makeCore();
+    await makeAdmin(core, 'Alice');
+    const bob = await joinAs(core, 'Bob');
+    await core.push.subscribe(bob);
+    await core.svc.db.orm.update(hkSetup).set({ completedAt: null }).where(eq(hkSetup.id, 1));
+    const reopened = await makeCore({ shared: core });
+    const code = await loggedCode(reopened);
+    const setup = await runSetup(reopened, code, await softPasskey(ORIGIN), 'Ignored', cookieHeader(bob.token));
+    expect((await setup.finish()).status).toBe(200);
+    expect(await core.svc.db.orm.select().from(hkPushSubscription)).toEqual([]);
   });
 
   it('keeps the other people untouched', async () => {

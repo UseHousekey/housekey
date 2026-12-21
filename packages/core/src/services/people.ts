@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { newId } from '../crypto.js';
-import { hkInvite, hkPerson, hkSession } from '../schema.js';
+import { hkInvite, hkPerson, hkPushSubscription, hkSession } from '../schema.js';
 import { assertSingleAdmin } from './admins.js';
 import { auditInsert, auditInsertWhere } from './audit.js';
 import type { ServiceContext } from './context.js';
@@ -189,6 +189,7 @@ export async function disablePerson(svc: ServiceContext, id: string, actorPerson
       .set({ revokedAt: now })
       .where(and(eq(hkInvite.personId, id), isNull(hkInvite.usedAt), isNull(hkInvite.revokedAt))),
     svc.db.orm.update(hkSession).set({ viewAsPersonId: null }).where(eq(hkSession.viewAsPersonId, id)),
+    svc.db.orm.delete(hkPushSubscription).where(eq(hkPushSubscription.personId, id)),
   ]);
   return rows.length > 0;
 }
