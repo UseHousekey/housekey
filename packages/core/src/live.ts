@@ -7,6 +7,10 @@ import { PERMISSION_PATTERN } from './services/permissions.js';
 import { notifier, pushBudget, type Notifier, type Notify } from './notify.js';
 import { SIGNED_IN, type HousekeyModule, type LocalText, type SecretSource } from './modules.js';
 
+function randomToken(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /** The WebSocket endpoint apps subscribe on. */
 export const LIVE_PATH = '/api/hk/live';
 
@@ -119,6 +123,11 @@ export interface LiveIdentity {
   permissions: string[];
   /** When the core started checking the session: a socket checked before the latest reset is sent away with `4000`. */
   checkedAt: number;
+  /**
+   * The token of the reset the browser was sent away with (`?reset=` on the upgrade). It only
+   * becomes known with that reset, so a check that carries the latest one started after it.
+   */
+  resetToken?: string;
 }
 
 /** An event published from a route: `data` is JSON text; `to` limits it to these person ids. */
@@ -355,6 +364,7 @@ export class LiveHub {
   readonly #checkSessions: (ids: string[]) => Promise<Set<string>>;
   readonly #resetMargin: number;
   #resetAt = Number.NEGATIVE_INFINITY;
+  #resetToken: string | null = null;
   #closed = false;
 
   constructor(options: LiveHubOptions) {
@@ -397,8 +407,8 @@ export class LiveHub {
 
   /**
    * Takes a socket the core accepted for `identity`. An identity checked before the latest reset
-   * gets `4000`, so it is checked again; a session with too many sockets gets `4429`, after its
-   * dead sockets are dropped.
+   * (within the margin, unless it carries that reset's token) gets `4000` with the token, so it is
+   * checked again; a session with too many sockets gets `4429`, after its dead sockets are dropped.
    */
   open(socket: LiveSocket, identity: LiveIdentity): void {
     if (this.#closed) {
@@ -406,8 +416,9 @@ export class LiveHub {
       return;
     }
     // The access in the identity may predate a change that the reset was for.
-    if (identity.checkedAt < this.#resetAt + this.#resetMargin) {
-      socket.close(LIVE_CLOSE.reconnect, 'reconnect');
+    const fresh = this.#resetToken !== null && identity.resetToken === this.#resetToken;
+    if (identity.checkedAt < this.#resetAt + this.#resetMargin && !fresh) {
+      socket.close(LIVE_CLOSE.reconnect, this.#resetReason());
       return;
     }
     const now = this.#clock();
@@ -524,11 +535,15 @@ export class LiveHub {
 
   /**
    * Closes every socket with `4000`, so each reconnects and is checked again; a socket whose
-   * identity was checked before now is sent away the same way when it arrives.
+   * identity was checked before now is sent away the same way when it arrives. The close reason,
+   * `reconnect <token>`, carries a new random token: a browser that comes back with it was checked
+   * after this reset, so it is let in at once, without waiting out the margin.
    */
   reset(): void {
     this.#resetAt = this.#clock();
-    for (const socket of [...this.#sockets.keys()]) this.#drop(socket, LIVE_CLOSE.reconnect, 'reconnect', false);
+    this.#resetToken = randomToken();
+    const reason = this.#resetReason();
+    for (const socket of [...this.#sockets.keys()]) this.#drop(socket, LIVE_CLOSE.reconnect, reason, false);
     this.#updateSources();
   }
 
@@ -657,6 +672,10 @@ export class LiveHub {
       this.#drop(socket, LIVE_CLOSE.goingAway, 'send failed', update);
       return false;
     }
+  }
+
+  #resetReason(): string {
+    return this.#resetToken === null ? 'reconnect' : `reconnect ${this.#resetToken}`;
   }
 
   #drop(socket: LiveSocket, code: number, reason: string, update = true): void {

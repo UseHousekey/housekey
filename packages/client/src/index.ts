@@ -343,6 +343,10 @@ const liveTopics = new Map<string, LiveTopicState>();
 let liveSocket: WebSocket | null = null;
 let liveOpen = false;
 let liveOpenedAt = 0;
+/** Whether the current socket received a frame, which a socket the server refuses never does. */
+let liveHeard = false;
+/** The token of the latest reset this page was sent away with; the next upgrade carries it. */
+let liveResetToken: string | null = null;
 let liveAttempts = 0;
 let liveRefused = 0;
 let liveRetry: ReturnType<typeof setTimeout> | null = null;
@@ -418,7 +422,7 @@ function liveConnect(): void {
   liveClearTimers();
   if (liveTopics.size === 0 || liveSocket) return;
   for (const state of liveTopics.values()) if (state.status !== 'forbidden') liveSetStatus(state, 'connecting');
-  const url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${LIVE_URL}`;
+  const url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${LIVE_URL}${liveResetToken ? `?reset=${liveResetToken}` : ''}`;
   let socket: WebSocket;
   try {
     socket = new WebSocket(url);
@@ -428,6 +432,7 @@ function liveConnect(): void {
   }
   liveSocket = socket;
   liveOpen = false;
+  liveHeard = false;
   socket.addEventListener('open', () => {
     if (liveSocket !== socket) return;
     liveOpen = true;
@@ -445,6 +450,8 @@ function liveConnect(): void {
     if (livePong) clearTimeout(livePong);
     livePong = null;
     if (event.data === 'pong' || typeof event.data !== 'string') return;
+    liveHeard = true;
+    liveResetToken = null;
     let frame: LiveFrame;
     try {
       frame = JSON.parse(event.data) as LiveFrame;
@@ -472,7 +479,7 @@ function liveConnect(): void {
       }
     }
   });
-  socket.addEventListener('close', (event: CloseEvent) => liveClosed(socket, event.code));
+  socket.addEventListener('close', (event: CloseEvent) => liveClosed(socket, event.code, event.reason));
   if (!liveVisibility && typeof document !== 'undefined') {
     liveVisibility = true;
     document.addEventListener('visibilitychange', () => {
@@ -491,18 +498,22 @@ function liveConnect(): void {
   }
 }
 
-function liveClosed(socket: WebSocket, code: number): void {
+function liveClosed(socket: WebSocket, code: number, reason = ''): void {
   if (liveSocket !== socket) return;
   const opened = liveOpen;
   const stable = opened && Date.now() - liveOpenedAt >= LIVE_STABLE_MS;
+  const token = code === LIVE_RECONNECT ? /^reconnect ([0-9a-f]{32})$/.exec(reason)?.[1] : undefined;
+  if (token) liveResetToken = token;
   liveSocket = null;
   liveOpen = false;
   liveClearTimers();
   for (const state of liveTopics.values()) if (state.status !== 'forbidden') liveSetStatus(state, 'offline');
   if (liveTopics.size === 0) return;
   if (stable) liveAttempts = 0;
-  // Only a connection that worked for a while reconnects at once, so a server that keeps closing fresh sockets gets the backoff.
-  if (code === LIVE_RECONNECT && stable) {
+  // Only a connection that worked for a while, or one the server let in and then reset for an access
+  // change, reconnects at once, so a server that keeps closing fresh sockets gets the backoff. The
+  // reset's token lets the next upgrade in, even within the server's margin after the reset.
+  if (code === LIVE_RECONNECT && (stable || (token !== undefined && liveHeard))) {
     liveConnect();
     return;
   }

@@ -621,12 +621,14 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     const live = c.env.platform.live;
     if (!live) return errorResponse('live_unavailable');
     const viewed = viewedPerson(result);
+    const resetToken = c.req.query('reset');
     return live.accept(request, {
       personId: viewed.person.id,
       sessionId: result.session.id,
       expiresAt: result.session.expiresAt,
       permissions: [...viewed.permissions],
       checkedAt: result.checkedAt,
+      ...(resetToken && /^[0-9a-f]{32}$/.test(resetToken) ? { resetToken } : {}),
     });
   });
 

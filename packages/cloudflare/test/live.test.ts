@@ -33,8 +33,8 @@ interface Client {
   waitClosed(): Promise<{ code: number; reason: string }>;
 }
 
-async function connect(cookie: string, headers: Record<string, string> = {}): Promise<Client> {
-  const res = await fetchWorker('/api/hk/live', { headers: { ...UPGRADE, Cookie: cookie, ...headers } });
+async function connect(cookie: string, headers: Record<string, string> = {}, query = ''): Promise<Client> {
+  const res = await fetchWorker(`/api/hk/live${query}`, { headers: { ...UPGRADE, Cookie: cookie, ...headers } });
   expect(res.status).toBe(101);
   const socket = res.webSocket!;
   socket.accept();
@@ -173,7 +173,7 @@ describe('live updates on Cloudflare', () => {
     client.socket.close(1000);
   });
 
-  it('closes every socket with 4000 after an access change', async () => {
+  it('closes every socket with 4000 after an access change, and lets a browser back in at once with the token of the reset', async () => {
     const alice = await signIn('Alice', ['notes.read']);
     const bob = await signIn('Bob', ['notes.read']);
     const client = await connect(bob.cookie);
@@ -181,7 +181,23 @@ describe('live updates on Cloudflare', () => {
     await client.waitFor((f) => (f as { reset?: boolean }).reset === true);
     const out = await fetchWorker('/api/me/signout', { method: 'POST', headers: { Cookie: alice.cookie, Origin: ORIGIN } });
     expect(out.status).toBe(204);
-    expect((await client.waitClosed()).code).toBe(4000);
+    const closed = await client.waitClosed();
+    expect(closed.code).toBe(4000);
+
+    // Within the margin after the reset, only a browser that brings the reset's token is let in.
+    const token = /^reconnect ([0-9a-f]{32})$/.exec(closed.reason)?.[1];
+    expect(token).toBeDefined();
+
+    const early = await connect(bob.cookie);
+    expect(await early.waitClosed()).toEqual({ code: 4000, reason: `reconnect ${token}` });
+    const stale = await connect(bob.cookie, {}, `?reset=${'0'.repeat(32)}`);
+    expect((await stale.waitClosed()).code).toBe(4000);
+
+    const back = await connect(bob.cookie, {}, `?reset=${token}`);
+    back.socket.send(JSON.stringify({ subscribe: ['notes.changes'] }));
+    await back.waitFor((f) => (f as { reset?: boolean }).reset === true);
+    expect(back.closed).toBeNull();
+    back.socket.close(1000);
   });
 
   it('answers 403 to an upgrade from another origin', async () => {

@@ -181,6 +181,7 @@ function parseIdentity(value: string | null): LiveIdentity | null {
       typeof parsed.sessionId === 'string' &&
       typeof parsed.expiresAt === 'number' &&
       typeof parsed.checkedAt === 'number' &&
+      (parsed.resetToken === undefined || typeof parsed.resetToken === 'string') &&
       Array.isArray(parsed.permissions) &&
       parsed.permissions.every((p) => typeof p === 'string');
     return ok ? (parsed as LiveIdentity) : null;

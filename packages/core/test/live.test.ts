@@ -387,7 +387,7 @@ describe('access changes', () => {
     expect((await adminApi(core, admin, 'PATCH', '/people/nobody', { name: 'X' })).status).toBe(404);
     expect(socket.closed).toBeNull();
     expect((await adminApi(core, admin, 'PATCH', `/people/${bob.personId}`, { name: 'Robert' })).status).toBe(200);
-    expect(socket.closed).toEqual({ code: 4000, reason: 'reconnect' });
+    expect(socket.closed).toEqual({ code: 4000, reason: expect.stringMatching(RESET_REASON) });
   });
 
   it('sends a socket checked before the latest reset away with 4000', async () => {
@@ -408,6 +408,33 @@ describe('access changes', () => {
     hub.close();
   });
 
+  it('lets an identity that carries the latest reset token in within the margin', async () => {
+    core = await makeCore({ modules: [board()] });
+    const hub = createLiveHub({ modules: [board()], db: core.db, clock: core.clock, resetMarginMs: 2_000 });
+    const open = fakeSocket();
+    hub.open(open, { ...IDENTITY, checkedAt: core.clock.now });
+    core.clock.advance(5);
+    hub.reset();
+    expect(open.closed).toBe(4000);
+    const token = /^reconnect ([0-9a-f]{32})$/.exec(open.reason ?? '')?.[1];
+    expect(token).toBeDefined();
+
+    const without = fakeSocket();
+    hub.open(without, { ...IDENTITY, checkedAt: core.clock.now + 10 });
+    expect([without.closed, without.reason]).toEqual([4000, `reconnect ${token}`]);
+    const back = fakeSocket();
+    hub.open(back, { ...IDENTITY, checkedAt: core.clock.now + 10, resetToken: token });
+    expect(back.closed).toBeNull();
+
+    // A later reset makes the token stale.
+    hub.reset();
+    expect(back.reason).not.toBe(open.reason);
+    const stale = fakeSocket();
+    hub.open(stale, { ...IDENTITY, checkedAt: core.clock.now + 10, resetToken: token });
+    expect([stale.closed, stale.reason]).toEqual([4000, back.reason]);
+    hub.close();
+  });
+
   it('closes every socket with 4000 when joining or pairing replaces the session of the device', async () => {
     core = await makeCore({ modules: [board()] });
     const alice = await joinAs(core, 'Alice');
@@ -417,7 +444,7 @@ describe('access changes', () => {
     expect((await postJoin(core, (await invites.createInvite(core.svc, carol.id)).token)).status).toBe(303);
     expect(socket.closed).toBeNull();
     expect((await postJoin(core, (await invites.createInvite(core.svc, carol.id)).token, cookieHeader(bob.token))).status).toBe(303);
-    expect(socket.closed).toEqual({ code: 4000, reason: 'reconnect' });
+    expect(socket.closed).toEqual({ code: 4000, reason: expect.stringMatching(RESET_REASON) });
 
     const codeRes = await core.request('/api/me/pair-code', { method: 'POST', headers: { Origin: ORIGIN, ...cookieHeader(alice.token) } });
     const { code } = (await codeRes.json()) as { code: string };
@@ -428,7 +455,7 @@ describe('access changes', () => {
       body: new URLSearchParams({ code }).toString(),
     });
     expect(paired.status).toBe(303);
-    expect(socket.closed).toEqual({ code: 4000, reason: 'reconnect' });
+    expect(socket.closed).toEqual({ code: 4000, reason: expect.stringMatching(RESET_REASON) });
   });
 
   it("doesn't renew the session on the upgrade, which can't carry the cookie, so the next request does", async () => {
@@ -448,7 +475,7 @@ describe('access changes', () => {
     const socket = await core.live.connect(bob);
     const res = await core.request('/api/me/signout', { method: 'POST', headers: { ...cookieHeader(alice.token), Origin: ORIGIN } });
     expect(res.status).toBe(204);
-    expect(socket.closed).toEqual({ code: 4000, reason: 'reconnect' });
+    expect(socket.closed).toEqual({ code: 4000, reason: expect.stringMatching(RESET_REASON) });
     await expect(core.live.connect(alice)).rejects.toMatchObject({ status: 401 });
   });
 
@@ -593,17 +620,22 @@ async function flush(): Promise<void> {
 function fakeSocket() {
   const frames: unknown[] = [];
   let attachment: unknown = null;
-  const socket: LiveSocket & { frames: unknown[]; closed: number | null } = {
+  const socket: LiveSocket & { frames: unknown[]; closed: number | null; reason: string | null } = {
     frames,
     closed: null,
+    reason: null,
     send: (text) => frames.push(text === 'pong' ? text : JSON.parse(text)),
-    close: (code) => (socket.closed = code),
+    close: (code, reason) => {
+      socket.closed = code;
+      socket.reason = reason ?? null;
+    },
     attachment: () => attachment,
     attach: (value) => (attachment = value),
   };
   return socket;
 }
 
+const RESET_REASON = /^reconnect [0-9a-f]{32}$/;
 const IDENTITY = { personId: 'p1', sessionId: 's1', expiresAt: Number.MAX_SAFE_INTEGER, permissions: ['board.read'], checkedAt: 0 };
 
 describe('sources', () => {

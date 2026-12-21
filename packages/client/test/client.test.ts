@@ -400,8 +400,8 @@ class FakeSocket {
   receive(frame: unknown) {
     this.emit('message', { data: typeof frame === 'string' ? frame : JSON.stringify(frame) });
   }
-  serverClose(code: number) {
-    this.emit('close', { code });
+  serverClose(code: number, reason = '') {
+    this.emit('close', { code, reason });
   }
 }
 
@@ -548,6 +548,38 @@ describe('live.subscribe()', () => {
     FakeSocket.all[1]!.receive('pong');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(FakeSocket.all[1]!.closedWith).toBeNull();
+  });
+
+  it('after a reset of a socket it was let in on, reconnects at once with the reset token, however soon', async () => {
+    const { live } = await loadClient();
+    live.subscribe('home.lights');
+    const token = 'a'.repeat(32);
+    FakeSocket.all[0]!.open();
+    FakeSocket.all[0]!.receive({ topic: 'home.lights', reset: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    FakeSocket.all[0]!.serverClose(4000, `reconnect ${token}`);
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(FakeSocket.all[1]!.url).toBe(`wss://home.example/api/hk/live?reset=${token}`);
+
+    // Once let in, the token is spent: a later connect goes without it.
+    FakeSocket.all[1]!.open();
+    FakeSocket.all[1]!.receive({ topic: 'home.lights', reset: true });
+    FakeSocket.all[1]!.serverClose(1006);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(FakeSocket.all).toHaveLength(3);
+    expect(FakeSocket.all[2]!.url).toBe('wss://home.example/api/hk/live');
+  });
+
+  it('waits after a socket refused with a reset token, then brings the token', async () => {
+    const { live } = await loadClient();
+    live.subscribe('home.lights');
+    const token = 'b'.repeat(32);
+    FakeSocket.all[0]!.open();
+    FakeSocket.all[0]!.serverClose(4000, `reconnect ${token}`);
+    expect(FakeSocket.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(FakeSocket.all[1]!.url).toBe(`wss://home.example/api/hk/live?reset=${token}`);
   });
 
   it('backs off when the server closes every fresh socket with 4000', async () => {
