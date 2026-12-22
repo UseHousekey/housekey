@@ -648,7 +648,7 @@ describe('buildInstance', () => {
     expect(existsSync(join(out, 'apps/alpha/main.js'))).toBe(true);
     expect(existsSync(join(out, 'apps/alpha/index.html'))).toBe(false);
     expect(readFileSync(join(out, '_hk/theme/beta.css'), 'utf8')).toContain('--hk-accent: #445566');
-    for (const file of ['_hk/hk.css', '_hk/icon.svg', '_hk/boot.js', '_hk/client.js', '_hk/offline.html', '_hk/offline.js', '_hk/setup.js', 'sw.js']) {
+    for (const file of ['_hk/hk.css', '_hk/icon.svg', '_hk/boot.js', '_hk/client.js', '_hk/offline.html', '_hk/offline.js', '_hk/setup.js', '_hk/signin.js', 'sw.js']) {
       expect(existsSync(join(out, file)), file).toBe(true);
     }
     expect(existsSync(join(out, 'admin/stale.js'))).toBe(false);
@@ -667,6 +667,7 @@ describe('buildInstance', () => {
         '_hk/offline.html',
         '_hk/offline.js',
         '_hk/setup.js',
+        '_hk/signin.js',
         '_hk/theme/alpha.css',
         '_hk/theme/beta.css',
       ].sort(),

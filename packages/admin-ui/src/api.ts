@@ -247,7 +247,7 @@ export interface Session {
   lastSeenAt: number;
   expiresAt: number;
   revokedAt: number | null;
-  createdVia: "invite" | "pair" | "setup";
+  createdVia: "invite" | "pair" | "setup" | "passkey";
   userAgent: string | null;
   label: string | null;
   active?: boolean;

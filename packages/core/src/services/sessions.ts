@@ -15,7 +15,7 @@ export interface ActiveSession {
   createdAt: number;
   lastSeenAt: number;
   expiresAt: number;
-  createdVia: 'invite' | 'pair' | 'setup';
+  createdVia: 'invite' | 'pair' | 'setup' | 'passkey';
   label: string | null;
   userAgent: string | null;
   viewAsPersonId: string | null;

@@ -350,12 +350,45 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   expect(querySql<{ n: number }>("SELECT count(*) AS n FROM hk_audit WHERE detail LIKE '%Grandma%'", ADMIN_PERSIST_DIR)[0]!.n).toBe(0);
   expect(querySql<{ n: number }>("SELECT count(*) AS n FROM hk_person WHERE name = 'Grandma'", ADMIN_PERSIST_DIR)[0]!.n).toBe(0);
 
-  // Nobody but the admin sees the admin section.
+  // Nobody but the admin sees the admin section: others get the passkey sign-in, which a passkey of their own doesn't pass.
   const anonymous = await browser.newContext();
   const stranger = await anonymous.newPage();
-  expect((await stranger.goto(`${baseUrl}/admin/`))!.status()).toBe(404);
+  expect((await stranger.goto(`${baseUrl}/admin/`))!.status()).toBe(200);
+  await expect(stranger.getByRole('heading', { name: 'Sign in as the admin' })).toBeVisible();
+  await expect(stranger.locator('meta[name="hk-admin-page"]')).toHaveCount(0);
+  await withPasskeys(anonymous, stranger);
+  await stranger.getByRole('button', { name: 'Sign in with your passkey' }).click();
+  await expect(stranger.locator('#hk-signin-status')).toHaveText('No passkey was used. Try again, or use the phone or computer that has your passkey.');
+  expect(await anonymous.cookies()).toEqual([]);
   expect((await stranger.goto(`${baseUrl}/admin/manifest.webmanifest`))!.status()).toBe(200);
   expect((await stranger.goto(`${baseUrl}/admin/icon-192.png`))!.status()).toBe(200);
+
+  // Signed out on this browser (a new phone, cleared data), the admin signs back in with the passkey at /admin/ …
+  await adminContext.clearCookies();
+  await admin.evaluate(() => sessionStorage.clear());
+  await admin.goto(`${baseUrl}/admin/`);
+  await expect(admin.getByText('Use the passkey you confirm admin actions with.', { exact: false })).toBeVisible();
+  await admin.getByRole('button', { name: 'Sign in with your passkey' }).click();
+  // The new device has no confirmation yet: the admin section asks for it, as on any device.
+  await admin.getByRole('button', { name: 'Confirm with passkey' }).click();
+  await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+  await expect(admin.getByText('Signed in as Alice')).toBeVisible();
+  await admin.getByRole('link', { name: 'Devices', exact: true }).click();
+  await expect(admin.getByText(/signed in with a passkey/)).toHaveCount(1);
+
+  // … or by the welcome page's link.
+  await adminContext.clearCookies();
+  await admin.goto(baseUrl);
+  await expect(admin.getByRole('heading', { name: 'Welcome' })).toBeVisible();
+  await admin.getByRole('link', { name: 'Admin? Sign in with your passkey' }).click();
+  await expect(admin).toHaveURL(`${baseUrl}/admin/`);
+  await admin.getByRole('button', { name: 'Sign in with your passkey' }).click();
+  await admin.getByRole('button', { name: 'Confirm with passkey' }).click();
+  await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+  await admin.getByRole('link', { name: 'Devices', exact: true }).click();
+  await expect(admin.getByText(/signed in with a passkey/)).toHaveCount(2);
+  await admin.getByRole('link', { name: 'Audit log' }).click();
+  await expect(admin.getByText('Alice signed in a device with a passkey')).toHaveCount(2);
 
   await Promise.all([adminContext.close(), phone.close(), anonymous.close()]);
 });

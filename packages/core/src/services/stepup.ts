@@ -98,7 +98,7 @@ export async function finishStepUp(
   const live = and(eq(hkSession.id, session.id), isNull(hkSession.revokedAt));
   const sessionLive = sql`EXISTS (SELECT 1 FROM ${hkSession} WHERE ${live})`;
   const [, , updated] = await svc.db.batch([
-    svc.db.orm.update(hkPasskey).set({ counter, lastUsedAt: now }).where(and(eq(hkPasskey.id, passkey.id), sessionLive)),
+    svc.db.orm.update(hkPasskey).set({ counter: sql`MAX(${hkPasskey.counter}, ${counter})`, lastUsedAt: now }).where(and(eq(hkPasskey.id, passkey.id), sessionLive)),
     auditInsertWhere(svc, { actorPersonId: session.personId, action: 'stepup.success', target: session.id, detail: { passkeyId: passkey.id } }, sessionLive),
     svc.db.orm
       .update(hkSession)

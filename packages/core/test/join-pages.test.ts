@@ -224,7 +224,9 @@ describe('welcome page', () => {
       expect(body).not.toContain('hk-app');
       expect(body).not.toContain('/_hk/theme/');
       expect(res.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
+      expect(body).toContain('<p class="hk-admin hk-muted"><a href="/admin/">Admin? Sign in with your passkey</a></p>\n</section>');
     }
+    expect((await welcome({ locale: 'nl' })).body).toContain('<a href="/admin/">Beheerder? Log in met je passkey</a>');
   });
 
   it("shows the default app's name, icon, colours and text, with the pairing form and noindex", async () => {
@@ -262,9 +264,18 @@ describe('welcome page', () => {
     expect(res.headers.get('Cache-Control')).toBe('no-store');
   });
 
-  it('adds the pairing form at the end of welcome.html without {{pair}}', async () => {
+  it('adds the pairing form and the admin line at the end of welcome.html without their placeholders', async () => {
     const { body } = await welcome({ apps: [withTemplate(hello, 'welcome', '<body><main>Hi</main></body>')] }, { headers: { 'User-Agent': IPHONE } });
-    expect(body).toMatch(/<main>Hi<\/main><div class="hk-frame hk-frame-pair">\n<section class="hk-pair hk-ios">[\s\S]*<\/section>\n<\/div>\n<\/body>\n<\/html>\n$/);
+    expect(body).toMatch(
+      /<main>Hi<\/main><div class="hk-frame hk-frame-pair">\n<section class="hk-pair hk-ios">[\s\S]*<\/section>\n<\/div>\n<p class="hk-admin hk-muted hk-browser-only hk-ios"><a href="\/admin\/">Admin\? Sign in with your passkey<\/a><\/p>\n<\/body>\n<\/html>\n$/,
+    );
+  });
+
+  it('puts the admin line at {{admin}} in welcome.html, in the page language', async () => {
+    const app = withTemplate(hello, 'welcome', '<body><main><h1>Smiths</h1>\n<footer>{{admin}}</footer></main></body>');
+    const { body } = await welcome({ apps: [app], locale: 'nl' });
+    expect(body).toContain('<footer><p class="hk-admin hk-muted hk-browser-only"><a href="/admin/">Beheerder? Log in met je passkey</a></p></footer>');
+    expect(body.match(/href="\/admin\/"/g)).toHaveLength(1);
   });
 
   it('re-renders welcome.html with the pairing error after a wrong code, and a right code still signs in', async () => {

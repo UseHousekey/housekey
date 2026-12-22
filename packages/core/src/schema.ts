@@ -85,7 +85,7 @@ export const hkSession = sqliteTable(
     lastSeenAt: integer('last_seen_at').notNull(),
     expiresAt: integer('expires_at').notNull(),
     revokedAt: integer('revoked_at'),
-    createdVia: text('created_via', { enum: ['invite', 'pair', 'setup'] }).notNull(),
+    createdVia: text('created_via', { enum: ['invite', 'pair', 'setup', 'passkey'] }).notNull(),
     userAgent: text('user_agent'),
     label: text('label'),
     stepupTokenHash: text('stepup_token_hash'),
@@ -139,7 +139,7 @@ export const hkChallenge = sqliteTable(
   {
     id: text('id').primaryKey(),
     sessionId: text('session_id'),
-    purpose: text('purpose', { enum: ['setup-register', 'register', 'stepup'] }).notNull(),
+    purpose: text('purpose', { enum: ['setup-register', 'register', 'stepup', 'signin'] }).notNull(),
     challenge: text('challenge').notNull(),
     expiresAt: integer('expires_at').notNull(),
   },

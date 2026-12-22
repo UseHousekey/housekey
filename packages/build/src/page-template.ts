@@ -71,7 +71,7 @@ const ELEMENT_ATTRIBUTES: Record<string, string[]> = {
 };
 const LINK_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
 
-/** Where `{{join}}` and `{{pair}}` may stand: directly in a block that can hold a form. */
+/** Where `{{join}}`, `{{pair}}` and `{{admin}}` may stand: directly in a block that can hold a form. */
 const SLOT_PARENTS = new Set(['body', 'div', 'main', 'section', 'article', 'aside', 'header', 'footer', 'nav', 'li', 'td', 'th', 'dd', 'figure', 'blockquote']);
 /** Ancestors that would break the form or hide it. */
 const SLOT_BLOCKERS = new Set(['a', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'details', 'summary', 'pre', 'table']);
@@ -132,7 +132,8 @@ function appFileUrl(id: string, path: string): string {
  * event handlers, forms, frames, plugins, inline SVG or style attributes); images and stylesheets
  * must be files of the app folder and are rewritten to `/apps/<id>/…`; links may also point to
  * http(s), mailto and tel addresses. `{{name}}` (join page) is allowed in text; `{{join}}` must stand
- * exactly once, and `{{pair}}` at most once, directly in a block such as a `<div>`.
+ * exactly once, and `{{pair}}` and `{{admin}}` (welcome page) at most once each, directly in a block
+ * such as a `<div>`.
  */
 export function processPageTemplate(source: string, options: TemplateOptions): HousekeyPageTemplate {
   const file = PAGE_TEMPLATES[options.page];
@@ -145,7 +146,7 @@ export function processPageTemplate(source: string, options: TemplateOptions): H
   const body = root?.childNodes.find((n): n is Element => isElement(n) && n.tagName === 'body');
   if (!root || !head || !body) throw new BuildError(`${file}: not an HTML document`);
 
-  const allowedSlots = options.page === 'join' ? ['name', 'join'] : ['pair'];
+  const allowedSlots = options.page === 'join' ? ['name', 'join'] : ['pair', 'admin'];
   const slots: { name: string; node: TextNode }[] = [];
   const styleHashes: string[] = [];
   const removals: DefaultTreeAdapterTypes.ChildNode[] = [];
@@ -338,10 +339,10 @@ export function processPageTemplate(source: string, options: TemplateOptions): H
   if (attr(body, 'hidden') !== undefined) fail('<body hidden> would hide the whole page, the framework\'s blocks included');
   // A rejected element is not visited, so a placeholder inside it would be counted as missing.
   if (problems.length === 0) {
-    for (const name of options.page === 'join' ? ['join'] : ['pair']) {
+    for (const name of options.page === 'join' ? ['join'] : ['pair', 'admin']) {
       const found = slots.filter((s) => s.name === name);
       if (options.page === 'join' && found.length !== 1) fail(`{{join}} must appear exactly once, where the framework puts the Join button (found ${found.length})`);
-      if (options.page === 'welcome' && found.length > 1) fail(`{{pair}} may appear at most once (found ${found.length})`);
+      if (options.page === 'welcome' && found.length > 1) fail(`{{${name}}} may appear at most once (found ${found.length})`);
     }
     for (const slot of slots) {
       if (slot.name === 'name') continue;

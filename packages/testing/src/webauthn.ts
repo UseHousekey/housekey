@@ -70,10 +70,12 @@ export interface SoftPasskey {
   rpId: string;
   origin: string;
   counter: number;
+  /** The user handle (`user.id` of the creation options) it was registered with; assertions return it, as passkeys do. */
+  userHandle: string | null;
   /** Response to `navigator.credentials.create()` for the given creation options. */
-  register(options: { challenge: string }, overrides?: { origin?: string; userVerified?: boolean }): Promise<RegistrationResponse>;
-  /** Response to `navigator.credentials.get()` for the given request options. */
-  assert(options: { challenge: string }, overrides?: { origin?: string; userVerified?: boolean }): Promise<AuthenticationResponse>;
+  register(options: { challenge: string; user?: { id: string } }, overrides?: { origin?: string; userVerified?: boolean }): Promise<RegistrationResponse>;
+  /** Response to `navigator.credentials.get()` for the given request options; `userHandle` null leaves it out. */
+  assert(options: { challenge: string }, overrides?: { origin?: string; userVerified?: boolean; userHandle?: string | null }): Promise<AuthenticationResponse>;
 }
 
 export interface RegistrationResponse {
@@ -89,7 +91,7 @@ export interface AuthenticationResponse {
   id: string;
   rawId: string;
   type: 'public-key';
-  response: { clientDataJSON: string; authenticatorData: string; signature: string };
+  response: { clientDataJSON: string; authenticatorData: string; signature: string; userHandle?: string };
   clientExtensionResults: Record<string, never>;
   authenticatorAttachment: 'platform';
 }
@@ -118,7 +120,9 @@ export async function softPasskey(origin = 'https://hk.test'): Promise<SoftPassk
     rpId,
     origin,
     counter: 0,
+    userHandle: null,
     async register(options, overrides = {}) {
+      passkey.userHandle = options.user?.id ?? null;
       const rpIdHash = await sha256(new TextEncoder().encode(rpId));
       const authData = concat(
         rpIdHash,
@@ -150,6 +154,7 @@ export async function softPasskey(origin = 'https://hk.test'): Promise<SoftPassk
       const clientDataJSON = clientData('webauthn.get', options.challenge, overrides.origin ?? origin);
       const signed = concat(authData, await sha256(clientDataJSON));
       const raw = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.privateKey, signed));
+      const userHandle = overrides.userHandle === undefined ? passkey.userHandle : overrides.userHandle;
       return {
         id,
         rawId: id,
@@ -158,6 +163,7 @@ export async function softPasskey(origin = 'https://hk.test'): Promise<SoftPassk
           clientDataJSON: b64url(clientDataJSON),
           authenticatorData: b64url(authData),
           signature: b64url(rawToDer(raw)),
+          ...(userHandle === null ? {} : { userHandle }),
         },
         clientExtensionResults: {},
         authenticatorAttachment: 'platform',

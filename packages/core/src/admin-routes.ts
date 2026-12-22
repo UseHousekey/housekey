@@ -1,10 +1,12 @@
 import type { Context } from 'hono';
 import { and, gt, isNull } from 'drizzle-orm';
-import type { ActiveAuth, CoreDeps, HkEnv, HousekeyApp } from './app.js';
+import { CLEAR_SITE_DATA, type ActiveAuth, type CoreDeps, type HkEnv, type HousekeyApp } from './app.js';
+import { sha256Hex } from './crypto.js';
+import { readSessionToken, sessionCookie } from './http/cookie.js';
 import { readJsonBody } from './http/body.js';
 import { errorResponse, HkHttpError } from './http/errors.js';
 import { PAGE_CSP } from './http/headers.js';
-import { notFoundPage } from './pages.js';
+import { adminSignInPage, notFoundPage } from './pages.js';
 import { ADMIN_PERMISSION } from './services/admins.js';
 import { listAudit } from './services/audit.js';
 import { ValidationError } from './services/errors.js';
@@ -14,6 +16,7 @@ import { beginPasskeyRegistration, finishPasskeyRegistration, removePasskey, ren
 import { createPerson, deletePerson, disablePerson, enablePerson, getPerson, listPeople, updatePersonFields } from './services/people.js';
 import { listOverrides, removePermissionOverride, setPermissionOverride } from './services/permissions.js';
 import { createRole, listRoles, rolesOf, setPersonRoles, updateRole } from './services/roles.js';
+import { beginPasskeySignIn, finishPasskeySignIn } from './services/signin.js';
 import { listActiveSessions, listSessions, revokeAllSessions, revokeSession, setSessionLabel } from './services/sessions.js';
 import { ADMIN_PAGE_HEADER, adminPageNonce, beginStepUp, checkStepUp, finishStepUp, fromAdminPage, hasFreshAssertion, STEPUP_HEADER } from './services/stepup.js';
 import { exitViewAs, startViewAs } from './services/viewas.js';
@@ -101,7 +104,8 @@ export interface AdminPersonSummary {
 /**
  * The admin section: gated admin assets under `/admin`, the step-up ceremony and the admin API under
  * `/api/admin/*`. Every admin API call needs the session cookie, the `admin` permission and a live
- * step-up token in `X-HK-Stepup`; the ceremony endpoints need only the first two.
+ * step-up token in `X-HK-Stepup`; the ceremony endpoints need only the first two. Without an admin
+ * session `/admin/` offers passkey sign-in (`/api/hk/signin/*`), which creates a new admin session.
  */
 export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
   const { svc, registry, locale, t } = deps;
@@ -114,10 +118,15 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
   app.on(['GET', 'HEAD'], ['/admin', '/admin/*'], async (c) => {
     const url = new URL(c.req.url);
     if (ADMIN_UNGATED.has(url.pathname)) return deps.assets.fetch(c.req.raw);
-    // Not found rather than forbidden, so the admin section's existence isn't revealed.
-    const admin = await adminOf(c);
-    if (!admin) return notFoundPage(locale, t);
     if (url.pathname === '/admin') return new Response(null, { status: 302, headers: { Location: '/admin/', 'Cache-Control': 'no-store' } });
+    const admin = await adminOf(c);
+    if (!admin) {
+      // Every instance has an admin and this path is well known, so offering the sign-in reveals nothing.
+      // The admin section's own files stay hidden.
+      if (ADMIN_FILE.test(url.pathname)) return notFoundPage(locale, t);
+      const result = await deps.auth(c);
+      return adminSignInPage(locale, t, { signedInAs: result.status === 'active' ? result.person.name : null });
+    }
     if (ADMIN_FILE.test(url.pathname)) {
       const asset = await deps.assets.fetch(c.req.raw);
       return asset.status === 404 ? notFoundPage(locale, t) : adminHeaders(asset);
@@ -136,6 +145,36 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
   });
   app.all('/admin', () => notFoundPage(locale, t));
   app.all('/admin/*', () => notFoundPage(locale, t));
+
+  app.post('/api/hk/signin/options', async (c) => {
+    await readJsonBody(c.req.raw);
+    return c.json(await beginPasskeySignIn(svc, deps.key, relyingParty(c.req.raw)));
+  });
+
+  app.post('/api/hk/signin/verify', async (c) => {
+    const body = await readJsonBody(c.req.raw);
+    const fields = body && typeof body === 'object' && !Array.isArray(body) ? (body as Body) : {};
+    const presented = readSessionToken(c.req.raw);
+    const result = await finishPasskeySignIn(svc, deps.key, relyingParty(c.req.raw), {
+      challengeId: fields.challengeId,
+      response: fields.response,
+      userAgent: c.req.header('User-Agent') ?? null,
+      replacesTokenHash: presented ? await sha256Hex(presented) : null,
+    });
+    if (result.status === 'expired') return errorResponse('invalid_body', 'The sign-in request expired; try again', undefined, 'expired');
+    if (result.status === 'refused') return errorResponse('forbidden', "That passkey can't sign in here", undefined, 'passkey_refused');
+    // The new cookie replaces whatever the request carried; never append a clearing cookie after it.
+    c.set('renewCookie', '');
+    const live = c.env.platform.live;
+    if (result.replacedSessionId !== null && live) {
+      c.env.platform.waitUntil(live.reset().catch((err: unknown) => console.error('housekey: closing live sockets failed', err)));
+    }
+    const headers: Record<string, string> = { 'Set-Cookie': sessionCookie(result.token) };
+    // The device was signed in before, maybe as someone else: drop what apps stored for that session.
+    if (presented) headers['Clear-Site-Data'] = CLEAR_SITE_DATA;
+    return c.json({}, 200, headers);
+  });
+  app.all('/api/hk/signin/*', () => errorResponse('not_found'));
 
   app.use('/api/admin/*', async (c, next) => {
     const result = await deps.auth(c);

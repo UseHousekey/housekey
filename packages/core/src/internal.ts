@@ -178,6 +178,7 @@ export { ADMIN_PERMISSION, adminHolders, assertSingleAdmin, type AdminChange } f
 export * as housekeeping from './services/housekeeping.js';
 export * as passkeys from './services/passkeys.js';
 export * as setup from './services/setup.js';
+export * as signin from './services/signin.js';
 export * as stepup from './services/stepup.js';
 export { ADMIN_PAGE_HEADER, FRESH_ASSERTION_MS, STEPUP_CAP_MS, STEPUP_EXTEND_EVERY_MS, STEPUP_HEADER, STEPUP_WINDOW_MS } from './services/stepup.js';
 export * as viewAs from './services/viewas.js';

@@ -18,7 +18,7 @@ export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const CEREMONY_TIMEOUT_MS = 2 * 60 * 1000;
 const RP_NAME = 'Housekey';
 
-export type ChallengePurpose = 'setup-register' | 'register' | 'stepup';
+export type ChallengePurpose = 'setup-register' | 'register' | 'stepup' | 'signin';
 
 /** Relying party for a request: passkeys are bound to the request's host name and origin. */
 export interface RelyingParty {
@@ -70,7 +70,10 @@ export async function listPasskeys(svc: ServiceContext, personId: string): Promi
   return rows.map((r) => ({ ...r, transports: parseTransports(r.transports) }));
 }
 
-/** Stores a challenge bound to a session (null during setup) and a purpose; valid for 5 minutes. */
+/**
+ * Stores a challenge bound to a session (null during setup) and a purpose; valid for 5 minutes. Passkey
+ * sign-in stores none: its challenges are self-checking, and a `signin` row only records one as used.
+ */
 export async function storeChallenge(
   svc: ServiceContext,
   input: { id?: string; sessionId: string | null; purpose: ChallengePurpose; challenge: string },
@@ -88,7 +91,8 @@ export async function storeChallenge(
 
 /**
  * Deletes a live challenge and returns it, so it is used at most once, before the response is
- * verified. A challenge only matches the session and purpose it was issued for.
+ * verified. A challenge only matches the session and purpose it was issued for; `signin` rows are
+ * never consumed here.
  */
 export async function consumeChallenge(
   svc: ServiceContext,
@@ -125,7 +129,8 @@ export function registrationOptions(
     timeout: CEREMONY_TIMEOUT_MS,
     attestationType: 'none',
     excludeCredentials: exclude.map((p) => ({ id: p.id, transports: p.transports as AuthenticatorTransport[] })),
-    authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+    // Discoverable, so the admin can also sign in with it on a device that has no session.
+    authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
   });
 }
 
@@ -153,16 +158,21 @@ export async function verifyRegistration(rp: RelyingParty, response: unknown, ex
   }
 }
 
+/**
+ * Assertion options; with `allow` null the authenticator offers its own passkeys for this site
+ * (discoverable credentials). `challenge` replaces the random one.
+ */
 export function authenticationOptions(
   svc: ServiceContext,
   rp: RelyingParty,
-  allow: readonly StoredPasskey[],
+  allow: readonly StoredPasskey[] | null,
+  challenge: Uint8Array<ArrayBuffer> = Uint8Array.from(svc.random(32)),
 ): Promise<PublicKeyCredentialRequestOptionsJSON> {
   return generateAuthenticationOptions({
     rpID: rp.id,
-    challenge: Uint8Array.from(svc.random(32)),
+    challenge,
     timeout: CEREMONY_TIMEOUT_MS,
-    allowCredentials: allow.map((p) => ({ id: p.id, transports: p.transports as AuthenticatorTransport[] })),
+    allowCredentials: allow?.map((p) => ({ id: p.id, transports: p.transports as AuthenticatorTransport[] })),
     userVerification: 'required',
   });
 }

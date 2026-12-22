@@ -248,6 +248,13 @@ describe('AppRegistry', () => {
     expect(() => new AppRegistry([entry({ version: 'x' })])).toThrow(/version/);
   });
 
+  it('takes the admin sign-in link once on the welcome page and never on the join page', () => {
+    const page = (body: string) => ({ template: { head: '', body, styleHashes: [] } });
+    expect(() => new AppRegistry([entry({ welcome: page('<body><main>{{pair}}{{admin}}</main></body>') })])).not.toThrow();
+    expect(() => new AppRegistry([entry({ welcome: page('<body><main>{{admin}}{{admin}}</main></body>') })])).toThrow(/invalid welcome page options/);
+    expect(() => new AppRegistry([entry({ join: page('<body><main>{{join}}{{admin}}</main></body>') })])).toThrow(/invalid join page options/);
+  });
+
   it('never looks up ids that do not match the pattern', () => {
     const registry = new AppRegistry(apps);
     expect(registry.get('hello')?.id).toBe('hello');

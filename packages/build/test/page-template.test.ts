@@ -157,12 +157,16 @@ describe('page templates', () => {
     expect(template('<div>{{join}}</div>').body).toBe('<body>\n<div>{{join}}</div>\n\n\n</body>');
   });
 
-  it('knows only {{pair}} on the welcome page, at most once and optional', () => {
+  it('knows only {{pair}} and {{admin}} on the welcome page, each at most once and optional', () => {
     expect(template('<main><h1>The Smith family app</h1></main>', { page: 'welcome' }).body).toContain('The Smith family app');
     expect(template('<main>{{pair}}</main>', { page: 'welcome' }).body).toContain('{{pair}}');
     expect(() => template('<main>{{pair}}</main><div>{{pair}}</div>', { page: 'welcome' })).toThrow(/^welcome.html: \{\{pair\}\} may appear at most once \(found 2\)/);
-    expect(() => template('<main>Hi {{name}}</main>', { page: 'welcome' })).toThrow(/unknown placeholder \{\{name\}\}; welcome.html knows \{\{pair\}\}/);
+    expect(() => template('<main>Hi {{name}}</main>', { page: 'welcome' })).toThrow(/unknown placeholder \{\{name\}\}; welcome.html knows \{\{pair\}\} and \{\{admin\}\}/);
     expect(() => template('<main>{{join}}</main>', { page: 'welcome' })).toThrow(/unknown placeholder \{\{join\}\}/);
+    expect(template('<main>{{pair}}</main><footer>{{admin}}</footer>', { page: 'welcome' }).body).toContain('<footer>{{admin}}</footer>');
+    expect(() => template('<main>{{admin}}</main><div>{{admin}}</div>', { page: 'welcome' })).toThrow(/^welcome.html: \{\{admin\}\} may appear at most once \(found 2\)/);
+    expect(() => template('<main><p>{{admin}}</p></main>', { page: 'welcome' })).toThrow(/\{\{admin\}\} must stand directly in a block/);
+    expect(() => template('<main>{{admin}}{{join}}</main>')).toThrow(/unknown placeholder \{\{admin\}\}/);
     expect(() => template('<main><script>x</script></main>', { page: 'welcome' })).toThrow(/^welcome.html: <script> is not allowed/);
   });
 

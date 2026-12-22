@@ -5,7 +5,7 @@ export const APP_ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
 export const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 const VERSION_PATTERN = /^[0-9a-f]{8,64}$/;
 const STYLE_HASH_PATTERN = /^'sha256-[A-Za-z0-9+/]{43}='$/;
-const TEMPLATE_SLOT = /\{\{(name|join|pair)\}\}/;
+const TEMPLATE_SLOT = /\{\{(name|join|pair|admin)\}\}/;
 
 /** Where the build leaves room for the per-request runtime tag in an app document. */
 export const RUNTIME_PLACEHOLDER = '<!--hk:runtime-->';
@@ -28,7 +28,7 @@ export interface HousekeyAppImage {
 export interface HousekeyPageTemplate {
   /** The template's stylesheet links and style elements, for the page head. */
   head: string;
-  /** The `<body>` element, holding the `{{name}}`, `{{join}}` or `{{pair}}` placeholders. */
+  /** The `<body>` element, holding the `{{name}}`, `{{join}}`, `{{pair}}` or `{{admin}}` placeholders. */
   body: string;
   /** CSP sources (`'sha256-…'`) of the template's style elements. */
   styleHashes: string[];
@@ -192,7 +192,10 @@ function checkPageOptions(entry: HousekeyAppEntry, page: 'join' | 'welcome', opt
   if (!template.styleHashes.every((h) => STYLE_HASH_PATTERN.test(h)) || TEMPLATE_SLOT.test(template.head)) throw fail();
   const slots = templateParts(template.body).filter((_, i) => i % 2 === 1);
   const count = (name: string) => slots.filter((s) => s === name).length;
-  const ok = page === 'join' ? count('join') === 1 && count('pair') === 0 : count('join') === 0 && count('name') === 0 && count('pair') <= 1;
+  const ok =
+    page === 'join'
+      ? count('join') === 1 && count('pair') === 0 && count('admin') === 0
+      : count('join') === 0 && count('name') === 0 && count('pair') <= 1 && count('admin') <= 1;
   if (!ok) throw fail();
 }
 

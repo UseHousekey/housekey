@@ -236,3 +236,11 @@ label {
   visibility: visible !important;
   opacity: 1 !important;
 }
+
+.hk-admin {
+  margin: 1.5rem 0 0;
+}
+
+.hk-signin-other {
+  margin-top: 1.5rem;
+}

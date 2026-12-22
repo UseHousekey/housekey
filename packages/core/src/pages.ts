@@ -130,8 +130,8 @@ interface TemplatePageOptions {
   template: HousekeyPageTemplate;
   origin: string;
   head?: SafeHtml;
-  /** What `{{name}}`, `{{join}}` and `{{pair}}` become. A block without its placeholder goes at the end of the body. */
-  slots: { name?: string; join?: SafeHtml; pair?: SafeHtml };
+  /** What `{{name}}`, `{{join}}`, `{{pair}}` and `{{admin}}` become. A block without its placeholder goes at the end of the body. */
+  slots: { name?: string; join?: SafeHtml; pair?: SafeHtml; admin?: SafeHtml };
 }
 
 function templatePage(status: number, options: TemplatePageOptions, headers: PageHeaderOptions): Response {
@@ -142,10 +142,10 @@ function templatePage(status: number, options: TemplatePageOptions, headers: Pag
   for (const [i, part] of parts.entries()) {
     if (i % 2 === 0) body += part;
     else if (part === 'name') body += escapeHtml(slots.name ?? '');
-    else body += (part === 'join' ? slots.join : slots.pair)?.value ?? '';
+    else body += slots[part as 'join' | 'pair' | 'admin']?.value ?? '';
   }
-  const missing = (['join', 'pair'] as const).filter((slot) => slots[slot] && !used.has(slot)).map((slot) => slots[slot]!.value);
-  if (missing.length > 0) body = `${body.slice(0, -'</body>'.length)}${missing.join('')}\n</body>`;
+  const missing = (['join', 'pair', 'admin'] as const).filter((slot) => slots[slot] && !used.has(slot)).map((slot) => slots[slot]!.value);
+  if (missing.length > 0) body = `${body.slice(0, -'</body>'.length)}${missing.join('\n')}\n</body>`;
   const page = html`${documentHead({
     locale: options.locale,
     title: options.title,
@@ -198,12 +198,18 @@ ${error ? html`<p class="hk-notice" role="alert">${error}</p>` : ''}
 </section>`;
 }
 
+/** The quiet line that leads an admin who lost their signed-in device to passkey sign-in. */
+function adminLink(t: Translate): SafeHtml {
+  return html`<a href="/admin/">${t('welcome.admin')}</a>`;
+}
+
 /**
  * Welcome page for devices without a session. In an installed app on iPhone or iPad (standalone
  * display mode, where iOS gives the app its own cookie jar) CSS swaps the text for the pairing-code
- * form; other devices get no form, as their installed app shares the browser's sign-in. With an app
- * that sets welcome options, the page carries its icon, name, colours and text, or is rendered from
- * its `welcome.html`, where the pairing form goes at `{{pair}}`.
+ * form; other devices get no form, as their installed app shares the browser's sign-in. A line
+ * points the admin to passkey sign-in, except in that pairing view. With an app that sets welcome
+ * options, the page carries its icon, name, colours and text, or is rendered from its
+ * `welcome.html`, where the pairing form goes at `{{pair}}` and the admin line at `{{admin}}`.
  */
 export function welcomePage(locale: string, t: Translate, options: WelcomePageOptions = {}): Response {
   const error = options.pairError === 'invalid' ? t('pair.invalid') : options.pairError === 'rate_limited' ? t('pair.rateLimited') : null;
@@ -219,12 +225,14 @@ export function welcomePage(locale: string, t: Translate, options: WelcomePageOp
 ${pairSection(t, error, platform)}
 </div>`
       : undefined;
-    return templatePage(status, { locale, title: t('welcome.title'), app, template, origin: options.origin ?? '', slots: { pair } }, headers);
+    const admin = html`<p class="hk-admin hk-muted hk-browser-only${platform ? ` hk-${platform}` : ''}">${adminLink(t)}</p>`;
+    return templatePage(status, { locale, title: t('welcome.title'), app, template, origin: options.origin ?? '', slots: { pair, admin } }, headers);
   }
   const text = app?.welcome?.text;
   const body = html`${appHeader(app, 'welcome')}<section class="hk-browser-only${platform ? ` hk-${platform}` : ''}${error ? ' hk-hidden' : ''}">
 <h1>${t('welcome.heading')}</h1>
 <p>${text ? localText(text, locale) : t('welcome.body')}</p>
+<p class="hk-admin hk-muted">${adminLink(t)}</p>
 </section>
 ${withPair ? pairSection(t, error, platform) : ''}`;
   return htmlPage(status, { locale, title: t('welcome.title'), body, stylesheets: themeStylesheets(app) }, headers);
@@ -414,4 +422,31 @@ ${mode.source !== 'generated'
 <p id="hk-setup-status" class="hk-notice" role="alert" hidden></p>
 </div>`;
   return htmlPage(200, { locale, title: t('setup.title'), body, scripts: [SETUP_SCRIPT] }, { extra: { 'X-Robots-Tag': 'noindex' } });
+}
+
+export const SIGNIN_SCRIPT = '/_hk/signin.js';
+
+/**
+ * `/admin/` for a device without an admin session: the admin signs in with their passkey. The
+ * ceremony runs in `/_hk/signin.js`; its texts travel as data attributes, as on the setup page.
+ */
+export function adminSignInPage(locale: string, t: Translate, options: { signedInAs?: string | null } = {}): Response {
+  const body = html`<div id="hk-signin"
+ data-msg-working="${t('signin.working')}"
+ data-msg-refused="${t('signin.refused')}"
+ data-msg-cancelled="${t('signin.cancelled')}"
+ data-msg-expired="${t('signin.expired')}"
+ data-msg-unsupported="${t('signin.unsupported')}"
+ data-msg-error="${t('signin.error')}">
+<h1>${t('signin.heading')}</h1>
+<p>${t('signin.body')}</p>
+<noscript><p class="hk-notice">${t('signin.noscript')}</p></noscript>
+${options.signedInAs ? html`<p class="hk-notice">${t('signin.signedInAs', { name: options.signedInAs })}</p>
+` : ''}<button id="hk-signin-button" type="button" class="hk-button">${t('signin.button')}</button>
+<p id="hk-signin-status" class="hk-notice" role="alert" hidden></p>
+<p class="hk-muted hk-signin-other">${options.signedInAs ? html`<a href="/">${t('signin.backToApp')}</a>` : t('signin.notAdmin')}</p>
+</div>`;
+  return htmlPage(200, { locale, title: t('signin.title'), body, scripts: [SIGNIN_SCRIPT] }, {
+    extra: { 'X-Robots-Tag': 'noindex', 'X-Frame-Options': 'DENY', 'Cross-Origin-Opener-Policy': 'same-origin' },
+  });
 }

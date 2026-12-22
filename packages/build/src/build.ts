@@ -352,7 +352,7 @@ export async function buildInstance(options: BuildOptions): Promise<BuildResult>
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   cpSync(dirname(require.resolve('@housekey/core/assets/_hk/hk.css')), join(outDir, '_hk'), { recursive: true });
-  for (const script of ['client.js', 'boot.js', 'offline.js', 'setup.js']) cpSync(join(BROWSER_SCRIPTS, script), join(outDir, '_hk', script));
+  for (const script of ['client.js', 'boot.js', 'offline.js', 'setup.js', 'signin.js']) cpSync(join(BROWSER_SCRIPTS, script), join(outDir, '_hk', script));
   cpSync(adminDir, join(outDir, 'admin'), { recursive: true });
   for (const { entry, assets } of sources) {
     for (const file of assets) {

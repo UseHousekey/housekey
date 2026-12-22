@@ -35,6 +35,7 @@ const bundles = await Promise.all([
   script('client/src/boot.ts', 'boot.js', 'iife'),
   script('build/runtime/offline.ts', 'offline.js', 'iife'),
   script('admin-ui/src/setup.ts', 'setup.js', 'iife'),
+  script('admin-ui/src/signin.ts', 'signin.js', 'iife'),
   script('build/runtime/sw.ts', 'sw.js', 'iife', { define: { 'process.env.NODE_ENV': '"production"' } }),
 ]);
 

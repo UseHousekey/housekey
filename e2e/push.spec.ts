@@ -102,10 +102,17 @@ test('a module notification reaches the service worker, which shows it', async (
 
   const cdp = await context.newCDPSession(page);
   const registrations: { registrationId: string; scopeURL: string; isDeleted: boolean }[] = [];
+  const versions: { registrationId: string; status: string; runningStatus: string }[] = [];
   cdp.on('ServiceWorker.workerRegistrationUpdated', (event: { registrations: typeof registrations }) => registrations.push(...event.registrations));
+  cdp.on('ServiceWorker.workerVersionUpdated', (event: { versions: typeof versions }) => versions.push(...event.versions));
   await cdp.send('ServiceWorker.enable');
   await expect.poll(() => registrations.find((r) => r.scopeURL === `${baseUrl()}/` && !r.isDeleted)).toBeTruthy();
   const registrationId = registrations.find((r) => r.scopeURL === `${baseUrl()}/` && !r.isDeleted)!.registrationId;
+  // A push delivered before the worker is activated and running can be dropped without a trace.
+  await cdp.send('ServiceWorker.startWorker', { scopeURL: `${baseUrl()}/` });
+  await expect
+    .poll(() => versions.filter((v) => v.registrationId === registrationId).at(-1), { timeout: 15_000 })
+    .toMatchObject({ status: 'activated', runningStatus: 'running' });
   const shown = () =>
     page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
@@ -113,7 +120,7 @@ test('a module notification reaches the service worker, which shows it', async (
     });
 
   await cdp.send('ServiceWorker.deliverPushMessage', { origin: baseUrl(), registrationId, data: plaintext });
-  await expect.poll(shown).toEqual([
+  await expect.poll(shown, { timeout: 15_000 }).toEqual([
     { title: 'Front door', body: 'Open for 10 minutes', tag: 'front-door', icon: `${baseUrl()}/apps/notes/icon-512.png`, data: { url: `${baseUrl()}/apps/notes/?from=push` } },
   ] satisfies ShownNotification[]);
 
@@ -121,7 +128,7 @@ test('a module notification reaches the service worker, which shows it', async (
   await cdp.send('ServiceWorker.deliverPushMessage', { origin: baseUrl(), registrationId, data: JSON.stringify({ title: 'Front door closed', body: '', url: 'https://evil.example/', tag: 'front-door' }) });
   await cdp.send('ServiceWorker.deliverPushMessage', { origin: baseUrl(), registrationId, data: 'not json' });
   await expect
-    .poll(async () => (await shown()).map((n) => [n.title, n.data?.url]).sort())
+    .poll(async () => (await shown()).map((n) => [n.title, n.data?.url]).sort(), { timeout: 15_000 })
     .toEqual([
       ['Front door closed', `${baseUrl()}/`],
       ['New notification', `${baseUrl()}/`],

@@ -508,13 +508,23 @@ describe('admin assets', () => {
     expect((await core.request('/admin/missing.js', { headers: cookieHeader(admin.token) })).status).toBe(404);
   });
 
-  it('answers 404 to everyone else, but serves the manifest without a session', async () => {
+  it('offers everyone else passkey sign-in instead of the admin section, hides its files, but serves the manifest', async () => {
     const bob = await joinAs(core, 'Bob');
-    for (const path of ['/admin', '/admin/', '/admin/app.js', '/admin/people/x']) {
-      expect((await core.request(path)).status, path).toBe(404);
-      const res = await core.request(path, { headers: cookieHeader(bob.token) });
-      expect(res.status, path).toBe(404);
-      expect(await res.text()).not.toContain('admin spa');
+    for (const headers of [{}, cookieHeader(bob.token)]) {
+      const root = await core.request('/admin', { headers });
+      expect(root.status).toBe(302);
+      expect(root.headers.get('Location')).toBe('/admin/');
+      for (const path of ['/admin/', '/admin/people/x']) {
+        const res = await core.request(path, { headers });
+        expect(res.status, path).toBe(200);
+        const body = await res.text();
+        expect(body).not.toContain('admin spa');
+        expect(body).not.toContain('hk-admin-page');
+        expect(body).toContain('<script src="/_hk/signin.js" defer></script>');
+      }
+      const file = await core.request('/admin/app.js', { headers });
+      expect(file.status).toBe(404);
+      expect(await file.text()).not.toContain('console.log');
     }
     const manifest = await core.request('/admin/manifest.webmanifest');
     expect(manifest.status).toBe(200);
