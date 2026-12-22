@@ -121,7 +121,8 @@ label {
   display: none;
 }
 
-/* The pairing form is for installed apps, which on iOS have their own cookie jar. */
+/* The pairing form is for installed apps on iPhone and iPad, which have their own cookie jar. The
+   server marks those visitors; iPadOS poses as a Mac, and only its touch screen tells it apart. */
 .hk-pair {
   display: none;
 }
@@ -131,11 +132,21 @@ label {
 }
 
 @media (display-mode: standalone) {
-  .hk-pair {
+  .hk-pair.hk-ios {
     display: block;
   }
 
-  .hk-browser-only {
+  .hk-browser-only.hk-ios {
+    display: none;
+  }
+}
+
+@media (display-mode: standalone) and (any-pointer: coarse) {
+  .hk-pair.hk-ipados {
+    display: block;
+  }
+
+  .hk-browser-only.hk-ipados {
     display: none;
   }
 }

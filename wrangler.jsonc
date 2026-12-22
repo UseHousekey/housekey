@@ -11,7 +11,8 @@
     "html_handling": "none",
     "not_found_handling": "none"
   },
-  // No database_id: Wrangler and the Deploy button provision the database automatically.
+  // The database_id may be left out: the Deploy button and the first wrangler deploy create the
+  // database and write its id here.
   "d1_databases": [{ "binding": "DB", "database_name": "housekey" }],
   // Live updates: one object per instance that stores nothing; an unused object costs nothing.
   "durable_objects": { "bindings": [{ "name": "HK_LIVE", "class_name": "HousekeyLive" }] },

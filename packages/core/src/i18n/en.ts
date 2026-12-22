@@ -1,7 +1,7 @@
 export const en = {
   'welcome.title': 'Welcome',
   'welcome.heading': 'Welcome',
-  'welcome.body': 'This is a private site. To get access, open the invite link you received.',
+  'welcome.body': 'This is a private site. To get in, open the invite link you received, or ask for a new one.',
   'join.title': 'Join',
   'join.heading': 'Hi {name}',
   'join.body': 'Tap Join to sign in on this device. You stay signed in, so you only need to do this once.',
@@ -17,6 +17,9 @@ export const en = {
   'gone.title': 'Link no longer works',
   'gone.heading': 'This link no longer works',
   'gone.body': 'Ask the person who sent it to you for a new link.',
+  'used.title': 'Link already used',
+  'used.heading': 'This link has already been used',
+  'used.body': 'If you joined on this phone, open the app from your home screen. Otherwise ask the person who sent it to you for a new link.',
   'noApp.title': 'No app yet',
   'noApp.heading': 'Hi {name}',
   'noApp.body': 'No app has been assigned to you yet. Please check back later.',

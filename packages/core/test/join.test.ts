@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DAY_MS, hkAudit, hkInvite, hkPerson, hkSession, invites, people, sha256Hex } from '@housekey/core/internal';
+import { DAY_MS, hkAudit, hkInvite, hkPerson, hkSession, housekeeping, invites, people, sha256Hex } from '@housekey/core/internal';
 import { eq } from 'drizzle-orm';
 import { cookieHeader, makeCore, ORIGIN, postJoin, sessionTokenFrom, type TestCore } from '../../testing/src/helpers';
 
@@ -88,6 +88,110 @@ describe('GET /join/:token', () => {
     expect(body).toContain('<html lang="nl">');
     expect(body).toContain('Hoi Oma');
     expect(body).toContain('Meedoen');
+  });
+});
+
+describe('GET /join/:token after the invite was used', () => {
+  async function used(name: string) {
+    const { person, invite } = await inviteFor(name);
+    const res = await postJoin(core, invite.token);
+    return { person, invite, session: sessionTokenFrom(res) };
+  }
+
+  async function expectUsedPage(res: Response) {
+    expect(res.status).toBe(410);
+    const body = await res.text();
+    expect(body).toContain('<h1>This link has already been used</h1>');
+    expect(body).toContain('open the app from your home screen');
+    expect(body).not.toContain('Alice');
+    // A dead session's cookie may be cleared, but none is ever set.
+    expect(res.headers.get('Set-Cookie') ?? '').not.toMatch(/hk_session=[^;]/);
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(res.headers.get('X-Robots-Tag')).toBe('noindex');
+  }
+
+  async function expectGonePage(res: Response) {
+    expect(res.status).toBe(410);
+    expect(await res.text()).toContain('This link no longer works');
+    expect(res.headers.get('Set-Cookie')).toBeNull();
+  }
+
+  it("sends a browser signed in as the invite's person to the app", async () => {
+    const { invite, session } = await used('Alice');
+    const res = await core.request(`/join/${invite.token}`, { headers: cookieHeader(session) });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toBe('/');
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(res.headers.get('Set-Cookie')).toBeNull();
+    expect(await sessionCount()).toBe(1);
+  });
+
+  it('also from another of that person’s devices, and after the invite would have expired', async () => {
+    const { person, invite } = await used('Alice');
+    const other = await invites.createInvite(core.svc, person.id);
+    const tablet = sessionTokenFrom(await postJoin(core, other.token));
+    core.clock.advance(30 * DAY_MS);
+    const res = await core.request(`/join/${invite.token}`, { headers: cookieHeader(tablet) });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toBe('/');
+  });
+
+  it('still leads back in after housekeeping, months after joining', async () => {
+    const { invite, session } = await used('Alice');
+    core.clock.advance(200 * DAY_MS);
+    await housekeeping.runHousekeeping(core.svc);
+    const res = await core.request(`/join/${invite.token}`, { headers: cookieHeader(session) });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toBe('/');
+  });
+
+  it('tells a signed-out browser that the link was used, without a name', async () => {
+    const { invite } = await used('Alice');
+    await expectUsedPage(await core.request(`/join/${invite.token}`));
+    expect(await sessionCount()).toBe(1);
+  });
+
+  it('shows a browser signed in as someone else the page it always did, and switches nothing', async () => {
+    const { invite } = await used('Alice');
+    const bob = await used('Bob');
+    const res = await core.request(`/join/${invite.token}`, { headers: cookieHeader(bob.session) });
+    await expectGonePage(res);
+    const me = await core.request('/api/me', { headers: cookieHeader(bob.session) });
+    expect(((await me.json()) as { person: { name: string } }).person.name).toBe('Bob');
+  });
+
+  it("treats a disabled person's session as signed out", async () => {
+    const { person, invite, session } = await used('Alice');
+    await core.svc.db.orm.update(hkPerson).set({ disabledAt: core.clock.now }).where(eq(hkPerson.id, person.id));
+    await expectUsedPage(await core.request(`/join/${invite.token}`, { headers: cookieHeader(session) }));
+  });
+
+  it('treats a revoked device as signed out', async () => {
+    const { person, invite, session } = await used('Alice');
+    await core.svc.db.orm.update(hkSession).set({ revokedAt: core.clock.now }).where(eq(hkSession.personId, person.id));
+    await expectUsedPage(await core.request(`/join/${invite.token}`, { headers: cookieHeader(session) }));
+  });
+
+  it('keeps the old page for unknown, expired and revoked links, signed in or not', async () => {
+    const { person, session } = await used('Alice');
+    const revoked = await invites.createInvite(core.svc, person.id);
+    await invites.revokeInvite(core.svc, revoked.id);
+    const { invite: expired } = await inviteFor('Bob');
+    core.clock.advance(7 * DAY_MS);
+    for (const token of ['A'.repeat(43), revoked.token, expired.token]) {
+      await expectGonePage(await core.request(`/join/${token}`));
+      await expectGonePage(await core.request(`/join/${token}`, { headers: cookieHeader(session) }));
+    }
+  });
+
+  it('uses the instance locale', async () => {
+    const nlCore = await makeCore({ locale: 'nl' });
+    const person = await people.createPerson(nlCore.svc, { name: 'Oma' });
+    const invite = await invites.createInvite(nlCore.svc, person.id);
+    await postJoin(nlCore, invite.token);
+    const body = await (await nlCore.request(`/join/${invite.token}`)).text();
+    expect(body).toContain('<h1>Deze link is al gebruikt</h1>');
+    expect(body).toContain('open dan de app vanaf je beginscherm');
   });
 });
 

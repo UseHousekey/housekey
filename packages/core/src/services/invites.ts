@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import { newId, newToken, sha256Hex } from '../crypto.js';
 import { hkInvite, hkPerson, hkSession } from '../schema.js';
 import { auditInsert, auditInsertWhere } from './audit.js';
@@ -92,6 +92,16 @@ export async function findValidInvite(svc: ServiceContext, token: string): Promi
     )
     .get();
   return row ?? null;
+}
+
+/** The person whose invite this token redeemed, whether or not it has expired since; null for any other token. */
+export async function findUsedInvitePerson(svc: ServiceContext, token: string): Promise<string | null> {
+  const row = await svc.db.orm
+    .select({ personId: hkInvite.personId })
+    .from(hkInvite)
+    .where(and(eq(hkInvite.tokenHash, await sha256Hex(token)), isNotNull(hkInvite.usedAt)))
+    .get();
+  return row?.personId ?? null;
 }
 
 /**

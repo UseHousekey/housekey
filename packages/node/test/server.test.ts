@@ -167,6 +167,24 @@ describe('createNodeServer', () => {
     expect(icon.headers.get('Set-Cookie')).toBeNull();
   });
 
+  it('leads a used invite link back into the app for its person, and tells a signed-out browser it was used', async () => {
+    const s = server();
+    await completeSetup(s);
+    const database = openDatabase(s.config.databasePath);
+    const svc = { db: sqliteDb(database), clock: Date.now, random: defaultRandom };
+    const invite = await invites.createInvite(svc, (await people.createPerson(svc, { name: 'Alice' })).id);
+    database.close();
+    const link = `http://housekey:8787/join/${invite.token}`;
+    const joined = await s.handle(new Request(link, { method: 'POST', headers: { Origin: ORIGIN }, redirect: 'manual' }), '203.0.113.7');
+    const cookie = joined.headers.get('Set-Cookie')!.split(';')[0]!;
+    const back = await s.handle(new Request(link, { headers: { Cookie: cookie }, redirect: 'manual' }), '203.0.113.7');
+    expect(back.status).toBe(303);
+    expect(back.headers.get('Location')).toBe('/');
+    const used = await s.handle(new Request(link), '203.0.113.7');
+    expect(used.status).toBe(410);
+    expect(await used.text()).toContain('This link has already been used');
+  });
+
   it('logs a generated setup code, never a configured one', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {

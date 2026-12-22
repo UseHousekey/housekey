@@ -234,7 +234,7 @@ By default it shows nothing of your apps: "Welcome. This is a private site…". 
 ```
 
 - With `welcome`, the page shows the app's icon, name and colours. `text` replaces the built-in explanation (same rules as `join.text`, but without placeholders or braces: a visitor has no name). `image` works as on the join page. `"welcome": {}` takes only the look.
-- `welcome.html` follows the same rules as `join.html` and gets the same policy; with it, `welcome.text` and `welcome.image` are not shown (the build warns). Its placeholder is `{{pair}}`, where the framework puts the pairing form; it is optional and may appear at most once. Without it the framework adds the form at the end of the page. The form only shows in an installed app (or after a wrong code), so the rest of the template is what browsers see.
+- `welcome.html` follows the same rules as `join.html` and gets the same policy; with it, `welcome.text` and `welcome.image` are not shown (the build warns). Its placeholder is `{{pair}}`, where the framework puts the pairing form; it is optional and may appear at most once. Without it the framework adds the form at the end of the page. The form is only sent to iPhones and iPads and only shows in their installed app (or after a wrong code), so the rest of the template is what browsers and other devices see.
 - An app that is not the default app (with several apps and no `"defaultApp"`, there is none) doesn't change the welcome page.
 - The page keeps `noindex`, so search engines don't list it.
 
@@ -449,7 +449,7 @@ Several people can use the same device one after another, and the admin can view
 
 ## Pairing an installed iPhone app
 
-On iPhone, an app added to the home screen does not share Safari's cookies, so it starts signed out. Show a pairing button in your app when `install.platform()` is `'ios-safari'` and call `pairing.show()`: it displays the code with the text "Type this into the app on this phone. Never read it out or send it to anyone." in the instance language. (If you build your own dialog with `pairing.createCode()`, show that same warning.) The installed app opens on the framework's welcome page, which in standalone mode shows a code field (also with a [`welcome.html`](#welcome-page), at its `{{pair}}`). A correct code signs the installed app in as the same person. Codes are valid for 10 minutes and work once.
+On iPhone, an app added to the home screen does not share Safari's cookies, so it starts signed out. Show a pairing button in your app when `install.platform()` is `'ios-safari'` and call `pairing.show()`: it displays the code with the text "Type this into the app on this phone. Never read it out or send it to anyone." in the instance language. (If you build your own dialog with `pairing.createCode()`, show that same warning.) The installed app opens on the framework's welcome page, which in standalone mode on iPhone and iPad shows a code field (also with a [`welcome.html`](#welcome-page), at its `{{pair}}`). A correct code signs the installed app in as the same person. On Android and desktops the installed app shares the browser's sign-in, so their welcome page has no code field. Codes are valid for 10 minutes and work once.
 
 ![Pairing an iPhone in two steps: in Safari, Full house shows an eight-digit pairing code in the framework's dialog (its menu has a Show a pairing code button); the app on the home screen asks for that code on the welcome page](images/pairing.webp)
 

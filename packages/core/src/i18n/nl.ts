@@ -3,7 +3,7 @@ import type { MessageKey } from './en.js';
 export const nl: Partial<Record<MessageKey, string>> = {
   'welcome.title': 'Welkom',
   'welcome.heading': 'Welkom',
-  'welcome.body': 'Dit is een besloten site. Open de uitnodigingslink die je hebt gekregen om toegang te krijgen.',
+  'welcome.body': 'Dit is een besloten site. Open de uitnodigingslink die je hebt gekregen om binnen te komen, of vraag om een nieuwe.',
   'join.title': 'Meedoen',
   'join.heading': 'Hoi {name}',
   'join.body': 'Tik op Meedoen om je op dit apparaat aan te melden. Je blijft aangemeld, dus je hoeft dit maar één keer te doen.',
@@ -19,6 +19,9 @@ export const nl: Partial<Record<MessageKey, string>> = {
   'gone.title': 'Link werkt niet meer',
   'gone.heading': 'Deze link werkt niet meer',
   'gone.body': 'Vraag degene die hem stuurde om een nieuwe link.',
+  'used.title': 'Link al gebruikt',
+  'used.heading': 'Deze link is al gebruikt',
+  'used.body': 'Ben je op deze telefoon lid geworden, open dan de app vanaf je beginscherm. Anders vraag je degene die hem stuurde om een nieuwe link.',
   'noApp.title': 'Nog geen app',
   'noApp.heading': 'Hoi {name}',
   'noApp.body': 'Er is nog geen app aan je toegewezen. Kijk later nog eens.',

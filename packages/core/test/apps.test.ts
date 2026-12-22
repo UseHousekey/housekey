@@ -69,9 +69,10 @@ describe('app document at /', () => {
     }
   });
 
-  it('shows the welcome page with a pairing form without a session', async () => {
-    const body = await (await core.request('/', { headers: NAVIGATE })).text();
-    expect(body).toContain('This is a private site');
+  it('shows the welcome page without a session, with a pairing form for an iPhone', async () => {
+    const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+    const body = await (await core.request('/', { headers: { ...NAVIGATE, 'User-Agent': iphone } })).text();
+    expect(body).toContain('This is a private site. To get in, open the invite link you received, or ask for a new one.');
     expect(body).toContain('<form method="post" action="/pair">');
     expect(body).toContain('<link rel="icon" href="/_hk/icon.svg" type="image/svg+xml">');
   });

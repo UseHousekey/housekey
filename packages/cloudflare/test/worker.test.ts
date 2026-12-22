@@ -35,6 +35,14 @@ describe('Cloudflare Worker', () => {
     const me = await fetchWorker('/api/me', { headers: { Cookie: cookie } });
     expect(me.status).toBe(200);
     expect(await me.json()).toMatchObject({ person: { id: person.id, name: 'Grandma' }, locale: 'en' });
+
+    // The used link leads Grandma's browser back into the app, and tells a signed-out one it was used.
+    const back = await fetchWorker(`/join/${invite.token}`, { headers: { Cookie: cookie }, redirect: 'manual' });
+    expect(back.status).toBe(303);
+    expect(back.headers.get('Location')).toBe('/');
+    const used = await fetchWorker(`/join/${invite.token}`);
+    expect(used.status).toBe(410);
+    expect(await used.text()).toContain('This link has already been used');
   });
 
   it('answers the health endpoint before setup', async () => {

@@ -123,7 +123,8 @@ test("a note added on one device shows on the same person's other device without
   // The code is shown in a closed shadow root, so it is created here the way the button does.
   const code = await one.evaluate(async () => ((await (await fetch('/api/me/pair-code', { method: 'POST' })).json()) as { code: string }).code);
 
-  const tablet = await browser.newContext();
+  // An iPad, whose installed app has its own sign-in and so gets the pairing form.
+  const tablet = await browser.newContext({ userAgent: devices['iPad Mini'].userAgent });
   const two = watch(await tablet.newPage());
   await two.goto(`${baseUrl()}/`);
   await two.evaluate((value) => {

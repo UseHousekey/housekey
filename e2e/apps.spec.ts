@@ -138,7 +138,12 @@ test('a pairing code entered in a second browser context creates a session for t
   await expect(page.locator('#pair-code')).toHaveText(/^[0-9]{4} [0-9]{4}$/);
   const shown = (await page.locator('#pair-code').textContent())!;
 
-  const installed = await browser.newContext();
+  // Only iPhones and iPads get the form: elsewhere the installed app shares the browser's sign-in.
+  const desktop = await (await browser.newContext()).newPage();
+  await desktop.goto(`${baseUrl()}/`);
+  await expect(desktop.locator('form[action="/pair"]')).toHaveCount(0);
+  const iphone = { userAgent: devices['iPhone 13'].userAgent };
+  const installed = await browser.newContext(iphone);
   const app = await installed.newPage();
   await app.goto(`${baseUrl()}/`);
   await expect(app.locator('form[action="/pair"]')).toHaveCount(1);
@@ -154,7 +159,7 @@ test('a pairing code entered in a second browser context creates a session for t
   await expect(app.locator('#greeting')).toHaveText('Hello Dave');
   expect((await me(app)).person.name).toBe('Dave');
 
-  const reuse = await (await browser.newContext()).newPage();
+  const reuse = await (await browser.newContext(iphone)).newPage();
   await reuse.goto(`${baseUrl()}/`);
   await reuse.evaluate((code) => {
     const form = document.querySelector<HTMLFormElement>('form[action="/pair"]')!;

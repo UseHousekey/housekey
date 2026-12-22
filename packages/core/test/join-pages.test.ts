@@ -16,6 +16,11 @@ const PREVIEW_BOTS = {
   slack: 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)',
   discord: 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)',
 };
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+const IPAD = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+const IPAD_AS_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+const ANDROID = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const EVIL = '"><img src=x onerror=alert(1)>';
 
 /** A join or welcome template as the build writes it. */
@@ -215,7 +220,7 @@ describe('welcome page', () => {
     for (const options of [{}, { apps: [hello] }, { apps: [notes, hello] }]) {
       const { res, body } = await welcome(options);
       expect(res.status).toBe(200);
-      expect(body).toContain('<h1>Welcome</h1>\n<p>This is a private site. To get access, open the invite link you received.</p>');
+      expect(body).toContain('<h1>Welcome</h1>\n<p>This is a private site. To get in, open the invite link you received, or ask for a new one.</p>');
       expect(body).not.toContain('hk-app');
       expect(body).not.toContain('/_hk/theme/');
       expect(res.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
@@ -224,14 +229,14 @@ describe('welcome page', () => {
 
   it("shows the default app's name, icon, colours and text, with the pairing form and noindex", async () => {
     for (const apps of [[notes], [{ ...notes, default: true }, hello]]) {
-      const { res, body } = await welcome({ apps });
+      const { res, body } = await welcome({ apps }, { headers: { 'User-Agent': IPHONE } });
       expect(body).toContain('<p class="hk-app"><img class="hk-app-icon" src="/apps/notes/icon-512.png" alt="" width="512" height="512"> <span>Notes</span></p>');
       expect(body).toContain('<link rel="stylesheet" href="/_hk/theme/notes.css">');
       expect(body).toContain('<p>Notes for the household. To get access, open the invite link you received.</p>');
       expect(body).toContain('<form method="post" action="/pair">');
       expect(body).toContain('<meta name="robots" content="noindex">');
       expect(res.headers.get('Cache-Control')).toBe('no-store');
-      expect(res.headers.get('Vary')).toBe('Cookie');
+      expect(res.headers.get('Vary')).toBe('Cookie, User-Agent');
     }
     expect((await welcome({ apps: [notes], locale: 'nl' })).body).toContain('<p>Notities voor het huishouden.');
   });
@@ -243,9 +248,9 @@ describe('welcome page', () => {
 
   it('renders welcome.html with the pairing form at {{pair}}, under a policy that blocks scripts', async () => {
     const app = withTemplate(hello, 'welcome', '<body><main><h1>The Smith family app</h1>\n{{pair}}\n<p>Ask for an invite.</p></main></body>');
-    const { res, body } = await welcome({ apps: [app] });
+    const { res, body } = await welcome({ apps: [app] }, { headers: { 'User-Agent': IPHONE } });
     expect(res.status).toBe(200);
-    expect(body).toContain('<h1>The Smith family app</h1>\n<div class="hk-frame hk-frame-pair">\n<section class="hk-pair">');
+    expect(body).toContain('<h1>The Smith family app</h1>\n<div class="hk-frame hk-frame-pair">\n<section class="hk-pair hk-ios">');
     expect(body).toContain('<form method="post" action="/pair">');
     expect(body).toContain('</section>\n</div>\n<p>Ask for an invite.</p>');
     expect(body).toContain('<meta name="robots" content="noindex">');
@@ -253,13 +258,13 @@ describe('welcome page', () => {
       "default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; " +
         `style-src ${ORIGIN}/_hk/hk.css ${ORIGIN}/_hk/theme/hello.css ${ORIGIN}/apps/hello/; img-src ${ORIGIN}/_hk/icon.svg ${ORIGIN}/apps/hello/; font-src ${ORIGIN}/apps/hello/`,
     );
-    expect(res.headers.get('Vary')).toBe('Cookie');
+    expect(res.headers.get('Vary')).toBe('Cookie, User-Agent');
     expect(res.headers.get('Cache-Control')).toBe('no-store');
   });
 
   it('adds the pairing form at the end of welcome.html without {{pair}}', async () => {
-    const { body } = await welcome({ apps: [withTemplate(hello, 'welcome', '<body><main>Hi</main></body>')] });
-    expect(body).toMatch(/<main>Hi<\/main><div class="hk-frame hk-frame-pair">\n<section class="hk-pair">[\s\S]*<\/section>\n<\/div>\n<\/body>\n<\/html>\n$/);
+    const { body } = await welcome({ apps: [withTemplate(hello, 'welcome', '<body><main>Hi</main></body>')] }, { headers: { 'User-Agent': IPHONE } });
+    expect(body).toMatch(/<main>Hi<\/main><div class="hk-frame hk-frame-pair">\n<section class="hk-pair hk-ios">[\s\S]*<\/section>\n<\/div>\n<\/body>\n<\/html>\n$/);
   });
 
   it('re-renders welcome.html with the pairing error after a wrong code, and a right code still signs in', async () => {
@@ -276,6 +281,60 @@ describe('welcome page', () => {
     const { code } = (await created.json()) as { code: string };
     const right = await core.request('/pair', { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `code=${code}` });
     expect(right.status).toBe(303);
+  });
+});
+
+describe('the pairing form on the welcome page', () => {
+  const browser = '<section class="hk-browser-only';
+  async function welcomeFor(userAgent: string | null, options: MakeCoreOptions = {}) {
+    const core = await makeCore(options);
+    const res = await core.request('/', userAgent ? { headers: { 'User-Agent': userAgent } } : {});
+    return res.text();
+  }
+
+  it('is there for an iPhone, which CSS shows in the installed app instead of the browser text', async () => {
+    for (const userAgent of [IPHONE, IPAD]) {
+      const body = await welcomeFor(userAgent);
+      expect(body).toContain(`${browser} hk-ios">\n<h1>Welcome</h1>`);
+      expect(body).toContain('<section class="hk-pair hk-ios">');
+      expect(body).toContain('<form method="post" action="/pair">');
+    }
+  });
+
+  it('is marked for a touch screen on iPadOS, which poses as a Mac', async () => {
+    const body = await welcomeFor(IPAD_AS_MAC);
+    expect(body).toContain(`${browser} hk-ipados">`);
+    expect(body).toContain('<section class="hk-pair hk-ipados">');
+  });
+
+  it('is left out on Android, desktops and without a User-Agent, whose installed app shares the browser sign-in', async () => {
+    for (const userAgent of [ANDROID, WINDOWS, null]) {
+      const body = await welcomeFor(userAgent);
+      expect(body).toContain(`${browser}">\n<h1>Welcome</h1>\n<p>This is a private site. To get in, open the invite link you received, or ask for a new one.</p>`);
+      expect(body).not.toContain('hk-pair');
+      expect(body).not.toContain('Safari');
+    }
+    expect(await welcomeFor(ANDROID, { locale: 'nl' })).toContain('<p>Dit is een besloten site. Open de uitnodigingslink die je hebt gekregen om binnen te komen, of vraag om een nieuwe.</p>');
+  });
+
+  it('follows the same rule at {{pair}} in welcome.html', async () => {
+    const apps = [withTemplate(hello, 'welcome', '<body><main><h1>Hi</h1>\n{{pair}}\n</main></body>')];
+    expect(await welcomeFor(IPAD_AS_MAC, { apps })).toContain('<div class="hk-frame hk-frame-pair">\n<section class="hk-pair hk-ipados">');
+    const android = await welcomeFor(ANDROID, { apps });
+    expect(android).toContain('<main><h1>Hi</h1>\n\n</main>');
+    expect(android).not.toContain('hk-pair');
+  });
+
+  it('shows a wrong code on any device, since the form was used', async () => {
+    const core = await makeCore();
+    const res = await core.request('/pair', {
+      method: 'POST',
+      headers: { Origin: ORIGIN, 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': ANDROID },
+      body: 'code=00000000',
+    });
+    const body = await res.text();
+    expect(body).toContain(`${browser} hk-hidden">`);
+    expect(body).toContain('<section class="hk-pair hk-pair-shown">');
   });
 });
 

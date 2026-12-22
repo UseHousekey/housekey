@@ -554,7 +554,7 @@ describe('audit and housekeeping', () => {
     });
   });
 
-  it('removes expired rows, ended sessions and invites after 30 days, and trims the audit log', async () => {
+  it('removes expired rows, ended sessions and unused invites after 30 days, used invites after a session lifetime, and trims the audit log', async () => {
     const now = core.clock.now;
     const old = now - 31 * DAY_MS;
     const bob = await people.createPerson(core.svc, { name: 'Bob' });
@@ -582,7 +582,7 @@ describe('audit and housekeeping', () => {
       expiresAt: now + DAY_MS,
       ...extra,
     });
-    await core.svc.db.orm.insert(hkInvite).values([invite('used-old', { usedAt: old }), invite('expired-old', { expiresAt: old }), invite('live', {})]);
+    await core.svc.db.orm.insert(hkInvite).values([invite('used-old', { usedAt: now - 401 * DAY_MS, expiresAt: old }), invite('used-recent', { usedAt: old, expiresAt: old }), invite('expired-old', { expiresAt: old }), invite('live', {})]);
     await core.svc.db.orm.insert(hkChallenge).values([
       { id: 'c-old', sessionId: null, purpose: 'stepup', challenge: 'x', expiresAt: now - 1 },
       { id: 'c-live', sessionId: null, purpose: 'stepup', challenge: 'y', expiresAt: now + 1000 },
@@ -620,7 +620,7 @@ describe('audit and housekeeping', () => {
     expect(await ids(hkSession)).not.toContain('revoked-old');
     expect(await ids(hkSession)).not.toContain('expired-old');
     expect(await ids(hkInvite)).not.toEqual(expect.arrayContaining(['used-old']));
-    expect(await ids(hkInvite)).toContain('live');
+    expect(await ids(hkInvite)).toEqual(expect.arrayContaining(['live', 'used-recent']));
     expect(await ids(hkInvite)).not.toContain('expired-old');
     expect(await ids(hkChallenge)).toEqual(['c-live']);
     // A code from the last hour still counts towards the creation limit, so it stays even when expired.

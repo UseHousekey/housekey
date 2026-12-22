@@ -54,7 +54,7 @@ export function htmlPage(status: number, options: LayoutOptions, headers: PageHe
   return new Response(layout(options), { status, headers: pageHeaders(headers) });
 }
 
-function simple(t: Translate, prefix: 'gone' | 'notFound' | 'error', extra?: SafeHtml) {
+function simple(t: Translate, prefix: 'gone' | 'used' | 'notFound' | 'error', extra?: SafeHtml) {
   return html`<h1>${t(`${prefix}.heading`)}</h1>
 <p>${t(`${prefix}.body`)}</p>
 ${extra}`;
@@ -158,9 +158,25 @@ function templatePage(status: number, options: TemplatePageOptions, headers: Pag
   return new Response(page, { status, headers: pageHeaders({ ...headers, extra: { ...headers.extra, 'Content-Security-Policy': csp } }) });
 }
 
+export type PairingPlatform = 'ios' | 'ipados';
+
+/**
+ * Which visitors get the pairing form in an installed app, from the User-Agent. On iPhone and iPad a
+ * home-screen app has its own cookie jar, so it starts signed out even when Safari is signed in; on
+ * Android and desktops the installed app shares the browser's sign-in, so a code could never help.
+ * iPadOS Safari poses as a Mac, so for `'ipados'` the page shows the form only with a touch screen.
+ */
+export function pairingPlatform(userAgent: string | null): PairingPlatform | null {
+  if (!userAgent) return null;
+  if (/iPhone|iPad|iPod/.test(userAgent)) return 'ios';
+  return /Macintosh/.test(userAgent) ? 'ipados' : null;
+}
+
 export interface WelcomePageOptions {
   /** Shown after a failed `POST /pair`; also makes the code form visible outside standalone mode. */
   pairError?: 'invalid' | 'rate_limited';
+  /** From {@link pairingPlatform}; without it the page has no pairing form, except after a failed code. */
+  pairing?: PairingPlatform | null;
   status?: number;
   headers?: Record<string, string>;
   /** The default app, when it sets welcome page options; null keeps the built-in page. */
@@ -169,8 +185,8 @@ export interface WelcomePageOptions {
   origin?: string;
 }
 
-function pairSection(t: Translate, error: string | null): SafeHtml {
-  return html`<section class="hk-pair${error ? ' hk-pair-shown' : ''}">
+function pairSection(t: Translate, error: string | null, platform: PairingPlatform | null): SafeHtml {
+  return html`<section class="hk-pair${platform ? ` hk-${platform}` : ''}${error ? ' hk-pair-shown' : ''}">
 <h1>${t('pair.heading')}</h1>
 <p>${t('pair.body')}</p>
 ${error ? html`<p class="hk-notice" role="alert">${error}</p>` : ''}
@@ -183,8 +199,9 @@ ${error ? html`<p class="hk-notice" role="alert">${error}</p>` : ''}
 }
 
 /**
- * Welcome page for devices without a session. In an installed app (standalone display mode, where
- * iOS gives the app its own cookie jar) CSS swaps the text for the pairing-code form. With an app
+ * Welcome page for devices without a session. In an installed app on iPhone or iPad (standalone
+ * display mode, where iOS gives the app its own cookie jar) CSS swaps the text for the pairing-code
+ * form; other devices get no form, as their installed app shares the browser's sign-in. With an app
  * that sets welcome options, the page carries its icon, name, colours and text, or is rendered from
  * its `welcome.html`, where the pairing form goes at `{{pair}}`.
  */
@@ -192,20 +209,24 @@ export function welcomePage(locale: string, t: Translate, options: WelcomePageOp
   const error = options.pairError === 'invalid' ? t('pair.invalid') : options.pairError === 'rate_limited' ? t('pair.rateLimited') : null;
   const app = options.app?.welcome ? options.app : null;
   const status = options.status ?? 200;
-  const headers = { extra: options.headers ?? {} };
+  const headers = { extra: { Vary: 'Cookie, User-Agent', ...options.headers } };
+  const platform = options.pairing ?? null;
+  const withPair = error !== null || platform !== null;
   const template = app?.welcome?.template;
   if (app && template) {
-    const pair = html`<div class="hk-frame hk-frame-pair">
-${pairSection(t, error)}
-</div>`;
+    const pair = withPair
+      ? html`<div class="hk-frame hk-frame-pair">
+${pairSection(t, error, platform)}
+</div>`
+      : undefined;
     return templatePage(status, { locale, title: t('welcome.title'), app, template, origin: options.origin ?? '', slots: { pair } }, headers);
   }
   const text = app?.welcome?.text;
-  const body = html`${appHeader(app, 'welcome')}<section class="hk-browser-only${error ? ' hk-hidden' : ''}">
+  const body = html`${appHeader(app, 'welcome')}<section class="hk-browser-only${platform ? ` hk-${platform}` : ''}${error ? ' hk-hidden' : ''}">
 <h1>${t('welcome.heading')}</h1>
 <p>${text ? localText(text, locale) : t('welcome.body')}</p>
 </section>
-${pairSection(t, error)}`;
+${withPair ? pairSection(t, error, platform) : ''}`;
   return htmlPage(status, { locale, title: t('welcome.title'), body, stylesheets: themeStylesheets(app) }, headers);
 }
 
@@ -281,6 +302,14 @@ ${form}`;
 
 export function gonePage(locale: string, t: Translate): Response {
   return htmlPage(410, { locale, title: t('gone.title'), body: simple(t, 'gone') }, {
+    referrerPolicy: 'no-referrer',
+    extra: { 'X-Robots-Tag': 'noindex' },
+  });
+}
+
+/** An invite link that was used, opened without a sign-in. Names nobody, like {@link gonePage}. */
+export function usedPage(locale: string, t: Translate): Response {
+  return htmlPage(410, { locale, title: t('used.title'), body: simple(t, 'used') }, {
     referrerPolicy: 'no-referrer',
     extra: { 'X-Robots-Tag': 'noindex' },
   });

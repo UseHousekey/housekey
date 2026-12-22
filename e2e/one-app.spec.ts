@@ -142,7 +142,7 @@ test("a visitor's welcome page shows the only app's name, icon, colours and welc
   const context = await browser.newContext();
   const page = await context.newPage();
   const response = await page.goto(baseUrl);
-  expect(response!.headers()['vary']).toBe('Cookie');
+  expect(response!.headers()['vary']).toBe('Cookie, User-Agent');
   await expect(page).toHaveURL(`${baseUrl}/`);
   await expect(page.locator('.hk-app')).toHaveText('Notes');
   expect(await page.locator('img.hk-app-icon').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(512);

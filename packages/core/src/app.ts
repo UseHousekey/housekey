@@ -31,11 +31,11 @@ import {
 } from './modules.js';
 import { resolveLocale, translator, type Translate } from './i18n/index.js';
 import { registerRemoteRoutes, resolveRemotes, type ServiceSource } from './remote.js';
-import { errorPage, gonePage, isInAppBrowser, joinPage, noAppPage, welcomePage } from './pages.js';
+import { errorPage, gonePage, isInAppBrowser, joinPage, noAppPage, pairingPlatform, usedPage, welcomePage } from './pages.js';
 import { openSetup, registerSetupRoutes } from './setup-routes.js';
 import type { ServiceContext } from './services/context.js';
 import { SingleAdminError, ValidationError } from './services/errors.js';
-import { findValidInvite, redeemInvite } from './services/invites.js';
+import { findUsedInvitePerson, findValidInvite, redeemInvite } from './services/invites.js';
 import { createPairCode, redeemPairCode } from './services/pairing.js';
 import { instanceKey, type InstanceKey } from './services/secret.js';
 import { tokenSigner } from './services/signing.js';
@@ -442,7 +442,11 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   // A visitor has no person and no app, so the welcome page takes its look from the default app, and only
   // when that app asks for it: the page is public.
   const welcomeApp = registry.get(registry.defaultId());
-  const welcomeLook = (request: Request) => ({ app: welcomeApp?.welcome ? welcomeApp : null, origin: new URL(request.url).origin });
+  const welcomeLook = (request: Request) => ({
+    app: welcomeApp?.welcome ? welcomeApp : null,
+    origin: new URL(request.url).origin,
+    pairing: pairingPlatform(request.headers.get('User-Agent')),
+  });
 
   app.get('/', async (c) => {
     const result = await auth(c);
@@ -487,8 +491,17 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
 
   app.get('/join/:token', async (c) => {
     const token = c.req.param('token');
-    const invite = TOKEN_PATTERN.test(token) ? await findValidInvite(svc, token) : null;
-    if (!invite) return gonePage(locale, t);
+    if (!TOKEN_PATTERN.test(token)) return gonePage(locale, t);
+    const invite = await findValidInvite(svc, token);
+    if (!invite) {
+      // People reopen their used link to get back in. Only a browser already signed in as that person
+      // is sent on; the link itself unlocks nothing, and nobody else learns whose link it was.
+      const usedBy = await findUsedInvitePerson(svc, token);
+      if (!usedBy) return gonePage(locale, t);
+      const signedIn = await auth(c);
+      if (signedIn.status !== 'active') return usedPage(locale, t);
+      return signedIn.person.id === usedBy ? redirect(303, '/', { 'Referrer-Policy': 'no-referrer' }) : gonePage(locale, t);
+    }
     const current = await auth(c);
     const entry = registry.resolve(invite.appId);
     return joinPage(locale, t, {
