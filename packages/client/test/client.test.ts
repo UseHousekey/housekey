@@ -8,6 +8,9 @@ interface FakeDocument {
   listeners: Map<string, () => void>;
   appended: unknown[];
   viewAs?: boolean;
+  locale?: string;
+  /** The app declared `"install": "own"`, so the boot script tag carries `data-install="own"`. */
+  ownInstall?: boolean;
 }
 
 let doc: FakeDocument;
@@ -28,12 +31,20 @@ const ME = {
   viewAs: null,
 };
 
-function fakeElement(): Record<string, unknown> {
-  const el: Record<string, unknown> = {
+interface FakeElement extends Record<string, unknown> {
+  children: FakeElement[];
+  listeners: Map<string, () => void>;
+}
+
+function fakeElement(tag = ''): FakeElement {
+  const el: FakeElement = {
+    tag,
+    children: [],
+    listeners: new Map(),
     setAttribute: () => {},
-    append: (...children: unknown[]) => void children,
-    addEventListener: () => {},
-    attachShadow: () => fakeElement(),
+    append: (...children: FakeElement[]) => void el.children.push(...children),
+    addEventListener: (type: string, fn: () => void) => el.listeners.set(type, fn),
+    attachShadow: () => (el.shadow = fakeElement()),
     remove: () => {},
     focus: () => {},
     textContent: '',
@@ -66,11 +77,13 @@ beforeEach(() => {
     },
     querySelector: (selector: string) => {
       if (selector === 'script[data-app]') return doc.scriptData ? { dataset: doc.scriptData } : null;
-      if (selector === 'meta[name="hk-runtime"]') return { getAttribute: (name: string) => (name === 'data-view-as' && doc.viewAs ? '1' : null) };
+      if (selector === 'script[data-install="own"]') return doc.ownInstall ? {} : null;
+      if (selector === 'meta[name="hk-runtime"]')
+        return { getAttribute: (name: string) => (name === 'data-view-as' && doc.viewAs ? '1' : name === 'data-locale' ? (doc.locale ?? null) : null) };
       return null;
     },
     addEventListener: (type: string, fn: () => void) => doc.listeners.set(type, fn),
-    createElement: () => fakeElement(),
+    createElement: (tag: string) => fakeElement(tag),
     body: { append: (el: unknown) => doc.appended.push(el) },
   });
 });
@@ -371,6 +384,235 @@ describe('install', () => {
     expect(client.install.platform()).toBe('android');
     withUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36');
     expect(client.install.platform()).toBe('desktop');
+  });
+});
+
+describe('install: adding to the home screen', () => {
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 Version/18.4 Mobile/15E148 Safari/604.1';
+  const IPHONE_CHROME = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 CriOS/140.0 Mobile/15E148 Safari/604.1';
+  const OLD_IPHONE_FIREFOX = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_3 like Mac OS X) AppleWebKit/605.1.15 FxiOS/120.0 Mobile/15E148 Safari/605.1.15';
+  const IPAD = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.4 Safari/605.1.15';
+  const INSTAGRAM = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Instagram 300.0';
+  const ANDROID = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36';
+  const ANDROID_FIREFOX = 'Mozilla/5.0 (Android 15; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0';
+  const WEBVIEW = 'Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 Version/4.0 Chrome/140.0 Mobile Safari/537.36';
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.4 Safari/605.1.15';
+  const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36';
+
+  interface FakeWindow {
+    listeners: Map<string, (event?: unknown) => void>;
+    standalone: boolean;
+    displayModeChange?: () => void;
+  }
+  let win: FakeWindow;
+
+  function browser(ua: string, options: { standalone?: boolean; touch?: number } = {}): void {
+    win.standalone = options.standalone ?? false;
+    vi.stubGlobal('navigator', { userAgent: ua, maxTouchPoints: options.touch ?? (/iPhone/.test(ua) ? 5 : 0), standalone: false });
+  }
+
+  function offer(outcome: 'accepted' | 'dismissed' = 'dismissed') {
+    return { preventDefault: vi.fn(), prompt: vi.fn(async () => {}), userChoice: Promise.resolve({ outcome, platform: 'web' }) };
+  }
+
+  function texts(node: FakeElement | undefined): string[] {
+    if (!node) return [];
+    const own = typeof node.textContent === 'string' && node.textContent && node.tag !== 'style' ? [node.textContent] : [];
+    return [...own, ...texts(node.shadow as FakeElement | undefined), ...node.children.flatMap((child) => texts(child))];
+  }
+
+  beforeEach(() => {
+    delete (globalThis as { __housekeyInstall?: unknown }).__housekeyInstall;
+    win = { listeners: new Map(), standalone: false };
+    vi.stubGlobal('window', {
+      addEventListener: (type: string, fn: (event?: unknown) => void) => win.listeners.set(type, fn),
+      matchMedia: () => ({
+        get matches() {
+          return win.standalone;
+        },
+        addEventListener: (_type: string, fn: () => void) => (win.displayModeChange = fn),
+      }),
+    });
+    browser(WINDOWS);
+  });
+
+  afterEach(() => {
+    delete (globalThis as { __housekeyInstall?: unknown }).__housekeyInstall;
+  });
+
+  it('tells per platform how the app can be added', async () => {
+    const client = await loadClient();
+    const cases: [string, string, { standalone?: boolean; touch?: number }?][] = [
+      [IPHONE, 'instructions'],
+      [IPHONE_CHROME, 'instructions'],
+      [OLD_IPHONE_FIREFOX, 'none'],
+      [IPAD, 'instructions', { touch: 5 }],
+      [IPHONE, 'installed', { standalone: true }],
+      [ANDROID, 'installed', { standalone: true }],
+      [INSTAGRAM, 'none'],
+      [WEBVIEW, 'none'],
+      [ANDROID, 'none'],
+      [ANDROID_FIREFOX, 'instructions'],
+      [MAC, 'none'],
+      [WINDOWS, 'none'],
+    ];
+    for (const [ua, expected, options] of cases) {
+      browser(ua, options);
+      expect([ua, client.install.can()]).toEqual([ua, expected]);
+    }
+  });
+
+  it('uses an offer the boot script kept before the toolkit loaded', async () => {
+    const kept = offer();
+    (globalThis as { __housekeyInstall?: unknown }).__housekeyInstall = { event: kept, installed: false };
+    browser(ANDROID);
+    const client = await loadClient();
+    expect(client.install.can()).toBe('prompt');
+    browser(INSTAGRAM);
+    expect(client.install.can()).toBe('none');
+  });
+
+  it('keeps a later offer itself, holds back the browser banner only for an app with its own install, and tells onChange', async () => {
+    browser(ANDROID);
+    const client = await loadClient();
+    const seen: string[] = [];
+    const stop = client.install.onChange((state) => seen.push(state));
+    const event = offer();
+    win.listeners.get('beforeinstallprompt')!(event);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(client.install.can()).toBe('prompt');
+    expect(seen).toEqual(['prompt']);
+    doc.ownInstall = true;
+    const second = offer();
+    win.listeners.get('beforeinstallprompt')!(second);
+    expect(second.preventDefault).toHaveBeenCalled();
+    expect(seen).toEqual(['prompt']);
+    stop();
+    win.listeners.get('appinstalled')!();
+    expect(seen).toEqual(['prompt']);
+    expect(client.install.can()).toBe('installed');
+  });
+
+  it('prompt() uses the offer once and resolves with the answer', async () => {
+    browser(WINDOWS);
+    const client = await loadClient();
+    const seen: string[] = [];
+    client.install.onChange((state) => seen.push(state));
+    const event = offer('dismissed');
+    win.listeners.get('beforeinstallprompt')!(event);
+    expect(await client.install.prompt()).toBe('dismissed');
+    expect(event.prompt).toHaveBeenCalledTimes(1);
+    expect(client.install.can()).toBe('none');
+    expect(seen).toEqual(['prompt', 'none']);
+    await expect(client.install.prompt()).rejects.toMatchObject({ name: 'HousekeyError', status: 0, code: 'install_unavailable' });
+    expect(event.prompt).toHaveBeenCalledTimes(1);
+
+    win.listeners.get('beforeinstallprompt')!(offer('accepted'));
+    expect(await client.install.prompt()).toBe('accepted');
+    expect(client.install.can()).toBe('installed');
+    expect(seen).toEqual(['prompt', 'none', 'prompt', 'installed']);
+  });
+
+  it('tells onChange when the page starts running as the installed app', async () => {
+    browser(IPHONE);
+    const client = await loadClient();
+    const seen: string[] = [];
+    client.install.onChange((state) => seen.push(state));
+    win.standalone = true;
+    win.displayModeChange!();
+    expect(seen).toEqual(['installed']);
+  });
+
+  it('showSteps() shows the iPhone steps and the pairing note, in the instance language', async () => {
+    browser(IPHONE);
+    const client = await loadClient();
+    const done = client.install.showSteps();
+    const english = texts(doc.appended[0] as FakeElement);
+    expect(english).toEqual([
+      'Add to your home screen',
+      'Tap the Share button (a square with an arrow pointing up), at the bottom or top of the screen. Don’t see it? Tap ⋯ first.',
+      'Scroll down and tap "Add to Home Screen".',
+      'Keep "Open as Web App" on if you see it, and tap "Add".',
+      'The app on your home screen starts signed out. Open it once and sign it in with a pairing code, which you create here in this browser.',
+      'Done',
+    ]);
+    const card = ((doc.appended[0] as FakeElement).shadow as FakeElement).children[1]!.children[0]!;
+    card.children.at(-1)!.listeners.get('click')!();
+    await done;
+
+    doc.locale = 'nl';
+    void client.install.showSteps();
+    expect(texts(doc.appended[1] as FakeElement)).toEqual([
+      'Zet op je beginscherm',
+      'Tik op de Deel-knop (een vierkantje met een pijl omhoog), onder- of bovenaan het scherm. Zie je hem niet? Tik dan eerst op ⋯.',
+      'Scrol omlaag en tik op "Zet op beginscherm".',
+      'Laat "Open als webapp" aan staan als je dat ziet, en tik op "Voeg toe".',
+      'De app op je beginscherm is eerst nog niet aangemeld. Open hem één keer en meld hem aan met een koppelcode, die je hier in deze browser maakt.',
+      'Klaar',
+    ]);
+  });
+
+  it('showSteps() names where Share is in other iPhone browsers, and the menu in Firefox on Android', async () => {
+    const client = await loadClient();
+    browser(IPHONE_CHROME);
+    void client.install.showSteps();
+    expect(texts(doc.appended[0] as FakeElement)).toEqual([
+      'Add to your home screen',
+      'Tap the Share button: in Chrome at the right of the address bar, in Firefox and Edge in the menu (☰ or ⋯).',
+      'Scroll down and tap "Add to Home Screen".',
+      'Keep "Open as Web App" on if you see it, and tap "Add".',
+      'The app on your home screen starts signed out. Open it once and sign it in with a pairing code, which you create here in this browser.',
+      'Done',
+    ]);
+    browser(ANDROID_FIREFOX);
+    void client.install.showSteps();
+    const android = texts(doc.appended[1] as FakeElement);
+    expect(android).toEqual(['Add to your home screen', 'Open the browser menu (⋮).', 'Tap "Install" or "Add to Home screen".', 'Done']);
+  });
+
+  it('a second showSteps() resolves the first, which it replaces', async () => {
+    browser(IPHONE);
+    const client = await loadClient();
+    let first = false;
+    void client.install.showSteps().then(() => (first = true));
+    void client.install.showSteps();
+    await Promise.resolve();
+    expect(first).toBe(true);
+  });
+
+  it('prompt() keeps the offer when the browser refuses it outside a tap', async () => {
+    browser(ANDROID);
+    const client = await loadClient();
+    const event = offer();
+    event.prompt.mockRejectedValueOnce(Object.assign(new Error('needs a user gesture'), { name: 'NotAllowedError' }));
+    win.listeners.get('beforeinstallprompt')!(event);
+    await expect(client.install.prompt()).rejects.toMatchObject({ name: 'HousekeyError', status: 0, code: 'install_unavailable' });
+    expect(client.install.can()).toBe('prompt');
+    expect(await client.install.prompt()).toBe('dismissed');
+    expect(event.prompt).toHaveBeenCalledTimes(2);
+  });
+
+  it('the boot script keeps the offer and the install for a toolkit that loads later', async () => {
+    const boot = new Map<string, (event?: unknown) => void>();
+    vi.stubGlobal('addEventListener', (type: string, fn: (event?: unknown) => void) => boot.set(type, fn));
+    vi.stubGlobal('sessionStorage', { removeItem: () => {} });
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+    browser(ANDROID);
+    vi.resetModules();
+    await import('../src/boot');
+    const event = offer();
+    boot.get('beforeinstallprompt')!(event);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    const client = await loadClient();
+    expect(client.install.can()).toBe('prompt');
+    boot.get('appinstalled')!();
+    expect(client.install.can()).toBe('installed');
+
+    doc.ownInstall = true;
+    const held = offer();
+    boot.get('beforeinstallprompt')!(held);
+    expect(held.preventDefault).toHaveBeenCalled();
   });
 });
 

@@ -27,6 +27,8 @@ export interface HeadOptions {
    * removed without a warning.
    */
   linksRead?: boolean;
+  /** The app offers installing itself (`housekey.install: "own"`): boot.js then holds back the browser's own install banner. */
+  ownInstall?: boolean;
 }
 
 function attr(el: Element, name: string): string | undefined {
@@ -147,7 +149,7 @@ export function processHead(source: string, options: HeadOptions, warn: Warn): s
     '<meta name="mobile-web-app-capable" content="yes">',
     RUNTIME_PLACEHOLDER,
   ];
-  const boot = `<script src="/_hk/boot.js" data-app="${options.id}" data-version="${options.version}"></script>`;
+  const boot = `<script src="/_hk/boot.js" data-app="${options.id}" data-version="${options.version}"${options.ownInstall ? ' data-install="own"' : ''}></script>`;
   const firstScriptAt = firstScript?.sourceCodeLocation?.startOffset;
   let insertAt = charset?.sourceCodeLocation?.endOffset ?? head.sourceCodeLocation.startTag.endOffset;
   // boot.js reads the runtime data and needs the base, so it must never precede them.

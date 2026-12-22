@@ -23,7 +23,7 @@ export type Me = MeResponse;
 
 /**
  * Error thrown by the toolkit. `status` is the HTTP status; 0 means the request never got an
- * answer (`network`) or was not sent (`not_ready`). `message` always starts with the code.
+ * answer (`network`), was not sent (`not_ready`), or the browser can't show its install dialog (`install_unavailable`). `message` always starts with the code.
  */
 export declare class HousekeyError extends Error {
   readonly status: number;
@@ -61,9 +61,28 @@ export declare const pairing: {
 
 export type Platform = 'ios-safari' | 'ios-standalone' | 'android' | 'desktop' | 'in-app-browser' | 'other';
 
+/**
+ * How this browser can add the app to the home screen: `prompt` (the browser's own dialog, through
+ * `install.prompt()`), `instructions` (only by hand, see `install.showSteps()`), `installed`
+ * (running as the installed app, or installed on this page) or `none`.
+ */
+export type InstallState = 'prompt' | 'instructions' | 'installed' | 'none';
+
 export declare const install: {
   isStandalone(): boolean;
   platform(): Platform;
+  /** How this browser can add the app to the home screen. */
+  can(): InstallState;
+  /**
+   * Shows the browser's own install dialog (call it from a tap) and resolves with the answer. Works
+   * once per offer. Rejects with `install_unavailable` when `can()` isn't `'prompt'` or the
+   * browser refuses (for example outside a tap, when the offer is kept for the next try).
+   */
+  prompt(): Promise<'accepted' | 'dismissed'>;
+  /** Calls `fn` with the new state whenever `can()` changes. Returns a function that stops it. */
+  onChange(fn: (state: InstallState) => void): () => void;
+  /** Shows the localised steps to add the app by hand in a framework dialog; resolves when closed or replaced by another call. */
+  showSteps(): Promise<void>;
 };
 
 export declare function onAppChange(): void;

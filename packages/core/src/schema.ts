@@ -32,7 +32,7 @@ export const hkPersonRole = sqliteTable(
   {
     personId: text('person_id')
       .notNull()
-      .references(() => hkPerson.id),
+      .references(() => hkPerson.id, { onDelete: 'cascade' }),
     roleId: text('role_id')
       .notNull()
       .references(() => hkRole.id),
@@ -45,7 +45,7 @@ export const hkPersonPermission = sqliteTable(
   {
     personId: text('person_id')
       .notNull()
-      .references(() => hkPerson.id),
+      .references(() => hkPerson.id, { onDelete: 'cascade' }),
     permission: text('permission').notNull(),
     effect: text('effect', { enum: ['allow', 'deny'] }).notNull(),
   },
@@ -58,7 +58,7 @@ export const hkInvite = sqliteTable(
     id: text('id').primaryKey(),
     personId: text('person_id')
       .notNull()
-      .references(() => hkPerson.id),
+      .references(() => hkPerson.id, { onDelete: 'cascade' }),
     tokenHash: text('token_hash').notNull(),
     createdAt: integer('created_at').notNull(),
     expiresAt: integer('expires_at').notNull(),
@@ -79,7 +79,7 @@ export const hkSession = sqliteTable(
     id: text('id').primaryKey(),
     personId: text('person_id')
       .notNull()
-      .references(() => hkPerson.id),
+      .references(() => hkPerson.id, { onDelete: 'cascade' }),
     tokenHash: text('token_hash').notNull(),
     createdAt: integer('created_at').notNull(),
     lastSeenAt: integer('last_seen_at').notNull(),
@@ -91,7 +91,7 @@ export const hkSession = sqliteTable(
     stepupTokenHash: text('stepup_token_hash'),
     stepupStartedAt: integer('stepup_started_at'),
     stepupUntil: integer('stepup_until'),
-    viewAsPersonId: text('view_as_person_id').references(() => hkPerson.id),
+    viewAsPersonId: text('view_as_person_id').references(() => hkPerson.id, { onDelete: 'set null' }),
   },
   (t) => [uniqueIndex('hk_session_token_hash_unique').on(t.tokenHash), index('hk_session_person').on(t.personId)],
 );
@@ -102,7 +102,7 @@ export const hkPairCode = sqliteTable(
     id: text('id').primaryKey(),
     personId: text('person_id')
       .notNull()
-      .references(() => hkPerson.id),
+      .references(() => hkPerson.id, { onDelete: 'cascade' }),
     issuedBySessionId: text('issued_by_session_id').notNull(),
     codeHash: text('code_hash').notNull(),
     createdAt: integer('created_at').notNull(),
@@ -123,7 +123,7 @@ export const hkPasskey = sqliteTable(
     id: text('id').primaryKey(),
     personId: text('person_id')
       .notNull()
-      .references(() => hkPerson.id),
+      .references(() => hkPerson.id, { onDelete: 'cascade' }),
     publicKey: text('public_key').notNull(),
     counter: integer('counter').notNull().default(0),
     transports: text('transports').notNull().default('[]'),
@@ -194,7 +194,7 @@ export const hkPushSubscription = sqliteTable(
     sessionId: text('session_id').primaryKey(),
     personId: text('person_id')
       .notNull()
-      .references(() => hkPerson.id),
+      .references(() => hkPerson.id, { onDelete: 'cascade' }),
     endpoint: text('endpoint').notNull(),
     p256dh: text('p256dh').notNull(),
     auth: text('auth').notNull(),

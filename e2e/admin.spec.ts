@@ -44,7 +44,7 @@ async function newPhoneContext(browser: Browser): Promise<BrowserContext> {
   return browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 }
 
-test('fresh install: setup, admin, invite, join, view-as and revoke', async ({ browser }) => {
+test('fresh install: setup, admin, invite, join, view-as, revoke and delete', async ({ browser }) => {
   test.setTimeout(120_000);
   const adminContext = await browser.newContext();
   const admin = await adminContext.newPage();
@@ -332,6 +332,24 @@ test('fresh install: setup, admin, invite, join, view-as and revoke', async ({ b
   await expect(grandma.getByRole('heading', { name: 'Welcome' })).toBeVisible();
   const me = await grandma.evaluate(async () => (await fetch('/api/me')).status);
   expect(me).toBe(401);
+
+  // Deleting is offered only once someone is disabled, and asks for the passkey, then for a confirmation.
+  const dialogs: string[] = [];
+  admin.on('dialog', (dialog) => dialogs.push(dialog.message()));
+  await expect(section(admin, 'Delete Grandma')).toHaveCount(0);
+  await section(admin, 'Disable Grandma').getByRole('button', { name: 'Disable Grandma' }).click();
+  await expect(admin.getByText('Grandma is disabled.')).toBeVisible();
+  await section(admin, 'Delete Grandma').getByRole('button', { name: 'Delete Grandma' }).click();
+  await expect(admin).toHaveURL(`${baseUrl}/admin/`);
+  await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+  await expect(admin.getByRole('link', { name: /Grandma/ })).toHaveCount(0);
+  expect(dialogs).toContain('Delete Grandma for good? This cannot be undone.');
+  await admin.getByRole('link', { name: 'Audit log' }).click();
+  await expect(admin.getByText('Alice deleted a person')).toBeVisible();
+  await expect(admin.getByText('Alice added a deleted person')).toBeVisible();
+  expect(querySql<{ n: number }>("SELECT count(*) AS n FROM hk_audit WHERE detail LIKE '%Grandma%'", ADMIN_PERSIST_DIR)[0]!.n).toBe(0);
+  expect(querySql<{ n: number }>("SELECT count(*) AS n FROM hk_person WHERE name = 'Grandma'", ADMIN_PERSIST_DIR)[0]!.n).toBe(0);
+
   // Nobody but the admin sees the admin section.
   const anonymous = await browser.newContext();
   const stranger = await anonymous.newPage();

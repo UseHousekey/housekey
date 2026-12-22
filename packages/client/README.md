@@ -1,6 +1,6 @@
 # @housekey/client
 
-Browser toolkit for Housekey apps: who is signed in, what they may do, calls to module APIs, live updates and notifications.
+Browser toolkit for Housekey apps: who is signed in, what they may do, calls to module APIs, live updates, notifications and adding the app to the home screen.
 
 ```ts
 import { api, can, live, me, onAppChange } from '@housekey/client';
@@ -23,7 +23,17 @@ import { push } from '@housekey/client';
 const state = await push.enable(); // 'on', or 'blocked' when the person said no
 ```
 
-`push.state()` is `'unsupported'`, `'install-first'` (iPhone or iPad outside the home-screen app: the app should show how to add itself there, as Housekey shows no such guidance), `'off'`, `'on'` or `'blocked'`. `push.disable()` turns them off for this device until it signs out. A device that has them on registers again by itself after signing in again or a key change. The framework's service worker shows the notifications. Details, with a complete switch, in the app contract.
+`push.state()` is `'unsupported'`, `'install-first'` (iPhone or iPad outside the home-screen app: offer `install.showSteps()`, below), `'off'`, `'on'` or `'blocked'`. `push.disable()` turns them off for this device until it signs out. A device that has them on registers again by itself after signing in again or a key change. The framework's service worker shows the notifications. Details, with a complete switch, in the app contract.
+
+```ts
+import { install } from '@housekey/client';
+
+// From a tap on the app's own "Add to home screen" button.
+if (install.can() === 'prompt') await install.prompt(); // the browser's own dialog
+else if (install.can() === 'instructions') await install.showSteps(); // iPhone and iPad: Share → Add to Home Screen
+```
+
+`install.can()` is `'prompt'`, `'instructions'`, `'installed'` or `'none'` (for example inside Instagram or WhatsApp), and `install.onChange(fn)` tells when it changes. `/_hk/boot.js` keeps the browser's early install offer, so an app whose code loads late still gets it. An app with its own install button sets `"install": "own"` in the `"housekey"` member of its manifest, so the browser's own install banner is held back.
 
 Every Housekey instance also serves the toolkit at `/_hk/client.js`, for apps without a bundler. `client.d.ts` in this package has the types for that address. The [app contract](https://github.com/UseHousekey/housekey/blob/main/docs/app-contract.md) describes both ways.
 

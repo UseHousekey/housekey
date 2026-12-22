@@ -75,7 +75,7 @@ All framework tables are prefixed `hk_`. Times are milliseconds since the epoch.
 
 | Table | Holds |
 |---|---|
-| `hk_person` | Display name, assigned app id (only used with several apps), settings (JSON), disabled time. People are disabled, not deleted, in v1. |
+| `hk_person` | Display name, assigned app id (only used with several apps), settings (JSON), disabled time. Every table that refers to a person deletes its rows with them (`ON DELETE CASCADE`); a session viewing as them stops (`ON DELETE SET NULL`). |
 | `hk_role`, `hk_person_role` | Roles (bundles of permission strings) and who has them. |
 | `hk_person_permission` | Per-person allow/deny overrides. |
 | `hk_invite` | Invites: token hash, expiry, used/revoked state, which session used it. |
@@ -92,7 +92,7 @@ All framework tables are prefixed `hk_`. Times are milliseconds since the epoch.
 
 Effective permissions = (permissions of all the person's roles + allows) − denies. Deny wins.
 
-Modules own their own tables, prefixed with the module id (for example `notes_note`). Their foreign keys to `hk_person` say `ON DELETE CASCADE` or `ON DELETE SET NULL`, so module data stays consistent once people can be deleted. Module migrations are recorded as `<module id>/<migration id>`; the framework's own use the reserved prefix `hk/`.
+Modules own their own tables, prefixed with the module id (for example `notes_note`). Their foreign keys to `hk_person` say `ON DELETE CASCADE` or `ON DELETE SET NULL`, so module data stays consistent when a person is deleted. Foreign keys are enforced on both runtimes: D1 always enforces them, and the Node server opens its database with them on. Module migrations are recorded as `<module id>/<migration id>`; the framework's own use the reserved prefix `hk/`.
 
 ## Security model
 
@@ -104,13 +104,15 @@ Modules own their own tables, prefixed with the module id (for example `notes_no
 
 **Single admin.** Exactly one person holds the `admin` permission. Every change that could give it to a second person (a role gaining it, assigning such a role, an allow override) or take it from the last holder (removing the role or the permission, a deny override, disabling the person) is checked first and refused with `single_admin` (409).
 
+**Deleting a person.** Only a disabled person can be deleted, so the admin never can, and a person enabled again in the meantime is left alone: the check is part of the same batch as the delete. Because a delete can't be undone, it needs a passkey confirmation from the last five minutes, checked on the server, and the admin section asks for a confirmation as well. The batch removes the person; the foreign keys remove their roles, overrides, sessions, invites, pairing codes, passkeys, push subscriptions and the module rows that belong to them, and clear their id from shared module rows. Their open passkey challenges and notification counters go too, and their open live sockets close with the access change. Audit entries stay, with the person's id but without names: the name they were added or renamed with, and the labels, user agents and passkey names in entries about their devices, are taken out. The audit log shows them as a deleted person. The delete itself is logged as `person.delete` with the id only. Backups and D1 Time Travel still hold the person until they age out; restoring one brings them back.
+
 **Admin step-up.** The admin signs in like everyone else, plus a passkey. Admin API calls need both the cookie and a step-up token that the admin page receives after a passkey confirmation and keeps in that browser tab only. The token is valid for 15 minutes, extended while the admin is active, for at most 12 hours. Because app pages never see this token, a script in an app can't use the admin's rights. Admin pages are only served to the admin and are isolated from other windows. The token is sent as the `X-HK-Stepup` header and only its hash is stored; one token per session exists at a time, so the newest admin tab wins. Activity extends it at most once a minute. Adding a passkey needs a confirmation from the last five minutes. Every admin action only works from the admin page: that page is served only to top-level navigations (judged by the browser's Fetch Metadata headers), never inside a frame, and carries a per-session value in `<meta name="hk-admin-page">` that every admin API call, the passkey confirmation included, must send in `X-HK-Admin-Page`. It is checked before anything is written. A script in an app page can't load or read the admin page, so it can't act as the admin with the cookie, nor with a step-up token it somehow found (for example in a page restored from the back/forward cache, which the boot script also clears). A pairing code for the admin also needs the page value and a confirmed step-up, because it would sign in another device as the admin. The admin API never revokes the session making the call, and "sign out all devices" on the admin's own page keeps the current one, so the admin can't lock themselves out by accident. A successful step-up also clears expired rows (challenges, used or expired pairing codes, rate counters, sessions and unused invites that ended more than 30 days ago, and used invites after 400 days, the lifetime of a session) and trims the audit log to the newest 10 000 rows.
 
 **View as.** The admin can view the app as another person to check what they see. While it is on, the admin's session is read-only: every write request outside the admin API is refused, whatever the state of the step-up, until the admin stops viewing. Signing out is refused too (`view_as_read_only`). The admin opens the app through a link in a separate tab (without an opener), which shows a banner with a link back to the admin section. Pages served during view-as carry `X-Hk-View-As: 1` and `data-view-as="1"`. The viewed tab runs code that shows another person's data, so it gets no power at all: only the admin page can end view-as. View-as ends:
 
 - from the admin section (`DELETE /api/admin/view-as`), which keeps the step-up;
 - from the step-up screen of the admin section (`POST /api/me/view-as/exit`, which needs the admin page value but no step-up);
-- when the viewed person is disabled, or when the admin starts viewing someone else.
+- when the viewed person is disabled or deleted, or when the admin starts viewing someone else.
 
 The banner checks again when the tab becomes visible and reloads the page as the admin once view-as has ended. While view-as is on, the passkey confirmation is refused. Start and end are logged.
 

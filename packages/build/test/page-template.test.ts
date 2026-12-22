@@ -206,6 +206,14 @@ describe('join and welcome options in the "housekey" member', () => {
     expect(warnings).toEqual([]);
   });
 
+  it('marks the boot script when the app offers installing itself, and refuses other values', () => {
+    const own = loadApp(writeApp('alpha', { install: 'own' }), warn).entry;
+    expect(own.document).toContain(`<script src="/_hk/boot.js" data-app="alpha" data-version="${own.version}" data-install="own"></script>`);
+    const plain = loadApp(writeApp('beta'), warn).entry;
+    expect(plain.document).not.toContain('data-install');
+    expect(() => loadApp(writeApp('gamma', { install: true }), warn)).toThrow(/"housekey.install" must be "own"/);
+  });
+
   it('leaves everything out when nothing is set', () => {
     const app = loadApp(writeApp('alpha', { previewName: false }), warn).entry;
     expect(app.join).toBeUndefined();

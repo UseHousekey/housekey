@@ -11,7 +11,7 @@ import { ValidationError } from './services/errors.js';
 import { runHousekeeping } from './services/housekeeping.js';
 import { createInvite, listInvites, revokeInvite } from './services/invites.js';
 import { beginPasskeyRegistration, finishPasskeyRegistration, removePasskey, renamePasskey } from './services/passkeys.js';
-import { createPerson, disablePerson, enablePerson, getPerson, listPeople, updatePersonFields } from './services/people.js';
+import { createPerson, deletePerson, disablePerson, enablePerson, getPerson, listPeople, updatePersonFields } from './services/people.js';
 import { listOverrides, removePermissionOverride, setPermissionOverride } from './services/permissions.js';
 import { createRole, listRoles, rolesOf, setPersonRoles, updateRole } from './services/roles.js';
 import { listActiveSessions, listSessions, revokeAllSessions, revokeSession, setSessionLabel } from './services/sessions.js';
@@ -64,6 +64,26 @@ function adminHeaders(res: Response): Response {
   out.headers.set('X-Frame-Options', 'DENY');
   return out;
 }
+
+/** Audit actions whose target is a person id; a new one must be added here, or a deleted target reads as an item that no longer exists. */
+const PERSON_TARGETS = new Set([
+  'person.create',
+  'person.rename',
+  'person.app',
+  'person.disable',
+  'person.enable',
+  'person.delete',
+  'settings.update',
+  'permission.override',
+  'permission.override_remove',
+  'role.assign',
+  'role.unassign',
+  'session.revoke_all',
+  'view_as.start',
+  'view_as.exit',
+  'setup.completed',
+  'setup.recovered',
+]);
 
 /** Shape of a person in admin API lists. */
 export interface AdminPersonSummary {
@@ -280,6 +300,16 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
     return c.json({ person: await getPerson(svc, person.id) });
   });
 
+  app.delete('/api/admin/people/:id', async (c) => {
+    const admin = c.get('admin');
+    const person = await requirePerson(c.req.param('id'));
+    if (person.disabledAt === null) throw new ValidationError('Disable this person first', 'person_not_disabled');
+    // Deleting can't be undone, so like adding a passkey it needs a passkey confirmation from the last few minutes.
+    if (!hasFreshAssertion(admin.session, svc.clock())) return errorResponse('stepup_required', 'Confirm with your passkey again', undefined, 'fresh');
+    if (!(await deletePerson(svc, person.id, admin.person.id))) throw new ValidationError('Disable this person first', 'person_not_disabled');
+    return c.json({ ok: true });
+  });
+
   app.put('/api/admin/people/:id/roles', async (c) => {
     const admin = c.get('admin');
     const person = await requirePerson(c.req.param('id'));
@@ -424,14 +454,22 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
     for (const p of passkeys) targetNames.set(p.id, p.name);
     for (const i of invites) if (names.has(i.personId)) targetNames.set(i.id, names.get(i.personId)!);
     const devices = new Map(sessions.map((s) => [s.id, { personName: names.get(s.personId) ?? null, label: s.label, userAgent: s.userAgent }]));
+    // People are the only actors and are never removed other than by deleting them, so an unknown
+    // person id is a deleted person; the entry says so instead of naming them.
+    const deleted = (personId: unknown) => typeof personId === 'string' && !names.has(personId);
     return c.json({
-      entries: rows.map((r) => ({
-        ...r,
-        detail: JSON.parse(r.detail) as unknown,
-        actorName: r.actorPersonId ? (names.get(r.actorPersonId) ?? null) : null,
-        targetName: r.target ? (targetNames.get(r.target) ?? devices.get(r.target)?.personName ?? null) : null,
-        targetDevice: r.target ? (devices.get(r.target) ?? null) : null,
-      })),
+      entries: rows.map((r) => {
+        const detail = JSON.parse(r.detail) as Record<string, unknown>;
+        return {
+          ...r,
+          detail,
+          actorName: r.actorPersonId ? (names.get(r.actorPersonId) ?? null) : null,
+          actorDeleted: deleted(r.actorPersonId),
+          targetName: r.target ? (targetNames.get(r.target) ?? devices.get(r.target)?.personName ?? null) : null,
+          targetDevice: r.target ? (devices.get(r.target) ?? null) : null,
+          targetDeleted: PERSON_TARGETS.has(r.action) ? deleted(r.target) : (r.action === 'invite.create' || r.action === 'invite.revoke') && deleted(detail.personId),
+        };
+      }),
     });
   });
 

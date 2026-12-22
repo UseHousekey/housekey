@@ -159,6 +159,20 @@ describe('live updates on Cloudflare', () => {
     b.socket.close(1000);
   });
 
+  it('closes the sockets of a deleted person on the alarm', async () => {
+    const alice = await signIn('Alice', []);
+    const bob = await signIn('Bob', []);
+    const [a, b] = [await connect(alice.cookie), await connect(bob.cookie)];
+    const svc = serviceContext(d1Db(env.DB));
+    await env.DB.prepare('UPDATE hk_person SET disabled_at = ? WHERE id = ?').bind(Date.now(), alice.personId).run();
+    expect(await people.deletePerson(svc, alice.personId)).toBe(true);
+    const stub = env.HK_LIVE.get(env.HK_LIVE.idFromName('live'));
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect((await a.waitClosed()).code).toBe(4401);
+    expect(b.closed).toBeNull();
+    b.socket.close(1000);
+  });
+
   it('takes back open sockets with their topics when the object starts again', async () => {
     const alice = await signIn('Alice', ['notes.read']);
     const client = await connect(alice.cookie);

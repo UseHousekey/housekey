@@ -781,12 +781,12 @@ On Cloudflare the service can be a Worker of its own, which Housekey calls throu
 
 For household-wide data (a shared shopping list), drop the `person_id` filter and authorise by permission. Store who added something as a person id (`added_by TEXT REFERENCES hk_person(id) ON DELETE SET NULL`), and resolve names when reading, with a join on `hkPerson` (alias the columns inside `db.batch`).
 
-`hkPerson`, exported by `@housekey/core`, is the only framework table a module may use in queries. It is read-only: never write to it. Only its `id`, `name` and `disabledAt` columns are stable; every other framework table is internal and may change in any release. People are disabled, not deleted, in v1; foreign keys to `hk_person` still declare what happens on deletion (below), so data stays correct once deletion exists.
+`hkPerson`, exported by `@housekey/core`, is the only framework table a module may use in queries. It is read-only: never write to it. Only its `id`, `name` and `disabledAt` columns are stable; every other framework table is internal and may change in any release. The admin can delete a person once they are disabled. The framework then deletes the `hk_person` row, and the foreign keys to it decide what happens to your rows (below). Rows that hold a person id without a foreign key stay as they are: what they mean once the person is gone is your module's concern, so prefer a foreign key.
 
 ## Tables and migrations
 
 - Tables, indexes, triggers and views must be named `<id>_...` (for example `notes_note`), also when renamed with `ALTER TABLE … RENAME TO`, and indexes and triggers may only be created on the module's own tables.
-- A foreign key to `hk_person` must say what happens when the person is deleted: `ON DELETE CASCADE` for data that belongs to the person (their notes), `ON DELETE SET NULL` for shared data that stays (a list someone created). drizzle-kit's `ON UPDATE no action ON DELETE cascade` form is accepted.
+- A foreign key to `hk_person` must say what happens when the person is deleted: `ON DELETE CASCADE` for data that belongs to the person (their notes), which is deleted with them, `ON DELETE SET NULL` for shared data that stays (a list someone created), which keeps its rows without the reference. Foreign keys are enforced on both Cloudflare D1 and Node. drizzle-kit's `ON UPDATE no action ON DELETE cascade` form is accepted.
 - A migration's `sql` may contain several statements separated by a line `--> statement-breakpoint` (drizzle-kit's output format). Each statement runs separately; put exactly one statement between breakpoints. A trigger body (`BEGIN … END`) counts as part of its `CREATE TRIGGER` statement.
 - Allowed statements: `CREATE TABLE`, `CREATE INDEX`, `CREATE TRIGGER`, `CREATE VIEW`, `ALTER TABLE`, `DROP`, `INSERT`, `REPLACE`, `UPDATE` and `DELETE`, each on the module's own objects. Rejected:
   - any other statement;

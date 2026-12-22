@@ -1,6 +1,7 @@
 /**
  * Error thrown by the toolkit. `status` is the HTTP status; 0 means the request never got an
- * answer (`network`) or was not sent (`not_ready`). `message` always starts with the code, so it
+ * answer (`network`), was not sent (`not_ready`), or the browser can't show its install dialog
+ * (`install_unavailable`). `message` always starts with the code, so it
  * stays useful where only the message survives (for example a Blazor `JSException`).
  */
 export class HousekeyError extends Error {

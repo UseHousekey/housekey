@@ -26,7 +26,7 @@ CREATE TABLE `hk_invite` (
 	`used_at` integer,
 	`revoked_at` integer,
 	`used_by_session_id` text,
-	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE no action
+	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `hk_invite_token_hash_unique` ON `hk_invite` (`token_hash`);--> statement-breakpoint
@@ -46,7 +46,7 @@ CREATE TABLE `hk_pair_code` (
 	`expires_at` integer NOT NULL,
 	`used_at` integer,
 	`used_by_session_id` text,
-	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE no action
+	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
 CREATE INDEX `hk_pair_code_code_hash` ON `hk_pair_code` (`code_hash`);--> statement-breakpoint
@@ -61,7 +61,7 @@ CREATE TABLE `hk_passkey` (
 	`name` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`last_used_at` integer,
-	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE no action
+	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
 CREATE INDEX `hk_passkey_person` ON `hk_passkey` (`person_id`);--> statement-breakpoint
@@ -79,14 +79,14 @@ CREATE TABLE `hk_person_permission` (
 	`permission` text NOT NULL,
 	`effect` text NOT NULL,
 	PRIMARY KEY(`person_id`, `permission`),
-	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE no action
+	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
 CREATE TABLE `hk_person_role` (
 	`person_id` text NOT NULL,
 	`role_id` text NOT NULL,
 	PRIMARY KEY(`person_id`, `role_id`),
-	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`role_id`) REFERENCES `hk_role`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
@@ -120,8 +120,8 @@ CREATE TABLE `hk_session` (
 	`stepup_started_at` integer,
 	`stepup_until` integer,
 	`view_as_person_id` text,
-	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE no action,
-	FOREIGN KEY (`view_as_person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE no action
+	FOREIGN KEY (`person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`view_as_person_id`) REFERENCES `hk_person`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `hk_session_token_hash_unique` ON `hk_session` (`token_hash`);--> statement-breakpoint

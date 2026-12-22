@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import { newId, newToken, sha256Hex } from '../crypto.js';
-import { hkInvite, hkPerson, hkSession } from '../schema.js';
-import { auditInsert, auditInsertWhere } from './audit.js';
+import { hkAudit, hkInvite, hkPerson, hkSession } from '../schema.js';
+import { auditInsert } from './audit.js';
 import { claimThenInsertSession, type ClaimedSession } from './claim.js';
 import { DAY_MS, type ServiceContext } from './context.js';
 import { ValidationError } from './errors.js';
@@ -54,7 +54,9 @@ export async function revokeInvite(svc: ServiceContext, inviteId: string, actorP
   const now = svc.clock();
   const live = and(eq(hkInvite.id, inviteId), isNull(hkInvite.usedAt), isNull(hkInvite.revokedAt));
   const [, rows] = await svc.db.batch([
-    auditInsertWhere(svc, { actorPersonId, action: 'invite.revoke', target: inviteId }, sql`EXISTS (SELECT 1 FROM ${hkInvite} WHERE ${live})`),
+    svc.db.orm.run(sql`INSERT INTO ${hkAudit} (id, at, actor_person_id, action, target, detail)
+      SELECT ${newId(svc.random)}, ${now}, ${actorPersonId}, 'invite.revoke', ${inviteId}, json_object('personId', person_id)
+      FROM ${hkInvite} WHERE ${live}`),
     svc.db.orm.update(hkInvite).set({ revokedAt: now }).where(live).returning({ id: hkInvite.id }),
   ]);
   return rows.length > 0;

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'preact/hooks';
-import { api, createOwnPairCode, type AdminState, type Invite, type PersonDetail, type Role } from '../api';
+import { api, createOwnPairCode, stepUp, type AdminState, type Invite, type PersonDetail, type Role } from '../api';
 import { formatDate, t } from '../i18n';
 import { deviceName, Link, Notice, Section, useAction, useLoad, useOnVisible } from '../ui';
 import { SessionRow } from './sessions';
@@ -458,6 +458,31 @@ function EnableSection({ detail, onSaved }: { detail: Detail; onSaved: () => voi
   );
 }
 
+function DeleteSection({ detail, navigate }: { detail: Detail; navigate: (path: string) => void }) {
+  const action = useAction();
+  const name = detail.person.name;
+  return (
+    <Section title={t('person.delete', { name })} hint={t('person.deleteHint', { name })}>
+      <button
+        type="button"
+        class="danger"
+        disabled={action.busy}
+        onClick={() =>
+          void action.run(async () => {
+            await stepUp();
+            if (!confirm(t('person.deleteConfirm', { name }))) return;
+            await api.delete(`/people/${encodeURIComponent(detail.person.id)}`);
+            navigate('/admin/');
+          })
+        }
+      >
+        {t('person.delete', { name })}
+      </button>
+      <Notice error={action.error} />
+    </Section>
+  );
+}
+
 export function PersonView({
   id,
   state,
@@ -516,6 +541,7 @@ export function PersonView({
         {!disabled && !own ? <ViewAsSection detail={detail} state={state} reloadState={reloadState} /> : null}
         {!disabled && !own ? <DisableSection detail={detail} onSaved={reload} /> : null}
         {disabled ? <EnableSection detail={detail} onSaved={reload} /> : null}
+        {disabled && !own ? <DeleteSection detail={detail} navigate={navigate} /> : null}
       </div>
       <details class="advanced">
         <summary>{t('person.advanced')}</summary>

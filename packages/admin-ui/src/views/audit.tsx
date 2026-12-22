@@ -8,6 +8,7 @@ function targetText(entry: AuditEntry): string {
     return entry.targetDevice.personName ? t('audit.device', { device, name: entry.targetDevice.personName }) : device;
   }
   if (entry.targetName) return entry.targetName;
+  if (entry.targetDeleted) return t('audit.deletedPerson');
   return entry.target ? t('audit.unknownTarget') : '';
 }
 
@@ -16,7 +17,7 @@ function sentence(entry: AuditEntry, roles: Map<string, string>, apps: Map<strin
   const detail = entry.detail;
   const text = (key: string) => (typeof detail[key] === 'string' ? (detail[key] as string) : '');
   const params = {
-    actor: entry.actorName ?? t('audit.someone'),
+    actor: entry.actorName ?? t(entry.actorDeleted ? 'audit.deletedPerson' : 'audit.someone'),
     target: targetText(entry),
     action: entry.action,
     role: roles.get(text('roleId')) ?? t('audit.unknownTarget'),
@@ -25,7 +26,8 @@ function sentence(entry: AuditEntry, roles: Map<string, string>, apps: Map<strin
     effect: detail.effect === 'allow' ? t('audit.allow') : t('audit.deny'),
   };
   const key = `audit.a.${entry.action}`;
-  return isKey(key) ? t(key, params) : t('audit.other', params);
+  const line = isKey(key) ? t(key, params) : t('audit.other', params);
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
 export function AuditView({ state }: { state: AdminState }) {

@@ -1,7 +1,21 @@
 // Served as /_hk/boot.js and inserted by the build before an app's first script, so it runs first.
 import { catalogs, DEFAULT_LOCALE } from '@housekey/core/i18n';
 import { STEPUP_STORAGE_KEY } from '@housekey/core/shared';
+import { installStore, ownInstall, type BeforeInstallPromptEvent } from './install-store.js';
 import { repairPush } from './push.js';
+
+// Chrome and Edge send their install offer once, soon after load, which an app whose code loads
+// later can miss. Kept here for install.prompt(), which works whether or not the browser showed its
+// own install banner; an app that offers installing itself has that banner held back.
+const install = installStore();
+addEventListener('beforeinstallprompt', (event) => {
+  if (ownInstall()) event.preventDefault();
+  install.event = event as BeforeInstallPromptEvent;
+});
+addEventListener('appinstalled', () => {
+  install.event = null;
+  install.installed = true;
+});
 
 // An admin tab that navigates to an app must not carry the admin's step-up token into it. A page
 // restored from the back/forward cache doesn't run this script again, hence the pageshow listener.

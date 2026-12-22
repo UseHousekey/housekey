@@ -206,6 +206,7 @@ export function loadApp(folder: string, warn: Warn, info: (message: string) => v
         themeColor: config.themeColor,
         appleTouchIcon,
         linksRead: true,
+        ...(config.ownInstall ? { ownInstall: true } : {}),
       },
       appWarn,
     );

@@ -298,6 +298,8 @@ export interface AuditEntry {
   at: number;
   actorPersonId: string | null;
   actorName: string | null;
+  /** The actor was a person who has since been deleted. */
+  actorDeleted: boolean;
   action: string;
   target: string | null;
   targetName: string | null;
@@ -306,5 +308,7 @@ export interface AuditEntry {
     label: string | null;
     userAgent: string | null;
   } | null;
+  /** The target was a person who has since been deleted. */
+  targetDeleted: boolean;
   detail: Record<string, unknown>;
 }

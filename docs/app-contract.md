@@ -114,6 +114,7 @@ The `"housekey"` member is strict: unknown keys in it are a build error.
 | `join` | no | Greeting text and image of the join page; see [Join page](#join-page) |
 | `welcome` | no | The welcome page's look, when this is the default app; see [Welcome page](#welcome-page) |
 | `previewName` | no | `true` shows the invited person's name in link previews; see [Link previews](#link-previews) |
+| `install` | no | `"own"` when the app offers installing itself: the browser's own install banner is then held back; see [Adding the app to the home screen](#adding-the-app-to-the-home-screen) |
 | `description` | no | Shown only to the admin (person page, for example when choosing between [several apps](#several-apps-advanced)); never served to browsers. When missing, the standard `description` is used |
 
 List in `permissions` only the **minimum** a person needs for the app to be useful at all, not the permission of every page. The admin section warns on the page of each person who lacks one of them, so listing every page's permission would put a warning on almost everyone's page. The notes example lists `notes.read` and hides its write controls for people without `notes.write`.
@@ -357,6 +358,7 @@ await api('notes', `/${id}`, { method: 'PUT', json: { body } });  // PUT /api/no
 | `clearAppCaches()` | Deletes the service worker's page and app caches. |
 | `install.platform()` | `'ios-safari'`, `'ios-standalone'`, `'android'`, `'desktop'`, `'in-app-browser'` or `'other'`, for showing install instructions. |
 | `install.isStandalone()` | Whether the app runs installed. |
+| `install.can()`, `install.prompt()`, `install.onChange(fn)`, `install.showSteps()` | Whether and how this browser can add the app to the home screen, the browser's own install dialog, and a framework dialog with the steps by hand. See [Adding the app to the home screen](#adding-the-app-to-the-home-screen). |
 | `live.subscribe(topic, handlers)` | Subscribes to a module's live topic; returns `stop()`. See [Live updates](#live-updates). |
 | `push.state()`, `push.enable()`, `push.disable()` | Whether this device gets notifications, and turning them on and off. See [Notifications](#notifications). |
 | `onAppChange()` | **Call once at startup.** Watches for a different app for this person (only possible with several apps), a new app version, or a different person behind the session (view-as starting or ending, another person joining on this device), on load and when the app returns to the foreground, at most once a minute. On a change it clears the app caches and reloads. Does nothing when the page wasn't served by Housekey (for example a Vite dev server). |
@@ -432,7 +434,7 @@ document.addEventListener('visibilitychange', async () => {
 | `off` | Possible, not on | a switch to turn them on |
 | `on` | This device receives notifications | the switch, on |
 | `blocked` | The person said no to the browser's question | where to allow them again: the browser's site settings (on iPhone: Settings → Notifications → the app) |
-| `install-first` | iPhone or iPad in Safari, not the home-screen app | that notifications work once the app is on the home screen, and how to put it there (Share → Add to Home Screen). Housekey shows no such guidance itself; show it where `install.platform()` is `'ios-safari'`, for example next to the pairing button (see [Pairing an installed iPhone app](#pairing-an-installed-iphone-app)) |
+| `install-first` | iPhone or iPad in Safari, not the home-screen app | that notifications work once the app is on the home screen, with a button that calls `install.showSteps()` (see [Adding the app to the home screen](#adding-the-app-to-the-home-screen)) |
 | `unsupported` | The browser has no Web Push | nothing |
 
 - **The app decides where the switch lives**, for example on its settings or welcome screen. Only offer it to people a module notifies.
@@ -446,6 +448,40 @@ document.addEventListener('visibilitychange', async () => {
 ## Storing data on the device
 
 Several people can use the same device one after another, and the admin can view the app as someone else on theirs. Key everything your app keeps in `localStorage`, `IndexedDB` or its own caches by `me().person.id` (the notes example stores its draft as `notes.draft.<person id>`), and never show data stored under another id. The framework also asks the browser to clear the site's caches and storage (`Clear-Site-Data: "cache", "storage"`) when a device signs out, when the device's session was revoked or has otherwise ended, and when an invite or pairing code signs in a device that already had a session; this also removes the service worker, which `/_hk/boot.js` registers again. Treat that as a safety net: not every browser supports it fully, so keying by person id is the rule.
+
+## Adding the app to the home screen
+
+An app is meant to live on the home screen: it opens full screen, and on iPhone and iPad notifications only work there. Browsers differ in how they add it, and `install` in the toolkit tells them apart:
+
+| `install.can()` | Where | Offer |
+|---|---|---|
+| `'prompt'` | Chrome, Edge and Samsung Internet offered installing (Android, desktops) | a button that calls `install.prompt()` |
+| `'instructions'` | Safari on iPhone and iPad; Chrome, Firefox and Edge there from iOS 16.4; Firefox on Android | a button that calls `install.showSteps()` |
+| `'installed'` | the installed app, or the app was just installed from this page | nothing |
+| `'none'` | the browsers inside other apps (Instagram, Facebook, WhatsApp, ...), desktops without the browser's offer (Safari and Firefox on a Mac or PC), and Chrome on Android once the app is installed (Chrome then stops offering it) | nothing |
+
+```ts
+import { install } from '@housekey/client';
+
+const render = () => (button.hidden = install.can() !== 'prompt' && install.can() !== 'instructions');
+render();
+install.onChange(render);
+button.addEventListener('click', async () => {
+  if (install.can() === 'prompt') await install.prompt(); // 'accepted' or 'dismissed'
+  else await install.showSteps();
+});
+```
+
+- **The browser's offer comes once, early.** Chrome sends it soon after the page loads, often before an app's own code has loaded. `/_hk/boot.js` keeps it for the toolkit, so an app that loads its code late still gets it.
+- **The browser's own banner stays unless you opt out.** Chrome on Android shows a small "Add to Home screen" banner by itself. An app that offers installing itself sets `"install": "own"` in the `"housekey"` member of its manifest; the build marks the boot script, and the framework then holds that banner back (`preventDefault()` on the offer), so the app decides when to ask. Without it the banner stays, which is the only hint for apps without a button of their own; `prompt()` works either way.
+
+  ```json
+  "housekey": { "id": "my-app", "install": "own" }
+  ```
+- **`prompt()` works once per offer**: call it from a tap. Afterwards `can()` changes (to `'installed'` when the person accepted); the browser may offer it again on a later visit. Without an offer, or when the browser refuses (outside a tap), it rejects with a `HousekeyError` `install_unavailable` (status 0); a refused offer is kept for the next tap.
+- **`onChange(fn)`** calls `fn` with the new state when it changes: the offer arrives, the app is installed, or the page starts running as the installed app. It returns a function that stops it.
+- **`showSteps()`** shows the steps for this browser in a framework dialog in the instance language, like `pairing.show()`: on iPhone and iPad Share, then Add to Home Screen, then Add, and that the installed app signs in once with a pairing code from this browser (see below). It resolves when the person closes it. Close your own modal `<dialog>` first, as the framework dialog can't show above it.
+- **No way to know it is already installed.** Safari and Firefox don't tell a page that the app is on the home screen, so `'instructions'` stays while the person uses the browser. Offer it once, or somewhere quiet, rather than on every visit.
 
 ## Pairing an installed iPhone app
 

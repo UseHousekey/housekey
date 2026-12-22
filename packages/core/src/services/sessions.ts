@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
-import { sha256Hex } from '../crypto.js';
-import { hkPerson, hkPersonPermission, hkPersonRole, hkPushSubscription, hkRole, hkSession } from '../schema.js';
+import { newId, sha256Hex } from '../crypto.js';
+import { hkAudit, hkPerson, hkPersonPermission, hkPersonRole, hkPushSubscription, hkRole, hkSession } from '../schema.js';
 import { auditInsertWhere } from './audit.js';
 import { SESSION_LIFETIME_MS } from './claim.js';
 import { DAY_MS, type ServiceContext } from './context.js';
@@ -181,11 +181,10 @@ export async function setSessionLabel(
 ): Promise<boolean> {
   const value = label === null ? null : label.trim().slice(0, 100) || null;
   const [, rows] = await svc.db.batch([
-    auditInsertWhere(
-      svc,
-      { actorPersonId, action: 'session.label', target: sessionId, detail: { label: value } },
-      sql`EXISTS (SELECT 1 FROM ${hkSession} WHERE ${hkSession.id} = ${sessionId})`,
-    ),
+    // The owner's id ties the label to them after housekeeping removed the session, so deleting them can still take it out.
+    svc.db.orm.run(sql`INSERT INTO ${hkAudit} (id, at, actor_person_id, action, target, detail)
+      SELECT ${newId(svc.random)}, ${svc.clock()}, ${actorPersonId}, 'session.label', ${sessionId}, json_object('label', ${value}, 'personId', person_id)
+      FROM ${hkSession} WHERE id = ${sessionId}`),
     svc.db.orm.update(hkSession).set({ label: value }).where(eq(hkSession.id, sessionId)).returning({ id: hkSession.id }),
   ]);
   return rows.length > 0;

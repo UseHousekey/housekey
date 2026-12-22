@@ -19,6 +19,7 @@ export type AdminChange =
   | { kind: 'person-roles'; personId: string; roleIds: readonly string[] }
   | { kind: 'override'; personId: string; permission: string; effect: PermissionEffect | null }
   | { kind: 'disable'; personId: string }
+  | { kind: 'delete'; personId: string }
   | { kind: 'enable'; personId: string };
 
 async function loadGraph(svc: ServiceContext): Promise<PermissionGraph> {
@@ -82,6 +83,7 @@ function apply(graph: PermissionGraph, change: AdminChange): PermissionGraph {
       break;
     }
     case 'disable':
+    case 'delete':
       next.enabled.delete(change.personId);
       break;
     case 'enable':
@@ -98,7 +100,7 @@ export async function adminHolders(svc: ServiceContext): Promise<string[]> {
 
 /**
  * The single place that guards the `admin` permission. Every write that can grant or remove it
- * (role permissions, role assignment, allow/deny overrides, disabling or enabling a person) calls this first.
+ * (role permissions, role assignment, allow/deny overrides, disabling, enabling or deleting a person) calls this first.
  * Throws `SingleAdminError` when the change would give `admin` to a second person or take it from
  * the last one. The check reads before the write; with one admin making changes that is enough.
  */

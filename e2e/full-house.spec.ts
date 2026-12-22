@@ -42,6 +42,33 @@ function houseWindow(page: Page, name: string): Locator {
   return page.locator('nav#windows button[data-person]').and(page.getByRole('button', { name, exact: true }));
 }
 
+const ANDROID = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
+
+/** Full house's one-time invitation to add it to the home screen. */
+function invitation(page: Page): Locator {
+  return page.getByRole('dialog', { name: 'Experience Full house as intended' });
+}
+
+/**
+ * Chrome's install offer, which a headless browser never sends: dispatched on every page of the
+ * context, with a prompt() that counts its calls instead of showing a dialog.
+ */
+async function fakeInstallOffer(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    addEventListener('DOMContentLoaded', () => {
+      const offer = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+        prompt: async () => {
+          const counted = window as { prompted?: number };
+          counted.prompted = (counted.prompted ?? 0) + 1;
+        },
+        userChoice: Promise.resolve({ outcome: 'dismissed', platform: 'web' }),
+      });
+      dispatchEvent(offer);
+      (window as { offerHeldBack?: boolean }).offerHeldBack = offer.defaultPrevented;
+    });
+  });
+}
+
 async function addPerson(admin: Page, name: string): Promise<void> {
   await admin.getByRole('link', { name: 'People' }).click();
   await section(admin, 'Add a person').getByLabel('Name').fill(name);
@@ -89,7 +116,7 @@ test('Full house: setup, invite, join, live light, read-only view-as and manifes
   await expect(houseWindow(alice, 'Grandma, still dark')).toHaveCount(1);
   await expect(houseWindow(alice, 'Bob, still dark')).toHaveCount(1);
 
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: ANDROID });
   const grandma = await phone.newPage();
   await grandma.goto(invite);
   await expect(grandma.getByText('Your window is ready, Grandma. Join, and your light comes on.')).toBeVisible();
@@ -111,12 +138,20 @@ test('Full house: setup, invite, join, live light, read-only view-as and manifes
   await iphone.getByRole('button', { name: 'Join' }).click();
   await expect(iphone).toHaveURL(`${baseUrl}/apps/full-house/`);
   await expect(iphone.locator('body[data-ready="true"]')).toHaveCount(1);
+  // Safari can only add the app by hand: Full house invites once, and "Use in browser" ends that for good.
+  await expect(invitation(iphone)).toBeVisible();
+  await invitation(iphone).getByRole('button', { name: 'Use in browser' }).click();
+  await expect(invitation(iphone)).toHaveCount(0);
+  await iphone.reload();
+  await expect(iphone.locator('body[data-ready="true"]')).toHaveCount(1);
+  await expect(invitation(iphone)).toHaveCount(0);
   await expect(houseWindow(alice, `${odd}, light on`)).toHaveCount(1);
   await alice.getByRole('button', { name: 'Menu' }).click();
   await expect(alice.locator('#sheet .people').getByRole('button', { name: odd, exact: true })).toBeVisible();
   await alice.getByRole('button', { name: 'Close' }).click();
   for (const page of [alice, iphone]) expect(await page.evaluate(() => (window as { injected?: number }).injected)).toBeUndefined();
   await iphone.getByRole('button', { name: 'Menu' }).click();
+  await expect(iphone.locator('#sheet').getByRole('button', { name: 'Add to home screen' })).toBeVisible();
   // The code is shown in a closed shadow root, so it is read from the response the button causes.
   const created = iphone.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/me/pair-code'));
   await iphone.getByRole('button', { name: 'Show a pairing code' }).click();
@@ -142,7 +177,9 @@ test('Full house: setup, invite, join, live light, read-only view-as and manifes
   const manifest = await (await grandma.request.get(`${baseUrl}${manifestHref}`)).json();
   expect(manifest).toMatchObject({ id: '/', start_url: '/', name: 'Full house' });
 
-  // View-as is read-only: opening the app as Bob does not light his window.
+  // View-as is read-only: opening the app as Bob does not light his window, nor invite to install.
+  await fakeInstallOffer(adminContext);
+  await fakeInstallOffer(phone);
   await admin.reload();
   const confirm = admin.getByRole('button', { name: 'Confirm with passkey' });
   // After the reload the admin page can take a while on a busy wrangler dev.
@@ -155,6 +192,7 @@ test('Full house: setup, invite, join, live light, read-only view-as and manifes
   const viewing = await viewAsTab;
   await expect(viewing.locator('[data-hk-view-as]')).toHaveCount(1);
   await expect(viewing.locator('body[data-ready="true"]')).toHaveCount(1);
+  await expect(invitation(viewing)).toHaveCount(0);
   const bob = await viewing.evaluate(async () => ((await (await fetch('/api/house')).json()) as { people: { name: string; lit: boolean }[] }).people.find((p) => p.name === 'Bob'));
   expect(bob?.lit).toBe(false);
   await viewing.close();
@@ -165,6 +203,34 @@ test('Full house: setup, invite, join, live light, read-only view-as and manifes
   await expect(alice.locator('body[data-ready="true"]')).toHaveCount(1);
   await expect(houseWindow(alice, 'Grandma, light on')).toHaveCount(1);
   await expect(houseWindow(alice, 'Bob, still dark')).toHaveCount(1);
+
+  // Full house offers installing itself ("install": "own"), so the browser's own banner is held back.
+  expect(await alice.evaluate(() => (window as { offerHeldBack?: boolean }).offerHeldBack)).toBe(true);
+  // On a computer there is no full-screen invitation, only "Install app" in the menu, which opens the browser's dialog.
+  await expect(invitation(alice)).toHaveCount(0);
+  await alice.getByRole('button', { name: 'Menu' }).click();
+  const installApp = alice.locator('#sheet').getByRole('button', { name: 'Install app' });
+  await installApp.click();
+  expect(await alice.evaluate(() => (window as { prompted?: number }).prompted)).toBe(1);
+  await alice.getByRole('button', { name: 'Menu' }).click();
+  await expect(installApp).toBeHidden();
+  await alice.getByRole('button', { name: 'Close' }).click();
+  await alice.reload();
+  await expect(alice.locator('body[data-ready="true"]')).toHaveCount(1);
+  await alice.getByRole('button', { name: 'Menu' }).click();
+  await expect(installApp).toBeVisible();
+  await alice.evaluate(() => dispatchEvent(new Event('appinstalled')));
+  await expect(installApp).toBeHidden();
+
+  // On an Android phone that offers installing, the invitation's button opens the browser's own dialog, once.
+  await grandma.reload();
+  await expect(grandma.locator('body[data-ready="true"]')).toHaveCount(1);
+  await invitation(grandma).getByRole('button', { name: 'Add to home screen' }).click();
+  await expect(invitation(grandma)).toHaveCount(0);
+  expect(await grandma.evaluate(() => (window as { prompted?: number }).prompted)).toBe(1);
+  await grandma.reload();
+  await expect(grandma.locator('body[data-ready="true"]')).toHaveCount(1);
+  await expect(invitation(grandma)).toHaveCount(0);
 
   await phone.close();
   await adminContext.close();

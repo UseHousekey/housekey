@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { newId } from '../crypto.js';
-import { hkInvite, hkPerson, hkPushSubscription, hkSession } from '../schema.js';
+import { hkAudit, hkChallenge, hkInvite, hkPerson, hkPushSubscription, hkRate, hkSession } from '../schema.js';
 import { assertSingleAdmin } from './admins.js';
 import { auditInsert, auditInsertWhere } from './audit.js';
 import type { ServiceContext } from './context.js';
@@ -162,6 +162,42 @@ export async function enablePerson(svc: ServiceContext, id: string, actorPersonI
     svc.db.orm
       .update(hkPerson)
       .set({ disabledAt: null })
+      .where(and(eq(hkPerson.id, id), isNotNull(hkPerson.disabledAt)))
+      .returning({ id: hkPerson.id }),
+  ]);
+  return rows.length > 0;
+}
+
+/** Audit actions whose detail can hold a person's name or a name they gave a device or passkey. */
+const NAMED_AS_TARGET = ['person.create', 'person.rename'];
+const NAMED_BY_ACTOR = ['passkey.add', 'pair.create', 'session.label'];
+
+/**
+ * Deletes a disabled person for good, in one batch that changes nothing when they were enabled again
+ * meanwhile. The foreign keys remove their roles, overrides, sessions, invites, pairing codes,
+ * passkeys and push subscriptions, and module rows that reference them (or clear the reference, for
+ * shared data). Audit entries stay with the person's id only: names, device labels and user agents
+ * are taken out of the entries about them.
+ */
+export async function deletePerson(svc: ServiceContext, id: string, actorPersonId: string | null = null): Promise<boolean> {
+  await assertSingleAdmin(svc, { kind: 'delete', personId: id });
+  const disabled = sql`EXISTS (SELECT 1 FROM ${hkPerson} WHERE ${hkPerson.id} = ${id} AND ${hkPerson.disabledAt} IS NOT NULL)`;
+  const sessionsOf = sql`(SELECT ${hkSession.id} FROM ${hkSession} WHERE ${hkSession.personId} = ${id})`;
+  const [, , , , , rows] = await svc.db.batch([
+    svc.db.orm.run(sql`UPDATE ${hkAudit} SET detail = json_remove(detail, '$.name', '$.label', '$.userAgent')
+      WHERE ${disabled} AND json_valid(detail) AND (
+        (target = ${id} AND action IN (${sql.join(NAMED_AS_TARGET.map((a) => sql`${a}`), sql`, `)}))
+        OR (actor_person_id = ${id} AND action IN (${sql.join(NAMED_BY_ACTOR.map((a) => sql`${a}`), sql`, `)}))
+        OR (action = 'session.label' AND (target IN ${sessionsOf} OR json_extract(detail, '$.personId') = ${id})))`),
+    svc.db.orm.run(sql`DELETE FROM ${hkChallenge} WHERE ${disabled} AND session_id IN ${sessionsOf}`),
+    // The notification limit counts per module and person, in keys `notify:<module>:<person id>`.
+    svc.db.orm.run(sql`DELETE FROM ${hkRate} WHERE ${disabled} AND key LIKE 'notify:%' AND substr(key, -length(${id}) - 1) = ':' || ${id}`),
+    svc.db.orm.run(sql`INSERT INTO ${hkAudit} (id, at, actor_person_id, action, target, detail)
+      SELECT lower(hex(randomblob(16))), ${svc.clock()}, person_id, 'view_as.exit', view_as_person_id, '{"via":"delete"}'
+      FROM ${hkSession} WHERE view_as_person_id = ${id} AND ${disabled}`),
+    auditInsertWhere(svc, { actorPersonId, action: 'person.delete', target: id }, disabled),
+    svc.db.orm
+      .delete(hkPerson)
       .where(and(eq(hkPerson.id, id), isNotNull(hkPerson.disabledAt)))
       .returning({ id: hkPerson.id }),
   ]);

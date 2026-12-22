@@ -1,6 +1,7 @@
 import type { MeResponse } from '@housekey/core';
 import { catalogs, DEFAULT_LOCALE, type MessageKey } from '@housekey/core/i18n';
 import { errorOfResponse, HousekeyError } from './error.js';
+import { installStore, ownInstall, type BeforeInstallPromptEvent } from './install-store.js';
 
 export type { MeResponse };
 export type Me = MeResponse;
@@ -52,6 +53,8 @@ function overlay(marker: string, build: (card: HTMLElement, close: () => void) =
       padding: 1.5rem; background: rgb(0 0 0 / 0.6); font: 1.125rem/1.5 system-ui, sans-serif; }
     .card { max-width: 24rem; padding: 2rem 1.5rem; border-radius: 1rem; background: #fff; color: #1c1917; }
     h1 { margin: 0 0 1rem; font-size: 1.5rem; }
+    ol { margin: 0 0 1rem; padding-left: 1.5rem; }
+    li + li { margin-top: 0.5rem; }
     .code { margin: 0.5rem 0 1rem; font: 700 2.5rem/1.2 ui-monospace, monospace; letter-spacing: 0.08em; text-align: center; }
     button { width: 100%; min-height: 3rem; margin-top: 1rem; border: 0; border-radius: 0.75rem; background: #2554d9; color: #fff; font: inherit; }`;
   const backdrop = document.createElement('div');
@@ -62,6 +65,11 @@ function overlay(marker: string, build: (card: HTMLElement, close: () => void) =
   card.className = 'card';
   const close = () => host.remove();
   build(card, close);
+  const heading = card.querySelector?.('h1');
+  if (heading) {
+    heading.id = 'hk-dialog-heading';
+    backdrop.setAttribute('aria-labelledby', heading.id);
+  }
   backdrop.append(card);
   root.append(style, backdrop);
   document.body.append(host);
@@ -240,7 +248,63 @@ export const pairing = {
 
 export type Platform = 'ios-safari' | 'ios-standalone' | 'android' | 'desktop' | 'in-app-browser' | 'other';
 
+/**
+ * How this browser can add the app to the home screen: `prompt` (the browser's own dialog, through
+ * `install.prompt()`), `instructions` (only by hand, see `install.showSteps()`), `installed`
+ * (running as the installed app, or installed on this page) or `none`.
+ */
+export type InstallState = 'prompt' | 'instructions' | 'installed' | 'none';
+
 const IN_APP = /\bFBAN\b|\bFBAV\b|\bFB_IAB\b|\bInstagram\b|WhatsApp|\bLinkedInApp\b|\bGSA\/|\bLine\/|; wv\)/i;
+/** Browsers on iPhone and iPad other than Safari; they can add to the home screen from iOS 16.4. */
+const IOS_OTHER_BROWSER = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/;
+
+/** Which manual steps fit this browser, or null where there are none. */
+function installSteps(): 'ios-safari' | 'ios-other' | 'android-firefox' | null {
+  const platform = install.platform();
+  const ua = navigator.userAgent;
+  if (platform === 'ios-safari') {
+    if (!IOS_OTHER_BROWSER.test(ua)) return 'ios-safari';
+    const version = / OS (\d+)_(\d+)/.exec(ua);
+    // iPadOS sends a Mac User-Agent without its version, and is recent enough when it does.
+    return !version || Number(version[1]) > 16 || (Number(version[1]) === 16 && Number(version[2]) >= 4) ? 'ios-other' : null;
+  }
+  if (platform === 'android' && /Firefox\//.test(ua)) return 'android-firefox';
+  return null;
+}
+
+/** Resolves the open `showSteps()` dialog's promise. */
+let stepsShown: (() => void) | null = null;
+
+const installListeners = new Map<(state: InstallState) => void, InstallState>();
+
+function installChanged(): void {
+  for (const [fn, before] of installListeners) {
+    const now = install.can();
+    if (now === before) continue;
+    installListeners.set(fn, now);
+    try {
+      fn(now);
+    } catch (err) {
+      console.error('housekey: an install listener failed', err);
+    }
+  }
+}
+
+// /_hk/boot.js keeps an offer that came before this toolkit loaded; these catch later ones, also on
+// pages without the boot script.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('beforeinstallprompt', (event) => {
+    if (ownInstall()) event.preventDefault();
+    installStore().event = event as BeforeInstallPromptEvent;
+    installChanged();
+  });
+  window.addEventListener('appinstalled', () => {
+    Object.assign(installStore(), { event: null, installed: true });
+    installChanged();
+  });
+  window.matchMedia?.('(display-mode: standalone)').addEventListener?.('change', installChanged);
+}
 
 export const install = {
   isStandalone(): boolean {
@@ -257,6 +321,101 @@ export const install = {
     if (/Android/.test(ua)) return 'android';
     if (/Windows|Macintosh|Linux|CrOS/.test(ua)) return 'desktop';
     return 'other';
+  },
+  /**
+   * How this browser can add the app to the home screen. `prompt` where the browser offered it
+   * (Chrome, Edge, Samsung Internet); `instructions` in Safari and other browsers on iPhone and
+   * iPad (from iOS 16.4) and in Firefox on Android; `installed` in the installed app or after
+   * installing on this page; `none` in the browsers built into other apps (Instagram, WhatsApp,
+   * ...), on desktops without the browser's offer, and where the app is probably installed already.
+   */
+  can(): InstallState {
+    if (typeof navigator === 'undefined') return 'none';
+    if (install.isStandalone() || installStore().installed) return 'installed';
+    if (install.platform() === 'in-app-browser') return 'none';
+    if (installStore().event) return 'prompt';
+    return installSteps() ? 'instructions' : 'none';
+  },
+  /**
+   * Shows the browser's own install dialog; call it from a tap. Resolves with the person's answer.
+   * The browser's offer works once, so `can()` changes afterwards. Rejects with a `HousekeyError`
+   * `install_unavailable` (status 0) when `can()` isn't `'prompt'` or the browser refuses, for
+   * example when not called from a tap (the offer is then kept for the next try).
+   */
+  async prompt(): Promise<'accepted' | 'dismissed'> {
+    const store = installStore();
+    const event = store.event;
+    if (!event || install.can() !== 'prompt') throw new HousekeyError(0, 'install_unavailable', 'The browser has not offered installing; check install.can() first');
+    store.event = null;
+    try {
+      try {
+        await event.prompt();
+      } catch (err) {
+        // Refused because the call didn't come from a tap: the offer wasn't used and still works from one.
+        if ((err as { name?: unknown } | null)?.name === 'NotAllowedError') store.event = event;
+        throw new HousekeyError(0, 'install_unavailable', err instanceof Error ? err.message : 'The browser refused to show its install dialog');
+      }
+      const { outcome } = await event.userChoice;
+      if (outcome === 'accepted') store.installed = true;
+      return outcome;
+    } finally {
+      installChanged();
+    }
+  },
+  /** Calls `fn` with the new state whenever `can()` changes. Returns a function that stops it. */
+  onChange(fn: (state: InstallState) => void): () => void {
+    const own = (state: InstallState) => fn(state);
+    installListeners.set(own, install.can());
+    return () => void installListeners.delete(own);
+  },
+  /**
+   * Shows how to add the app to the home screen in a framework dialog, in the instance language:
+   * on iPhone and iPad the Share menu's steps, and that the installed app signs in once with a
+   * pairing code from this browser. Resolves when the person closes it, or when another
+   * `showSteps()` call replaces it.
+   */
+  showSteps(): Promise<void> {
+    const steps = typeof navigator === 'undefined' ? null : installSteps();
+    const keys: MessageKey[] =
+      steps === 'ios-safari'
+        ? ['install.iosShare', 'install.iosAdd', 'install.iosConfirm']
+        : steps === 'ios-other'
+          ? ['install.iosOtherShare', 'install.iosAdd', 'install.iosConfirm']
+          : steps === 'android-firefox'
+            ? ['install.androidMenu', 'install.androidAdd']
+            : ['install.generic'];
+    return new Promise((resolve) => {
+      stepsShown?.();
+      const done = () => {
+        if (stepsShown === done) stepsShown = null;
+        resolve();
+      };
+      stepsShown = done;
+      overlay('data-hk-install', (card, close) => {
+        const heading = document.createElement('h1');
+        heading.textContent = text('install.heading');
+        const list = document.createElement('ol');
+        for (const key of keys) {
+          const item = document.createElement('li');
+          item.textContent = text(key);
+          list.append(item);
+        }
+        card.append(heading, list);
+        if (steps === 'ios-safari' || steps === 'ios-other') {
+          const pairingNote = document.createElement('p');
+          pairingNote.textContent = text('install.iosPairing');
+          card.append(pairingNote);
+        }
+        const button = document.createElement('button');
+        button.textContent = text('install.close');
+        button.addEventListener('click', () => {
+          close();
+          done();
+        });
+        card.append(button);
+        queueMicrotask(() => button.focus());
+      });
+    });
   },
 };
 

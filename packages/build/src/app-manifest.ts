@@ -12,7 +12,7 @@ const MIN_APPLE_TOUCH_ICON_SIZE = 180;
 
 /** The member of the app's Web App Manifest that holds Housekey's own fields. */
 export const HOUSEKEY_MEMBER = 'housekey';
-const HOUSEKEY_KEYS = ['id', 'permissions', 'description', 'join', 'welcome', 'previewName'];
+const HOUSEKEY_KEYS = ['id', 'permissions', 'description', 'join', 'welcome', 'previewName', 'install'];
 const PAGE_KEYS = ['text', 'image'];
 const MIN_IMAGE_SIZE = 64;
 const MAX_IMAGE_SIZE = 4096;
@@ -39,6 +39,8 @@ export interface AppConfig {
   join?: PageConfig;
   welcome?: PageConfig;
   previewName?: boolean;
+  /** `housekey.install` is `"own"`: the app offers installing itself, so the browser's own banner is held back. */
+  ownInstall?: boolean;
 }
 
 /** Text as the manifest gives it: one string, or one per language code with `en` required. */
@@ -215,6 +217,7 @@ export function validateAppManifest(value: unknown, manifestPath: string, files:
   const join = pageConfig(hk, 'join', manifestPath, files, errors);
   const welcome = pageConfig(hk, 'welcome', manifestPath, files, errors);
   if (hk.previewName !== undefined && typeof hk.previewName !== 'boolean') errors.push(`"${HOUSEKEY_MEMBER}.previewName" must be true or false`);
+  if (hk.install !== undefined && hk.install !== 'own') errors.push(`"${HOUSEKEY_MEMBER}.install" must be "own" (the app offers installing itself) or left out`);
 
   if (errors.length > 0 || !id || !name || !icons.icon) throw new BuildError(`${manifestPath}: ${errors.join('; ')}`);
   return {
@@ -231,6 +234,7 @@ export function validateAppManifest(value: unknown, manifestPath: string, files:
     ...(join ? { join } : {}),
     ...(welcome ? { welcome } : {}),
     ...(hk.previewName === true ? { previewName: true } : {}),
+    ...(hk.install === 'own' ? { ownInstall: true } : {}),
   };
 }
 
