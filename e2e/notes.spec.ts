@@ -151,8 +151,9 @@ test("a note added on one device shows on the same person's other device without
   await notes(two).getByRole('button', { name: 'Save' }).click();
   await expect(notes(one).locator('.body')).toHaveText(['Edited on the tablet']);
 
+  // The tablet's frame for its own edit can arrive after the laptop shows it.
+  await expect.poll(() => frames.get(two)!.filter((f) => f.includes('"data"')).length).toBeGreaterThanOrEqual(2);
   await expect(notes(other)).toHaveCount(0);
   expect(frames.get(other)!.filter((f) => f.includes('"data"'))).toEqual([]);
-  expect(frames.get(two)!.filter((f) => f.includes('"data"')).length).toBeGreaterThanOrEqual(2);
   await Promise.all([laptop.close(), tablet.close(), elsewhere.close()]);
 });
