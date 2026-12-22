@@ -40,6 +40,11 @@ function section(page: Page, heading: string | RegExp): Locator {
   return page.locator('section.panel').filter({ has: page.getByRole('heading', { name: heading, exact: typeof heading === 'string' }) });
 }
 
+/** A tab of a person's page, such as Devices or Access. */
+function personTab(page: Page, name: string): Locator {
+  return page.getByRole('navigation', { name: /sections$/ }).getByRole('link', { name: new RegExp(`^${name}`) });
+}
+
 async function newPhoneContext(browser: Browser): Promise<BrowserContext> {
   return browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 }
@@ -116,16 +121,18 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   const statuses = await admin.evaluate(async () => [(await fetch('/api/probe')).status, (await fetch('/api/unconfigured')).status]);
   expect(statuses).toEqual([200, 503]);
 
-  await admin.getByRole('link', { name: 'Roles' }).click();
+  await admin.getByRole('link', { name: 'House settings' }).click();
   const secrets = section(admin, 'Module secrets');
   await expect(secrets.locator('[data-secret="PROBE_TOKEN"] .tag')).toHaveText('set');
   await expect(secrets.locator('[data-secret="UNCONFIGURED_TOKEN"] .tag')).toHaveText('not set');
   expect(await secrets.textContent()).not.toContain(PROBE_TOKEN);
+  await admin.getByRole('link', { name: 'Roles' }).click();
   // A route change moves focus to the new heading and updates the title and the current link.
   await expect(admin).toHaveTitle('Roles · Housekey admin');
   await expect(admin.getByRole('link', { name: 'Roles' })).toHaveAttribute('aria-current', 'page');
   await expect(admin.getByRole('heading', { name: 'Roles', level: 1 })).toBeFocused();
-  const create = section(admin, 'Create role');
+  await admin.getByRole('link', { name: 'New role' }).click();
+  const create = admin.locator('main form');
   // Module permissions are grouped under their module, with label and description.
   const notesGroup = create.locator('[data-group="notes"]');
   await expect(notesGroup.getByRole('heading', { name: 'Notes' })).toBeVisible();
@@ -146,17 +153,21 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   await create.getByLabel('Role name').fill('family');
   await create.getByRole('checkbox', { name: 'notes.read' }).check();
   await create.getByRole('button', { name: 'Create role' }).click();
-  await expect(section(admin, 'family')).toBeVisible();
+  await expect(admin.getByRole('heading', { name: 'family', level: 1 })).toBeVisible();
+  await admin.getByRole('link', { name: 'Roles', exact: true }).first().click();
+  await expect(admin.getByRole('link', { name: /^family/ })).toBeVisible();
 
-  await admin.getByRole('link', { name: 'Audit log' }).click();
+  await admin.getByRole('link', { name: 'Activity' }).click();
   await expect(admin.getByText('Alice created the role family')).toBeVisible();
 
   await admin.getByRole('link', { name: 'People' }).click();
+  await admin.getByRole('button', { name: 'Add person' }).click();
   await section(admin, 'Add a person').getByLabel('Name').fill('Grandma');
   await section(admin, 'Add a person').getByRole('button', { name: 'Create' }).click();
   await expect(admin.getByRole('heading', { name: 'Grandma', level: 1 })).toBeVisible();
   const personUrl = admin.url();
 
+  await personTab(admin, 'Access').click();
   const app = section(admin, 'App');
   await app.getByLabel('App').selectOption('hello');
   await expect(app.getByText('Hello (test fixture) expects permissions Grandma does not have: notes.read.')).toBeVisible();
@@ -167,6 +178,7 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   await roles.getByRole('button', { name: 'Save' }).click();
   await expect(roles.getByText('Effective permissions: notes.read')).toBeVisible();
 
+  await personTab(admin, 'Devices').click();
   await section(admin, 'Invite link').getByRole('button', { name: 'Create invite link' }).click();
   const invite = await admin.getByTestId('invite-url').inputValue();
   expect(invite).toMatch(new RegExp(`^${baseUrl}/join/[A-Za-z0-9_-]{43}$`));
@@ -185,9 +197,10 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   await expect(section(admin, 'Invite link').getByText(/^Used /)).toBeVisible();
 
   // View-as: started in the admin tab, opened through a real link in a new tab without an opener.
-  await section(admin, 'View as Grandma').getByRole('button', { name: 'View as Grandma' }).click();
+  const head = admin.locator('.person-head');
+  await head.getByRole('button', { name: 'View as Grandma' }).click();
   const viewAsTab = adminContext.waitForEvent('page');
-  await section(admin, 'View as Grandma').getByRole('link', { name: "Open Grandma's app" }).click();
+  await head.getByRole('link', { name: "Open Grandma's app" }).click();
   const viewing = await viewAsTab;
   await expect(viewing.locator('#greeting')).toHaveText('Hello Grandma');
   await expect(viewing.locator('[data-hk-view-as]')).toHaveCount(1);
@@ -224,7 +237,7 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   // The admin tab is still confirmed and stops viewing there.
   await admin.reload();
   await expect(admin.getByText('Viewing the app as Grandma.')).toBeVisible();
-  await section(admin, 'View as Grandma').getByRole('button', { name: 'Stop viewing' }).click();
+  await head.getByRole('button', { name: 'Stop viewing' }).click();
   await expect(admin.getByText('Viewing the app as Grandma.')).toHaveCount(0);
   await expect(admin.getByRole('heading', { name: 'Grandma', level: 1 })).toBeVisible();
   const pairWithoutNonce = await admin.evaluate(async () => {
@@ -336,6 +349,7 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   // Deleting is offered only once someone is disabled, and asks for the passkey, then for a confirmation.
   const dialogs: string[] = [];
   admin.on('dialog', (dialog) => dialogs.push(dialog.message()));
+  await personTab(admin, 'Overview').click();
   await expect(section(admin, 'Delete Grandma')).toHaveCount(0);
   await section(admin, 'Disable Grandma').getByRole('button', { name: 'Disable Grandma' }).click();
   await expect(admin.getByText('Grandma is disabled.')).toBeVisible();
@@ -344,7 +358,7 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
   await expect(admin.getByRole('link', { name: /Grandma/ })).toHaveCount(0);
   expect(dialogs).toContain('Delete Grandma for good? This cannot be undone.');
-  await admin.getByRole('link', { name: 'Audit log' }).click();
+  await admin.getByRole('link', { name: 'Activity' }).click();
   await expect(admin.getByText('Alice deleted a person')).toBeVisible();
   await expect(admin.getByText('Alice added a deleted person')).toBeVisible();
   expect(querySql<{ n: number }>("SELECT count(*) AS n FROM hk_audit WHERE detail LIKE '%Grandma%'", ADMIN_PERSIST_DIR)[0]!.n).toBe(0);
@@ -387,7 +401,7 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
   await admin.getByRole('link', { name: 'Devices', exact: true }).click();
   await expect(admin.getByText(/signed in with a passkey/)).toHaveCount(2);
-  await admin.getByRole('link', { name: 'Audit log' }).click();
+  await admin.getByRole('link', { name: 'Activity' }).click();
   await expect(admin.getByText('Alice signed in a device with a passkey')).toHaveCount(2);
 
   await Promise.all([adminContext.close(), phone.close(), anonymous.close()]);

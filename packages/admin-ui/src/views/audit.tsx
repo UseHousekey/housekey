@@ -1,6 +1,6 @@
 import { api, type AdminState, type AuditEntry, type Role } from '../api';
 import { formatDate, isKey, t } from '../i18n';
-import { deviceName, Notice, useLoad } from '../ui';
+import { Avatar, deviceName, Notice, PageHead, useLoad } from '../ui';
 
 function targetText(entry: AuditEntry): string {
   if (entry.targetDevice) {
@@ -36,22 +36,24 @@ export function AuditView({ state }: { state: AdminState }) {
   const roles = new Map(audit.data?.[1].roles.map((r) => [r.id, r.name]));
   return (
     <>
-      <h1>{t('audit.heading')}</h1>
-      <p class="muted">{t('audit.hint')}</p>
+      <PageHead title={t('audit.heading')} hint={t('audit.hint')} />
       <Notice error={audit.error} />
       {audit.data ? (
-        <ul class="list audit">
-          {audit.data[0].entries.map((e) => (
-            <li>
-              <div>
-                <span>{sentence(e, roles, apps, state.defaultAppId !== null)}</span>
-                <span class="muted small audit-meta">
-                  {formatDate(e.at)} · <code>{e.action}</code>
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <section class="panel">
+          <ul class="list audit">
+            {audit.data[0].entries.map((e) => (
+              <li>
+                <Avatar id={e.actorPersonId ?? '-'} name={e.actorName ?? '?'} admin={e.actorPersonId === state.admin.id} off={e.actorName === null} size="small" />
+                <div>
+                  <span>{sentence(e, roles, apps, state.defaultAppId !== null)}</span>
+                  <span class="muted small audit-meta">
+                    {formatDate(e.at)} · <code>{e.action}</code>
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : (
         <p class="muted">{t('common.loading')}</p>
       )}

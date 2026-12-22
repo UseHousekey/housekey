@@ -39,8 +39,11 @@ const bundles = await Promise.all([
   script('build/runtime/sw.ts', 'sw.js', 'iife', { define: { 'process.env.NODE_ENV': '"production"' } }),
 ]);
 
-/** The licences of the libraries bundled into a package's browser files, which ask to travel with every copy. */
-function writeLicenses(name, libraries) {
+/**
+ * The licences of the libraries bundled into a package's browser files, which ask to travel with every copy.
+ * `files` adds works kept in this repository with their licence beside them, such as fonts.
+ */
+function writeLicenses(name, libraries, files = {}) {
   const texts = libraries.map((library) => {
     const folder = require.resolve
       .paths(library)
@@ -50,9 +53,10 @@ function writeLicenses(name, libraries) {
     if (!license) throw new Error(`no licence file found for ${library}`);
     return `${library}\n\n${readFileSync(join(folder, license), 'utf8').replace(/\r\n/g, '\n').trim()}\n`;
   });
-  writeFileSync(join(packages, name, 'THIRD-PARTY-LICENSES.txt'), `The browser files in this package contain code from these libraries.\n\n${texts.join(`\n${'-'.repeat(80)}\n\n`)}`);
+  for (const [work, license] of Object.entries(files)) texts.push(`${work}\n\n${readFileSync(join(packages, name, license), 'utf8').replace(/\r\n/g, '\n').trim()}\n`);
+  writeFileSync(join(packages, name, 'THIRD-PARTY-LICENSES.txt'), `The browser files in this package contain ${Object.keys(files).length ? 'code and fonts from these projects' : 'code from these libraries'}.\n\n${texts.join(`\n${'-'.repeat(80)}\n\n`)}`);
 }
-writeLicenses('admin-ui', ['preact', '@simplewebauthn/browser']);
+writeLicenses('admin-ui', ['preact', '@simplewebauthn/browser'], { 'Plus Jakarta Sans (the font files in dist/assets)': 'src/fonts/LICENSE' });
 const bundled = bundles.flatMap(({ metafile }) => Object.keys(metafile.inputs)).flatMap((file) => /.*node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(file)?.[1] ?? []);
 writeLicenses('build', [...new Set(bundled)].sort());
 console.log('build-packages: packages built');

@@ -2,13 +2,15 @@ import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { api, ApiError, exitViewAsWithoutStepUp, fetchLocale, hasStepUp, onStepUpRequired, stepUp, type AdminState } from './api';
 import { setLocale, t } from './i18n';
-import { Link, Notice, useAction } from './ui';
+import { Icon, LogoMark, type IconName } from './icons';
+import { Avatar, Link, Notice, useAction } from './ui';
 import { AuditView } from './views/audit';
 import { PasskeysView } from './views/passkeys';
 import { PeopleView } from './views/people';
 import { PersonView } from './views/person';
-import { RolesView } from './views/roles';
+import { NewRoleView, RoleView, RolesView } from './views/roles';
 import { SessionsView } from './views/sessions';
+import { SettingsView } from './views/settings';
 import './styles.css';
 
 const BASE = '/admin/';
@@ -57,7 +59,10 @@ function StepUpScreen({ onDone }: { onDone: () => void }) {
     });
   return (
     <main class="stepup">
-      <BackToApp />
+      <p class="brand">
+        <LogoMark />
+        Housekey
+      </p>
       <section class="panel">
         <h1>{t('stepup.heading')}</h1>
         <p>{t('stepup.body')}</p>
@@ -83,17 +88,19 @@ function StepUpScreen({ onDone }: { onDone: () => void }) {
         </button>
         <Notice error={action.error} />
       </section>
+      <BackToApp />
     </main>
   );
 }
 
-const NAV = [
-  { href: `${BASE}`, key: 'nav.people' },
-  { href: `${BASE}roles`, key: 'nav.roles' },
-  { href: `${BASE}sessions`, key: 'nav.sessions' },
-  { href: `${BASE}passkeys`, key: 'nav.passkeys' },
-  { href: `${BASE}audit`, key: 'nav.audit' },
-] as const;
+const NAV: readonly { href: string; key: 'nav.people' | 'nav.roles' | 'nav.sessions' | 'nav.passkeys' | 'nav.audit' | 'nav.settings'; icon: IconName }[] = [
+  { href: `${BASE}`, key: 'nav.people', icon: 'people' },
+  { href: `${BASE}roles`, key: 'nav.roles', icon: 'shield' },
+  { href: `${BASE}sessions`, key: 'nav.sessions', icon: 'phone' },
+  { href: `${BASE}passkeys`, key: 'nav.passkeys', icon: 'key' },
+  { href: `${BASE}audit`, key: 'nav.audit', icon: 'list' },
+  { href: `${BASE}settings`, key: 'nav.settings', icon: 'settings' },
+];
 
 function isActive(href: string, path: string): boolean {
   if (href === BASE) return path === BASE || path.startsWith(`${BASE}people`);
@@ -104,11 +111,15 @@ function Admin({ state, reloadState }: { state: AdminState; reloadState: () => P
   const [path, navigate] = usePath();
   const exit = useAction();
   const rest = path.startsWith(BASE) ? path.slice(BASE.length) : '';
-  const person = /^people\/([^/]+)$/.exec(rest);
+  const person = /^people\/([^/]+)(?:\/(devices|access|advanced))?$/.exec(rest);
+  const role = /^roles\/([^/]+)$/.exec(rest);
   let view;
   if (rest === '' || rest === 'people') view = <PeopleView state={state} navigate={navigate} />;
-  else if (person) view = <PersonView id={decodeURIComponent(person[1]!)} state={state} navigate={navigate} reloadState={reloadState} />;
-  else if (rest === 'roles') view = <RolesView state={state} reloadState={reloadState} />;
+  else if (person) view = <PersonView id={decodeURIComponent(person[1]!)} tab={person[2] ?? 'overview'} state={state} navigate={navigate} reloadState={reloadState} />;
+  else if (rest === 'roles') view = <RolesView state={state} navigate={navigate} />;
+  else if (rest === 'roles/new') view = <NewRoleView state={state} navigate={navigate} reloadState={reloadState} />;
+  else if (role) view = <RoleView id={decodeURIComponent(role[1]!)} state={state} navigate={navigate} reloadState={reloadState} />;
+  else if (rest === 'settings') view = <SettingsView state={state} />;
   else if (rest === 'sessions') view = <SessionsView state={state} navigate={navigate} />;
   else if (rest === 'passkeys') view = <PasskeysView />;
   else if (rest === 'audit') view = <AuditView state={state} />;
@@ -148,16 +159,26 @@ function Admin({ state, reloadState }: { state: AdminState; reloadState: () => P
   return (
     <div class="layout">
       <header class="sidebar">
-        <p class="brand">{t('app.title')}</p>
-        <BackToApp />
+        <p class="brand">
+          <LogoMark />
+          Housekey
+          <span class="brand-tag">{t('nav.adminTag')}</span>
+        </p>
         <nav aria-label={t('nav.menu')}>
           {NAV.map((item) => (
             <Link href={item.href} navigate={navigate} current={isActive(item.href, path)}>
+              <Icon name={item.icon} />
               {t(item.key)}
             </Link>
           ))}
         </nav>
-        <p class="muted small signed-in">{t('nav.signedInAs', { name: state.admin.name })}</p>
+        <div class="sidebar-foot">
+          <BackToApp />
+          <p class="signed-in">
+            <Avatar id={state.admin.id} name={state.admin.name} admin size="small" />
+            <span>{t('nav.signedInAs', { name: state.admin.name })}</span>
+          </p>
+        </div>
       </header>
       <main class="content" ref={main}>
         {state.viewAs ? (

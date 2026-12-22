@@ -26,11 +26,31 @@ export function Notice({ error, ok }: { error?: unknown; ok?: string | null }) {
   return null;
 }
 
-export function Section({ title, children, hint }: { title: string; children: ComponentChildren; hint?: string }) {
+export function Section({
+  title,
+  children,
+  hint,
+  action,
+  danger = false,
+}: {
+  title: string;
+  children: ComponentChildren;
+  hint?: string;
+  /** A link or small button shown beside the heading. */
+  action?: ComponentChildren;
+  danger?: boolean;
+}) {
   return (
-    <section class="panel">
-      <h2>{title}</h2>
-      {hint ? <p class="muted">{hint}</p> : null}
+    <section class={danger ? 'panel danger-zone' : 'panel'}>
+      {action ? (
+        <div class="panel-head">
+          <h2>{title}</h2>
+          {action}
+        </div>
+      ) : (
+        <h2>{title}</h2>
+      )}
+      {hint ? <p class="muted small">{hint}</p> : null}
       {children}
     </section>
   );
@@ -128,4 +148,38 @@ export function Link({
 
 export function deviceName(userAgent: string | null, label: string | null = null): string {
   return label || describeDevice(userAgent) || t('session.unknownDevice');
+}
+
+const AVATAR_COLORS = ['#cde7dc', '#e3daf7', '#fad9c8', '#cfe3f7', '#f3d6e4', '#dfe8c4'];
+
+/** A round initial; the admin gets the brand's sun colour, others a colour that stays the same per person. */
+export function Avatar({ id, name, admin = false, off = false, size }: { id: string; name: string; admin?: boolean; off?: boolean; size?: 'small' | 'large' }) {
+  let hash = 0;
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  const color = admin ? '#ffc94a' : AVATAR_COLORS[hash % AVATAR_COLORS.length];
+  const initial = [...name.trim()][0]?.toUpperCase() ?? '?';
+  return (
+    <span class={['avatar', size, off ? 'off' : null].filter(Boolean).join(' ')} style={off ? undefined : { '--avatar': color }} aria-hidden="true">
+      {initial}
+    </span>
+  );
+}
+
+export function PageHead({ title, hint, children }: { title: string; hint?: ComponentChildren; children?: ComponentChildren }) {
+  return (
+    <div class="page-head">
+      <div>
+        <h1>{title}</h1>
+        {hint ? <p>{hint}</p> : null}
+      </div>
+      {children ? <div class="actions">{children}</div> : null}
+    </div>
+  );
+}
+
+export function deviceIcon(userAgent: string | null): 'phone' | 'tablet' | 'laptop' {
+  if (!userAgent) return 'laptop';
+  if (/iPad|Tablet/.test(userAgent)) return 'tablet';
+  if (/Mobile|Android|iPhone|iPod/.test(userAgent)) return 'phone';
+  return 'laptop';
 }

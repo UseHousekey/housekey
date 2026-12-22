@@ -1,7 +1,8 @@
 import { useRef, useState } from 'preact/hooks';
-import { api, type AdminState, type ModuleSummary, type Role } from '../api';
-import { t } from '../i18n';
-import { Notice, Section, useAction, useLoad } from '../ui';
+import { api, type AdminState, type PersonSummary, type Role } from '../api';
+import { t, tCount } from '../i18n';
+import { Icon } from '../icons';
+import { Avatar, Link, Notice, PageHead, Section, useAction, useLoad } from '../ui';
 
 const PERMISSION = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 
@@ -101,120 +102,176 @@ function PermissionPicker({ state, value, onChange }: { state: AdminState; value
   );
 }
 
-function RoleEditor({ role, state, onSaved }: { role: Role; state: AdminState; onSaved: () => void }) {
-  const [name, setName] = useState(role.name);
-  const [permissions, setPermissions] = useState(role.permissions);
+function RoleForm({
+  state,
+  initial,
+  submitLabel,
+  onSubmit,
+}: {
+  state: AdminState;
+  initial: { name: string; permissions: string[] };
+  submitLabel: string;
+  onSubmit: (value: { name: string; permissions: string[] }) => Promise<unknown>;
+}) {
+  const [name, setName] = useState(initial.name);
+  const [permissions, setPermissions] = useState(initial.permissions);
   const action = useAction();
-  const save = (event: Event) => {
-    event.preventDefault();
-    void action.run(async () => {
-      await api.patch(`/roles/${encodeURIComponent(role.id)}`, { name, permissions });
-      onSaved();
-    }, t('common.saved'));
-  };
   return (
-    <Section title={role.name}>
-      <form onSubmit={save}>
-        <label>
-          {t('roles.name')}
-          <input value={name} onInput={(e) => setName(e.currentTarget.value)} required maxLength={64} />
-        </label>
-        <PermissionPicker state={state} value={permissions} onChange={setPermissions} />
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void action.run(() => onSubmit({ name, permissions }), t('common.saved'));
+      }}
+    >
+      <label>
+        {t('roles.name')}
+        <input value={name} onInput={(e) => setName(e.currentTarget.value)} required maxLength={64} />
+      </label>
+      <PermissionPicker state={state} value={permissions} onChange={setPermissions} />
+      <div class="form-actions">
         <button type="submit" class="primary" disabled={action.busy}>
-          {t('common.save')}
+          {submitLabel}
         </button>
         <Notice error={action.error} ok={action.ok} />
-      </form>
-    </Section>
+      </div>
+    </form>
   );
 }
 
-function secretState(s: ModuleSummary['secrets'][number]): string {
-  if (s.set) return t('roles.secretSet');
-  if (s.tooShort) return t('roles.secretTooShort');
-  return s.optional ? t('roles.secretOptional') : t('roles.secretNotSet');
+function loadRolesAndPeople() {
+  return Promise.all([api.get<{ roles: Role[] }>('/roles'), api.get<{ people: PersonSummary[] }>('/people')]);
 }
 
-/** The instance time zone and where it comes from. */
-function TimeZone({ state }: { state: AdminState }) {
-  const tz = state.timeZone;
-  const { zone, source } = tz;
-  const text =
-    tz.source === 'invalid'
-      ? t('roles.timeZoneInvalid', { value: tz.rejected, zone })
-      : t(source === 'variable' ? 'roles.timeZoneVariable' : source === 'setup' ? 'roles.timeZoneSetup' : 'roles.timeZoneDefault', { zone });
-  return (
-    <Section title={t('roles.timeZone')} hint={t('roles.timeZoneHint')}>
-      <p data-time-zone={zone} data-source={source}>
-        {text}
-      </p>
-    </Section>
-  );
-}
-
-/** Whether each module secret is set; the server never sends the values. Hidden when no module declares one. */
-function ModuleSecrets({ state }: { state: AdminState }) {
-  const modules = state.modules.filter((m) => m.secrets.length > 0);
-  if (modules.length === 0) return null;
-  return (
-    <Section title={t('roles.secrets')} hint={t('roles.secretsHint')}>
-      {modules.map((m) => (
-        <div class="permission-group" data-module={m.id}>
-          <h3>{m.name}</h3>
-          <ul class="secrets">
-            {m.secrets.map((s) => (
-              <li data-secret={s.id}>
-                <code>{s.id}</code>
-                <span class={s.set || (s.optional && !s.tooShort) ? 'tag' : 'tag warn'}>{secretState(s)}</span>
-                <span class="muted small description">{s.description}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </Section>
-  );
-}
-
-export function RolesView({ state, reloadState }: { state: AdminState; reloadState: () => Promise<void> }) {
-  const roles = useLoad(() => api.get<{ roles: Role[] }>('/roles'));
-  const [name, setName] = useState('');
-  const [permissions, setPermissions] = useState<string[]>([]);
-  const create = useAction();
-  const refresh = async () => {
-    await roles.reload();
-    await reloadState();
-  };
-  const submit = async (event: Event) => {
-    event.preventDefault();
-    if (await create.run(() => api.post('/roles', { name, permissions }))) {
-      setName('');
-      setPermissions([]);
-      await refresh();
-    }
-  };
+export function RolesView({ state, navigate }: { state: AdminState; navigate: (path: string) => void }) {
+  const loaded = useLoad(loadRolesAndPeople);
+  const labels = new Map(state.modules.flatMap((m) => m.permissions.map((p) => [p.id, p.label] as const)));
+  const [roles, people] = loaded.data ?? [null, null];
   return (
     <>
-      <h1>{t('roles.heading')}</h1>
-      <p class="muted">{t('roles.hint')}</p>
-      <ModuleSecrets state={state} />
-      <TimeZone state={state} />
-      <Notice error={roles.error} />
-      {roles.data?.roles.length === 0 ? <p class="muted">{t('roles.empty')}</p> : null}
-      {roles.data?.roles.map((role) => <RoleEditor key={role.id} role={role} state={state} onSaved={() => void refresh()} />)}
-      <Section title={t('roles.create')}>
-        <form onSubmit={submit}>
-          <label>
-            {t('roles.name')}
-            <input value={name} onInput={(e) => setName(e.currentTarget.value)} required maxLength={64} />
-          </label>
-          <PermissionPicker state={state} value={permissions} onChange={setPermissions} />
-          <button type="submit" class="primary" disabled={create.busy}>
-            {t('roles.create')}
-          </button>
-          <Notice error={create.error} />
-        </form>
-      </Section>
+      <PageHead title={t('roles.heading')} hint={t('roles.hint')}>
+        <Link href="/admin/roles/new" navigate={navigate} class="button primary">
+          <Icon name="plus" />
+          {t('roles.new')}
+        </Link>
+      </PageHead>
+      <Notice error={loaded.error} />
+      {!roles ? (
+        <p class="muted">{t('common.loading')}</p>
+      ) : roles.roles.length === 0 ? (
+        <p class="muted">{t('roles.empty')}</p>
+      ) : (
+        <div class="table" style={{ '--cols': 'minmax(10rem, 1fr) 2fr minmax(8rem, 1fr) 1rem' }}>
+          <ul>
+            <li class="table-head" aria-hidden="true">
+              <span>{t('roles.colRole')}</span>
+              <span>{t('roles.colPermissions')}</span>
+              <span>{t('roles.colPeople')}</span>
+              <span />
+            </li>
+            {roles.roles.map((role) => {
+              const holders = people!.people.filter((p) => p.roleIds.includes(role.id));
+              return (
+                <li>
+                  <Link href={`/admin/roles/${encodeURIComponent(role.id)}`} navigate={navigate} class="table-row">
+                    <strong>{role.name}</strong>
+                    <span class="chips">
+                      {role.permissions.length === 0 ? <span class="muted">{t('common.none')}</span> : null}
+                      {role.permissions.map((p) => (
+                        <span class={p === 'admin' ? 'chip strong' : 'chip'}>{labels.get(p) ?? p}</span>
+                      ))}
+                    </span>
+                    <span class="muted">{holders.length > 0 ? holders.map((p) => p.name).join(', ') : t('roles.nobody')}</span>
+                    <span class="chevron">
+                      <Icon name="chevron" />
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function NewRoleView({ state, navigate, reloadState }: { state: AdminState; navigate: (path: string) => void; reloadState: () => Promise<void> }) {
+  return (
+    <>
+      <nav class="breadcrumb" aria-label={t('nav.roles')}>
+        <Link href="/admin/roles" navigate={navigate}>
+          {t('nav.roles')}
+        </Link>
+      </nav>
+      <PageHead title={t('roles.new')} />
+      <section class="panel">
+        <RoleForm
+          state={state}
+          initial={{ name: '', permissions: [] }}
+          submitLabel={t('roles.create')}
+          onSubmit={async (value) => {
+            const { role } = await api.post<{ role: Role }>('/roles', value);
+            await reloadState();
+            navigate(`/admin/roles/${encodeURIComponent(role.id)}`);
+          }}
+        />
+      </section>
+    </>
+  );
+}
+
+export function RoleView({ id, state, navigate, reloadState }: { id: string; state: AdminState; navigate: (path: string) => void; reloadState: () => Promise<void> }) {
+  const loaded = useLoad(loadRolesAndPeople, [id]);
+  const [roles, people] = loaded.data ?? [null, null];
+  const role = roles?.roles.find((r) => r.id === id);
+  const holders = role ? people!.people.filter((p) => p.roleIds.includes(role.id)) : [];
+  return (
+    <>
+      <nav class="breadcrumb" aria-label={t('nav.roles')}>
+        <Link href="/admin/roles" navigate={navigate}>
+          {t('nav.roles')}
+        </Link>
+      </nav>
+      <Notice error={loaded.error} />
+      {!roles ? (
+        <p class="muted">{t('common.loading')}</p>
+      ) : !role ? (
+        <p class="notice error">{t('common.notFound')}</p>
+      ) : (
+        <>
+          <PageHead title={role.name} hint={tCount('roles.permissionCount', role.permissions.length)} />
+          <div class="columns" key={role.id}>
+            <div class="column">
+              <section class="panel">
+                <RoleForm
+                  state={state}
+                  initial={role}
+                  submitLabel={t('common.save')}
+                  onSubmit={async (value) => {
+                    await api.patch(`/roles/${encodeURIComponent(role.id)}`, value);
+                    await Promise.all([loaded.reload(), reloadState()]);
+                  }}
+                />
+              </section>
+            </div>
+            <div class="column narrow">
+              <Section title={t('roles.heldBy')}>
+                {holders.length === 0 ? <p class="muted">{t('roles.nobody')}</p> : null}
+                <ul class="list">
+                  {holders.map((p) => (
+                    <li class="item">
+                      <Avatar id={p.id} name={p.name} admin={p.id === state.admin.id} off={p.disabledAt !== null} size="small" />
+                      <Link href={`/admin/people/${encodeURIComponent(p.id)}/access`} navigate={navigate}>
+                        {p.name}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+            </div>
+          </div>
+        </>
+      )}
     </>
   );
 }

@@ -296,7 +296,7 @@ All API errors are JSON: `{ "error": "<code>", "reason"?: "<detail code>", "mess
 | `invalid_body` | 400 | Malformed JSON or an invalid value (see `message`) |
 | `rate_limited` | 429 | Too many attempts; see `Retry-After` |
 | `setup_required` | 503 | The instance isn't set up yet |
-| `module_unconfigured` | 503 | The module behind this API is missing a secret on the server; the admin section shows which under Roles. Other APIs keep working |
+| `module_unconfigured` | 503 | The module behind this API is missing a secret on the server; the admin section shows which under House settings. Other APIs keep working |
 | `upstream_unavailable` | 502 | A remote module's service can't be reached or gave an answer Housekey doesn't pass on |
 | `upstream_timeout` | 504 | A remote module's service didn't answer in time |
 | `internal` | 500 | Server error |

@@ -1,6 +1,7 @@
 import { api, type AdminState, type Session } from '../api';
 import { formatAge, t } from '../i18n';
-import { deviceName, Link, Notice, useAction, useLoad, useOnVisible } from '../ui';
+import { Icon } from '../icons';
+import { Avatar, deviceIcon, deviceName, Link, Notice, PageHead, useAction, useLoad, useOnVisible } from '../ui';
 
 export function SessionRow({ session, current, onChange }: { session: Session; current: boolean; onChange: () => void }) {
   const action = useAction();
@@ -14,25 +15,30 @@ export function SessionRow({ session, current, onChange }: { session: Session; c
     });
   };
   return (
-    <li class={active ? 'session' : 'session ended'}>
-      <div>
-        <strong>{deviceName(session.userAgent, session.label)}</strong>
-        {current ? <span class="badge">{t('session.current')}</span> : null}
-        {!active ? <span class="badge">{t('session.revoked')}</span> : null}
-        {active && session.notifications ? <span class="badge">{t('session.notifications')}</span> : null}
-        <span class="muted small">
+    <li class={active ? 'item' : 'item ended'}>
+      <span class="item-icon">
+        <Icon name={deviceIcon(session.userAgent)} />
+      </span>
+      <span class="item-body">
+        <span class="item-title">
+          {deviceName(session.userAgent, session.label)}
+          {current ? <span class="chip accent">{t('session.current')}</span> : null}
+          {!active ? <span class="chip">{t('session.revoked')}</span> : null}
+          {active && session.notifications ? <span class="chip accent">{t('session.notifications')}</span> : null}
+        </span>
+        <span class="item-meta">
           {t('session.created', { age: formatAge(session.createdAt) })} · {t(`session.via.${session.createdVia}`)} · {t('session.lastSeen', { age: formatAge(session.lastSeenAt) })}
         </span>
-      </div>
+      </span>
       {active ? (
-        <div class="actions">
-          <button type="button" class="secondary" onClick={relabel} disabled={action.busy}>
+        <span class="actions">
+          <button type="button" class="link" onClick={relabel} disabled={action.busy}>
             {t('session.label')}
           </button>
           {current ? null : (
             <button
               type="button"
-              class="danger"
+              class="link-danger"
               disabled={action.busy}
               onClick={() => {
                 if (!confirm(t('session.revokeConfirm', { device: deviceName(session.userAgent, session.label) }))) return;
@@ -45,7 +51,7 @@ export function SessionRow({ session, current, onChange }: { session: Session; c
               {t('common.revoke')}
             </button>
           )}
-        </div>
+        </span>
       ) : null}
       <Notice error={action.error} />
     </li>
@@ -55,27 +61,32 @@ export function SessionRow({ session, current, onChange }: { session: Session; c
 export function SessionsView({ state, navigate }: { state: AdminState; navigate: (path: string) => void }) {
   const sessions = useLoad(() => api.get<{ sessions: Session[] }>('/sessions'));
   useOnVisible(sessions.reload);
+  const groups = new Map<string, Session[]>();
+  for (const s of sessions.data?.sessions ?? []) groups.set(s.personId, [...(groups.get(s.personId) ?? []), s]);
   return (
     <>
-      <h1>{t('sessions.heading')}</h1>
+      <PageHead title={t('sessions.heading')} hint={t('sessions.hint')} />
       <Notice error={sessions.error} />
       {!sessions.data ? (
         <p class="muted">{t('common.loading')}</p>
-      ) : sessions.data.sessions.length === 0 ? (
+      ) : groups.size === 0 ? (
         <p class="muted">{t('sessions.empty')}</p>
       ) : (
-        <ul class="list">
-          {sessions.data.sessions.map((s) => (
-            <>
-              <li class="group-label">
-                <Link href={`/admin/people/${encodeURIComponent(s.personId)}`} navigate={navigate}>
-                  {s.personName}
-                </Link>
-              </li>
-              <SessionRow session={s} current={s.id === state.sessionId} onChange={() => void sessions.reload()} />
-            </>
-          ))}
-        </ul>
+        [...groups].map(([personId, list]) => (
+          <section class="panel">
+            <h2 class="group-title">
+              <Avatar id={personId} name={list[0]!.personName ?? '?'} admin={personId === state.admin.id} size="small" />
+              <Link href={`/admin/people/${encodeURIComponent(personId)}/devices`} navigate={navigate}>
+                {list[0]!.personName}
+              </Link>
+            </h2>
+            <ul class="list">
+              {list.map((s) => (
+                <SessionRow session={s} current={s.id === state.sessionId} onChange={() => void sessions.reload()} />
+              ))}
+            </ul>
+          </section>
+        ))
       )}
     </>
   );

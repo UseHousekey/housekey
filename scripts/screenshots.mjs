@@ -368,6 +368,7 @@ async function photograph(browser, port) {
   await admin.goto(`${ORIGIN}/admin/`);
   await admin.getByRole('link', { name: 'Grandma' }).first().click();
   await admin.getByRole('heading', { name: 'Grandma', level: 1 }).waitFor();
+  await admin.getByRole('navigation', { name: /sections$/ }).getByRole('link', { name: /^Devices/ }).click();
   const inviteSection = admin.locator('section.panel').filter({ has: admin.getByRole('heading', { name: 'Invite link', exact: true }) });
   await inviteSection.getByRole('button', { name: 'Create invite link' }).click();
   const grandmaInvite = await admin.getByTestId('invite-url').inputValue();

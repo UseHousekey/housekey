@@ -69,8 +69,13 @@ async function fakeInstallOffer(context: BrowserContext): Promise<void> {
   });
 }
 
+function personTab(page: Page, name: string): Locator {
+  return page.getByRole('navigation', { name: /sections$/ }).getByRole('link', { name: new RegExp(`^${name}`) });
+}
+
 async function addPerson(admin: Page, name: string): Promise<void> {
-  await admin.getByRole('link', { name: 'People' }).click();
+  await admin.getByRole('navigation', { name: 'Menu' }).getByRole('link', { name: 'People' }).click();
+  await admin.getByRole('button', { name: 'Add person' }).click();
   await section(admin, 'Add a person').getByLabel('Name').fill(name);
   await section(admin, 'Add a person').getByRole('button', { name: 'Create' }).click();
   await expect(admin.getByRole('heading', { name, level: 1 })).toBeVisible();
@@ -92,17 +97,19 @@ test('Full house: setup, invite, join, live light, read-only view-as and manifes
   await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
 
   await addPerson(admin, 'Grandma');
-  await admin.getByText('Advanced', { exact: true }).click();
+  await personTab(admin, 'Advanced').click();
   const settings = section(admin, 'Settings (JSON)');
   await settings.getByLabel('Settings (JSON)').fill('{"simpleMode": true}');
   await settings.getByRole('button', { name: 'Save' }).click();
   await expect(settings.getByText('Saved.')).toBeVisible();
+  await personTab(admin, 'Devices').click();
   await section(admin, 'Invite link').getByRole('button', { name: 'Create invite link' }).click();
   const invite = await admin.getByTestId('invite-url').inputValue();
 
   // A name that would run a script if it were rendered as HTML: it must show as plain text.
   const odd = '<img src=x onerror=window.injected=1>';
   await addPerson(admin, odd);
+  await personTab(admin, 'Devices').click();
   await section(admin, 'Invite link').getByRole('button', { name: 'Create invite link' }).click();
   const oddInvite = await admin.getByTestId('invite-url').inputValue();
   // Bob never joins: his window stays dark, also after the admin views the app as him.
@@ -186,9 +193,9 @@ test('Full house: setup, invite, join, live light, read-only view-as and manifes
   await expect(admin.getByRole('heading', { name: 'Bob', level: 1 }).or(confirm)).toBeVisible({ timeout: 30_000 });
   if (await confirm.isVisible()) await confirm.click();
   await expect(admin.getByRole('heading', { name: 'Bob', level: 1 })).toBeVisible();
-  await section(admin, 'View as Bob').getByRole('button', { name: 'View as Bob' }).click();
+  await admin.locator('.person-head').getByRole('button', { name: 'View as Bob' }).click();
   const viewAsTab = adminContext.waitForEvent('page');
-  await section(admin, 'View as Bob').getByRole('link', { name: "Open Bob's app" }).click();
+  await admin.locator('.person-head').getByRole('link', { name: "Open Bob's app" }).click();
   const viewing = await viewAsTab;
   await expect(viewing.locator('[data-hk-view-as]')).toHaveCount(1);
   await expect(viewing.locator('body[data-ready="true"]')).toHaveCount(1);
@@ -196,7 +203,7 @@ test('Full house: setup, invite, join, live light, read-only view-as and manifes
   const bob = await viewing.evaluate(async () => ((await (await fetch('/api/house')).json()) as { people: { name: string; lit: boolean }[] }).people.find((p) => p.name === 'Bob'));
   expect(bob?.lit).toBe(false);
   await viewing.close();
-  await section(admin, 'View as Bob').getByRole('button', { name: 'Stop viewing' }).click();
+  await admin.locator('.person-head').getByRole('button', { name: 'Stop viewing' }).click();
   await expect(admin.getByText('Viewing the app as Bob.')).toHaveCount(0);
 
   await alice.reload();

@@ -34,6 +34,10 @@ function section(page: Page, heading: string): Locator {
   return page.locator('section.panel').filter({ has: page.getByRole('heading', { name: heading, exact: true }) });
 }
 
+function personTab(page: Page, name: string): Locator {
+  return page.getByRole('navigation', { name: /sections$/ }).getByRole('link', { name: new RegExp(`^${name}`) });
+}
+
 test('one app: setup, admin without app picker, invite, join, manifest and per-person adaptation', async ({ browser }) => {
   test.setTimeout(120_000);
   const adminContext = await browser.newContext();
@@ -50,19 +54,22 @@ test('one app: setup, admin without app picker, invite, join, manifest and per-p
   await expect(admin.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
 
   await admin.getByRole('link', { name: 'Roles' }).click();
-  const create = section(admin, 'Create role');
+  await admin.getByRole('link', { name: 'New role' }).click();
+  const create = admin.locator('main form');
   await create.getByLabel('Role name').fill('family');
   await create.getByRole('checkbox', { name: 'notes.read' }).check();
   await create.getByRole('checkbox', { name: 'notes.write' }).check();
   await create.getByRole('button', { name: 'Create role' }).click();
-  await expect(section(admin, 'family')).toBeVisible();
+  await expect(admin.getByRole('heading', { name: 'family', level: 1 })).toBeVisible();
 
-  await admin.getByRole('link', { name: 'People' }).click();
+  await admin.getByRole('navigation', { name: 'Menu' }).getByRole('link', { name: 'People' }).click();
+  await admin.getByRole('button', { name: 'Add person' }).click();
   await section(admin, 'Add a person').getByLabel('Name').fill('Grandma');
   await section(admin, 'Add a person').getByRole('button', { name: 'Create' }).click();
   await expect(admin.getByRole('heading', { name: 'Grandma', level: 1 })).toBeVisible();
 
   // Nothing to choose: no app section or picker; the roles section warns about the app's permissions.
+  await personTab(admin, 'Access').click();
   await expect(section(admin, 'App')).toHaveCount(0);
   await expect(admin.getByRole('combobox')).toHaveCount(0);
   const roles = section(admin, 'Roles');
@@ -72,17 +79,18 @@ test('one app: setup, admin without app picker, invite, join, manifest and per-p
   await expect(roles.getByText('Effective permissions: notes.read, notes.write')).toBeVisible();
   await expect(roles.getByText(/expects permissions/)).toHaveCount(0);
 
-  await admin.getByText('Advanced', { exact: true }).click();
+  await personTab(admin, 'Advanced').click();
   const settings = section(admin, 'Settings (JSON)');
   await settings.getByLabel('Settings (JSON)').fill('{"simpleMode": true}');
   await settings.getByRole('button', { name: 'Save' }).click();
   await expect(settings.getByText('Saved.')).toBeVisible();
 
+  await personTab(admin, 'Devices').click();
   await section(admin, 'Invite link').getByRole('button', { name: 'Create invite link' }).click();
   const invite = await admin.getByTestId('invite-url').inputValue();
 
-  await admin.getByRole('link', { name: 'People' }).click();
-  const cards = admin.locator('ul.cards');
+  await admin.getByRole('navigation', { name: 'Menu' }).getByRole('link', { name: 'People' }).click();
+  const cards = admin.locator('.table');
   await expect(cards.getByText('Grandma')).toBeVisible();
   await expect(cards).not.toContainText('Notes');
   await expect(cards).not.toContainText('No app');

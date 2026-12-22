@@ -397,6 +397,13 @@ describe('people, roles and invites', () => {
     expect(detail.invites.map((i) => i.status)).toEqual(['live', 'used']);
     expect(detail.invites[1]!.sessionUserAgent).toBe('Mozilla/5.0 (iPhone)');
     expect(detail.sessions).toEqual([expect.objectContaining({ createdVia: 'invite', active: true })]);
+    const list = (await (await adminApi(core, admin, 'GET', '/people')).json()) as {
+      people: { id: string; liveInvites: number; lastSeenAt: number | null }[];
+    };
+    expect(list.people.find((p) => p.id === bob.id)).toMatchObject({ liveInvites: 1, lastSeenAt: core.clock.now });
+    await people.createPerson(core.svc, { name: 'Carol' });
+    const again = (await (await adminApi(core, admin, 'GET', '/people')).json()) as typeof list;
+    expect(again.people.find((p) => p.id !== bob.id && p.id !== admin.personId)).toMatchObject({ liveInvites: 0, lastSeenAt: null });
   });
 
   it('disabling a person revokes their sessions and live invites', async () => {

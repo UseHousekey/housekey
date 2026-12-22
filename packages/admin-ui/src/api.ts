@@ -230,6 +230,8 @@ export interface PersonSummary {
   disabledAt: number | null;
   roleIds: string[];
   activeSessions: number;
+  lastSeenAt: number | null;
+  liveInvites: number;
 }
 
 export interface Role {

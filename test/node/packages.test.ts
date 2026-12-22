@@ -39,7 +39,7 @@ const ALLOWED: Record<string, RegExp[]> = {
   testing: [COMPILED],
   create: [COMPILED, /^bin\/create-housekey\.mjs$/],
   build: [COMPILED, /^bin\/housekey-build\.mjs$/, /^seed\.example\.json$/, /^THIRD-PARTY-LICENSES\.txt$/],
-  'admin-ui': [/^dist\/(?:index\.html|manifest\.webmanifest|icon-[\w-]+\.png|assets\/[\w-]+\.(?:js|css))$/, /^THIRD-PARTY-LICENSES\.txt$/],
+  'admin-ui': [/^dist\/(?:index\.html|manifest\.webmanifest|icon-[\w-]+\.png|assets\/[\w-]+\.(?:js|css|woff2))$/, /^THIRD-PARTY-LICENSES\.txt$/],
 };
 const UNWANTED = /(?:^|\/)(?:test|tests|fixtures|node_modules)\/|\.map$|\.test\.|tsconfig|\.env|\.dev\.vars|\.tsbuildinfo$/;
 

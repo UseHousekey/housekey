@@ -99,6 +99,10 @@ export interface AdminPersonSummary {
   disabledAt: number | null;
   roleIds: string[];
   activeSessions: number;
+  /** The newest `lastSeenAt` of the person's active sessions; null without any. */
+  lastSeenAt: number | null;
+  /** Invite links that are neither used, cancelled nor expired. */
+  liveInvites: number;
 }
 
 /**
@@ -243,13 +247,17 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
 
   app.get('/api/admin/people', async (c) => {
     const now = svc.clock();
-    const [people, links, sessions] = await Promise.all([
+    const [people, links, sessions, invites] = await Promise.all([
       listPeople(svc),
       svc.db.orm.select().from(hkPersonRole),
       svc.db.orm
-        .select({ personId: hkSession.personId })
+        .select({ personId: hkSession.personId, lastSeenAt: hkSession.lastSeenAt })
         .from(hkSession)
         .where(and(isNull(hkSession.revokedAt), gt(hkSession.expiresAt, now))),
+      svc.db.orm
+        .select({ personId: hkInvite.personId })
+        .from(hkInvite)
+        .where(and(isNull(hkInvite.usedAt), isNull(hkInvite.revokedAt), gt(hkInvite.expiresAt, now))),
     ]);
     const out: AdminPersonSummary[] = people.map((p) => ({
       id: p.id,
@@ -260,6 +268,8 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
       disabledAt: p.disabledAt,
       roleIds: links.filter((l) => l.personId === p.id).map((l) => l.roleId),
       activeSessions: sessions.filter((s) => s.personId === p.id).length,
+      lastSeenAt: Math.max(...sessions.filter((s) => s.personId === p.id).map((s) => s.lastSeenAt), 0) || null,
+      liveInvites: invites.filter((i) => i.personId === p.id).length,
     }));
     return c.json({ people: out });
   });
