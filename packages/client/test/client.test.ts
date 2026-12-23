@@ -698,7 +698,7 @@ describe('install: adding to the home screen', () => {
     expect(seen).toEqual(['installed']);
   });
 
-  it('showSteps() shows the iPhone steps and the pairing note, in the instance language', async () => {
+  it('showSteps() shows the iPhone steps in the instance language, without a pairing code: iOS copies the sign-in into the installed app', async () => {
     browser(IPHONE);
     const client = await loadClient();
     const done = client.install.showSteps();
@@ -708,7 +708,6 @@ describe('install: adding to the home screen', () => {
       'Tap the Share button (a square with an arrow pointing up), at the bottom or top of the screen. Don’t see it? Tap ⋯ first.',
       'Scroll down and tap "Add to Home Screen".',
       'Keep "Open as Web App" on if you see it, and tap "Add".',
-      'The app on your home screen starts signed out. Open it once and sign it in with a pairing code, which you create here in this browser.',
       'Done',
     ]);
     const card = ((doc.appended[0] as FakeElement).shadow as FakeElement).children[1]!.children[0]!;
@@ -722,7 +721,6 @@ describe('install: adding to the home screen', () => {
       'Tik op de Deel-knop (een vierkantje met een pijl omhoog), onder- of bovenaan het scherm. Zie je hem niet? Tik dan eerst op ⋯.',
       'Scrol omlaag en tik op "Zet op beginscherm".',
       'Laat "Open als webapp" aan staan als je dat ziet, en tik op "Voeg toe".',
-      'De app op je beginscherm is eerst nog niet aangemeld. Open hem één keer en meld hem aan met een koppelcode, die je hier in deze browser maakt.',
       'Klaar',
     ]);
   });
@@ -736,7 +734,6 @@ describe('install: adding to the home screen', () => {
       'Tap the Share button: in Chrome at the right of the address bar, in Firefox and Edge in the menu (☰ or ⋯).',
       'Scroll down and tap "Add to Home Screen".',
       'Keep "Open as Web App" on if you see it, and tap "Add".',
-      'The app on your home screen starts signed out. Open it once and sign it in with a pairing code, which you create here in this browser.',
       'Done',
     ]);
     browser(ANDROID_FIREFOX);
@@ -1068,6 +1065,119 @@ describe('live.subscribe()', () => {
     expect(warn).toHaveBeenCalledTimes(2);
     expect(String(warn.mock.calls[1]![0])).toContain('too many open tabs');
     warn.mockRestore();
+  });
+});
+
+describe('onMeChange()', () => {
+  beforeEach(() => {
+    FakeSocket.all = [];
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('location', { ...location, protocol: 'https:', host: 'home.example' });
+    vi.useFakeTimers();
+  });
+
+  const NO_ROLE = { ...ME, permissions: [] };
+
+  it('keeps a live connection for a page without topics, so a role given meanwhile reaches it without a reload', async () => {
+    const client = await loadClient();
+    fetchMock.mockImplementation(async () => json(200, NO_ROLE));
+    await client.me();
+    const seen: string[][] = [];
+    client.onMeChange((who) => seen.push(who.permissions));
+    expect(FakeSocket.all).toHaveLength(1);
+    const socket = FakeSocket.all[0]!;
+    socket.open();
+    expect(socket.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    // The first open checks again too: a change made between me() and this socket had no reset.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockImplementation(async () => json(200, ME));
+    socket.serverClose(4000, `reconnect ${'c'.repeat(32)}`);
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(FakeSocket.all[1]!.url).toBe(`wss://home.example/api/hk/live?reset=${'c'.repeat(32)}`);
+    FakeSocket.all[1]!.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual([['notes.read']]);
+    expect(client.can('notes.read')).toBe(true);
+    expect(location.reload).not.toHaveBeenCalled();
+  });
+
+  it('tells nothing when me() answers the same, and stops with the last listener', async () => {
+    const client = await loadClient();
+    fetchMock.mockImplementation(async () => json(200, ME));
+    await client.me();
+    const fn = vi.fn();
+    const stop = client.onMeChange(fn);
+    await client.me({ refresh: true });
+    expect(fn).not.toHaveBeenCalled();
+
+    const stopTopic = client.live.subscribe('home.lights');
+    stopTopic();
+    expect(FakeSocket.all[0]!.closedWith).toBeNull();
+    stop();
+    stop();
+    expect(FakeSocket.all[0]!.closedWith).toBe(1000);
+    fetchMock.mockImplementation(async () => json(200, NO_ROLE));
+    await client.me({ refresh: true });
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('reports a role given before the first socket opened, and each of several quick changes at once', async () => {
+    const client = await loadClient();
+    fetchMock.mockImplementation(async () => json(200, NO_ROLE));
+    await client.me();
+    const seen: string[][] = [];
+    client.onMeChange((who) => seen.push(who.permissions));
+    fetchMock.mockImplementation(async () => json(200, ME));
+    FakeSocket.all[0]!.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual([['notes.read']]);
+
+    // Three admin writes within a second: every reconnect is immediate, not after a growing delay.
+    const answers = [NO_ROLE, ME, NO_ROLE];
+    for (const [i, answer] of answers.entries()) {
+      fetchMock.mockImplementation(async () => json(200, answer));
+      FakeSocket.all.at(-1)!.serverClose(4000, `reconnect ${String(i).repeat(32)}`);
+      expect(FakeSocket.all).toHaveLength(i + 2);
+      FakeSocket.all.at(-1)!.open();
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(seen).toEqual([['notes.read'], [], ['notes.read'], []]);
+  });
+
+  it('reloads instead of reporting a change when me() answers for another person, such as view-as started in another tab', async () => {
+    doc.scriptData = { app: 'hello', version: 'v1' };
+    device.local.set('hk.person', ME.person.id);
+    const client = await loadClient();
+    fetchMock.mockImplementation(async () => json(200, ME));
+    await client.me();
+    const fn = vi.fn();
+    client.onMeChange(fn);
+    fetchMock.mockImplementation(async () => json(200, { ...ME, person: { id: 'p2', name: 'Bob' }, viewAs: { adminName: 'Alice' } }));
+    void client.me({ refresh: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(location.reload).toHaveBeenCalledTimes(1);
+    expect(deletedCaches).toEqual(['hk-pages', 'hk-apps']);
+    expect(fn).not.toHaveBeenCalled();
+    expect(client.can('notes.read')).toBe(true);
+  });
+
+  it('keeps the newest answer when two refreshes come back out of order', async () => {
+    const client = await loadClient();
+    fetchMock.mockResolvedValueOnce(json(200, NO_ROLE));
+    await client.me();
+    const seen: string[][] = [];
+    client.onMeChange((who) => seen.push(who.permissions));
+    let answerFirst!: (r: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => (answerFirst = r)));
+    const first = client.me({ refresh: true });
+    fetchMock.mockResolvedValueOnce(json(200, ME));
+    await client.me({ refresh: true });
+    answerFirst(json(200, NO_ROLE));
+    await first;
+    expect(seen).toEqual([['notes.read']]);
+    expect(client.can('notes.read')).toBe(true);
   });
 });
 

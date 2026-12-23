@@ -16,6 +16,14 @@ const stop = live.subscribe('notes.changes', { reset: reload, message: reload, s
 
 `live.subscribe` shares one WebSocket per page, reconnects by itself, and starts every (re)connect with `reset()` followed by the topic's kept values. The status is `'connecting'`, `'live'`, `'offline'` or `'forbidden'`.
 
+`onMeChange(fn)` calls `fn` with the new `me()` when the admin changes this person's roles, permissions, settings or name, within about a second and without a reload, also when the page has no topic yet (it keeps the WebSocket open for that):
+
+```ts
+import { onMeChange } from '@housekey/client';
+
+onMeChange((who) => render(who)); // for example: subscribe to the topics a new role allows
+```
+
 ```ts
 import { push } from '@housekey/client';
 

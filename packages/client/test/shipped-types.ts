@@ -18,6 +18,7 @@ export type Checks = [
   Assert<Equal<typeof Shipped.handleStatus, typeof Real.handleStatus>>,
   Assert<Equal<typeof Shipped.me, typeof Real.me>>,
   Assert<Equal<typeof Shipped.can, typeof Real.can>>,
+  Assert<Equal<typeof Shipped.onMeChange, typeof Real.onMeChange>>,
   Assert<Equal<typeof Shipped.api, typeof Real.api>>,
   Assert<Equal<typeof Shipped.signOut, typeof Real.signOut>>,
   Assert<Equal<typeof Shipped.pairing, typeof Real.pairing>>,

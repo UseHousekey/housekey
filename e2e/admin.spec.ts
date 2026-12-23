@@ -332,15 +332,31 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
     ]);
   }
 
+  // Someone without a role, with the app open: the role the admin gives them shows within seconds, without a reload.
+  const ben = (await adminJson<{ person: { id: string } }>('POST', '/people', { name: 'Ben' })).person.id;
+  await adminJson('PATCH', `/people/${ben}`, { appId: 'hello' });
+  const benInvite = (await adminJson<{ url: string }>('POST', `/people/${ben}/invites`, {})).url;
+  const benPhone = await newPhoneContext(browser);
+  const benPage = await benPhone.newPage();
+  await benPage.goto(benInvite);
+  await benPage.getByRole('button', { name: 'Join' }).click();
+  await expect(benPage.locator('#greeting')).toHaveText('Hello Ben');
+  await expect(benPage.locator('#permissions')).toHaveText('none');
+  await benPage.evaluate(() => ((window as { notReloaded?: boolean }).notReloaded = true));
+  await adminJson('PUT', `/people/${ben}/roles`, { roleIds: [familyId] });
+  await expect(benPage.locator('#permissions')).toHaveText('notes.read notes.write', { timeout: 5_000 });
+  expect(await benPage.evaluate(() => (window as { notReloaded?: boolean }).notReloaded)).toBe(true);
+  await benPhone.close();
+
   await section(admin, 'Devices').getByRole('button', { name: 'Sign out all devices' }).click();
   await expect(section(admin, 'Devices').getByText('No signed-in devices.')).toBeVisible();
 
-  // The open app finds out on its next request and shows the framework's no-access screen.
-  await grandma.evaluate(async () => {
-    const client = (await import('/_hk/client.js' as string)) as { me(opts: { refresh: boolean }): Promise<unknown> };
-    await client.me({ refresh: true }).catch(() => undefined);
-  });
+  // The open app finds out by itself: its live connection is refused, it asks /api/me again and shows
+  // the framework's no-access screen.
   await expect(grandma.locator('[data-hk-no-access]')).toHaveCount(1);
+  // Until the clearing is done the service worker can still answer the reload with the cached app
+  // page, whose boot script then sends the page on to / while the reload waits for it.
+  await expect.poll(() => grandma.evaluate(async () => (await caches.keys()).includes('hk-pages'))).toBe(false);
   await grandma.reload();
   await expect(grandma.getByRole('heading', { name: 'Welcome' })).toBeVisible();
   const me = await grandma.evaluate(async () => (await fetch('/api/me')).status);

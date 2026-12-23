@@ -45,6 +45,8 @@ export declare function clearAppCaches(): Promise<void>;
 export declare function handleStatus(status: number, body?: { error?: unknown } | null): Promise<void>;
 export declare function me(opts?: { refresh?: boolean }): Promise<Me>;
 export declare function can(permission: string): boolean;
+/** Calls `fn` when `me()` answers differently for the same person; keeps the live connection open meanwhile. Returns a function that stops it. */
+export declare function onMeChange(fn: (value: Me) => void): () => void;
 /**
  * Calls `/api/<module><path>`. `path` is `""` or starts with `/` and may carry a query string
  * (`api('notes', '/?limit=20')`); encode parameters with `encodeURIComponent`. Rejects with a

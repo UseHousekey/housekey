@@ -21,6 +21,10 @@ let mePromise: Promise<Me> | null = null;
 let meValue: Me | null = null;
 /** The person this page was opened for; a different person later means the page is stale. */
 let pagePersonId: string | null = null;
+const meListeners = new Set<(value: Me) => void>();
+/** Order of the `/api/me` requests sent and of the newest one applied, so a late older answer is ignored. */
+let meSent = 0;
+let meApplied = 0;
 
 export async function clearAppCaches(): Promise<void> {
   if (typeof caches === 'undefined') return;
@@ -175,16 +179,38 @@ async function clearForAnotherPerson(personId: string): Promise<boolean> {
 
 /**
  * Who is signed in. Cached per page; `{ refresh: true }` fetches again. When it answers for another
- * person than the one whose data the device holds, it clears that data first and reloads the page.
+ * person than the one whose data the device holds, it clears that data first and reloads the page;
+ * when it answers for another person than the one the page was opened for (such as view-as started
+ * in another tab), it clears the app caches and reloads.
  */
 export function me(opts: { refresh?: boolean } = {}): Promise<Me> {
   if (!mePromise || opts.refresh) {
+    const order = ++meSent;
     const pending = request<Me>('/api/me').then(
       async (value) => {
         // During view-as the device stays the admin's, whoever is shown.
         if (!value.viewAs && (await clearForAnotherPerson(value.person.id))) return new Promise<Me>(() => {});
+        if (order < meApplied) return meValue ?? value;
+        // Another person behind the session (view-as started or ended in another tab, or another
+        // sign-in): the page was built for someone else, so it starts again rather than carry on.
+        if (pagePersonId !== null && value.person.id !== pagePersonId && servedByHousekey()) {
+          await clearAppCaches();
+          location.reload();
+          return new Promise<Me>(() => {});
+        }
+        meApplied = order;
+        const before = meValue;
         meValue = value;
         pagePersonId ??= value.person.id;
+        if (before && before.person.id === value.person.id && JSON.stringify(before) !== JSON.stringify(value)) {
+          for (const fn of [...meListeners]) {
+            try {
+              fn(value);
+            } catch (err) {
+              console.error('housekey: an onMeChange listener failed', err);
+            }
+          }
+        }
         return value;
       },
       (err: unknown) => {
@@ -195,6 +221,23 @@ export function me(opts: { refresh?: boolean } = {}): Promise<Me> {
     mePromise = pending;
   }
   return mePromise;
+}
+
+/**
+ * Calls `fn` with the new answer whenever `me()` answers differently than before for the same person:
+ * a role, a permission, a setting, the name or the app changed. Another person is never reported:
+ * the page reloads then (see `me()`). While a listener is registered, the
+ * page keeps its live connection open even without a topic, so the admin's change reaches it within
+ * about a second (the page fetches `/api/me` again after the server reconnects it), also for a person
+ * who had no permissions yet. Returns a function that stops it.
+ */
+export function onMeChange(fn: (value: Me) => void): () => void {
+  const own = (value: Me) => fn(value);
+  meListeners.add(own);
+  if (typeof WebSocket !== 'undefined') liveConnect();
+  return () => {
+    if (meListeners.delete(own)) liveRelease();
+  };
 }
 
 /** Whether the signed-in person has a permission. Throws `not_ready` (status 0) until `me()` has resolved. */
@@ -408,8 +451,7 @@ export const install = {
   },
   /**
    * Shows how to add the app to the home screen in a framework dialog, in the instance language:
-   * on iPhone and iPad the Share menu's steps, and that the installed app signs in once with a
-   * pairing code from this browser. Resolves when the person closes it, or when another
+   * on iPhone and iPad the Share menu's steps. Resolves when the person closes it, or when another
    * `showSteps()` call replaces it.
    */
   showSteps(): Promise<void> {
@@ -439,11 +481,6 @@ export const install = {
           list.append(item);
         }
         card.append(heading, list);
-        if (steps === 'ios-safari' || steps === 'ios-other') {
-          const pairingNote = document.createElement('p');
-          pairingNote.textContent = text('install.iosPairing');
-          card.append(pairingNote);
-        }
         const button = document.createElement('button');
         button.textContent = text('install.close');
         button.addEventListener('click', () => {
@@ -540,6 +577,8 @@ const liveTopics = new Map<string, LiveTopicState>();
 let liveSocket: WebSocket | null = null;
 let liveOpen = false;
 let liveOpenedAt = 0;
+/** Whether a socket of this page opened before, so the next one is a reconnect. */
+let liveWasOpen = false;
 /** Whether the current socket received a frame, which a socket the server refuses never does. */
 let liveHeard = false;
 /** The token of the latest reset this page was sent away with; the next upgrade carries it. */
@@ -615,9 +654,25 @@ function liveAwaitPong(socket: WebSocket, ms: number): void {
   }, ms);
 }
 
+/** A socket is kept while the page has a topic or someone listens for changes of `me()`. */
+function liveWanted(): boolean {
+  return liveTopics.size > 0 || meListeners.size > 0;
+}
+
+function liveRelease(): void {
+  if (liveWanted()) return;
+  liveClearTimers();
+  const socket = liveSocket;
+  liveSocket = null;
+  liveOpen = false;
+  liveAttempts = 0;
+  liveRefused = 0;
+  socket?.close(1000);
+}
+
 function liveConnect(): void {
   liveClearTimers();
-  if (liveTopics.size === 0 || liveSocket) return;
+  if (!liveWanted() || liveSocket) return;
   for (const state of liveTopics.values()) if (state.status !== 'forbidden') liveSetStatus(state, 'connecting');
   const url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${LIVE_URL}${liveResetToken ? `?reset=${liveResetToken}` : ''}`;
   let socket: WebSocket;
@@ -630,11 +685,17 @@ function liveConnect(): void {
   liveSocket = socket;
   liveOpen = false;
   liveHeard = false;
+  // A change made after me() answered but before this socket's check is reported by no reset.
+  const meBefore = meValue !== null;
   socket.addEventListener('open', () => {
     if (liveSocket !== socket) return;
     liveOpen = true;
     liveOpenedAt = Date.now();
     liveRefused = 0;
+    // A reconnect may follow an access change (the server closes every socket after an admin write)
+    // or a time offline, in which the person's roles may have changed.
+    if ((liveWasOpen || meBefore) && meListeners.size > 0) void me({ refresh: true }).catch(() => {});
+    liveWasOpen = true;
     const topics = [...liveTopics.keys()];
     if (topics.length > 0) socket.send(JSON.stringify({ subscribe: topics }));
     livePing = setInterval(() => {
@@ -680,7 +741,7 @@ function liveConnect(): void {
   if (!liveVisibility && typeof document !== 'undefined') {
     liveVisibility = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'visible' || liveTopics.size === 0) return;
+      if (document.visibilityState !== 'visible' || !liveWanted()) return;
       if (liveSocket) {
         if (liveOpen) {
           liveSend('ping');
@@ -705,12 +766,14 @@ function liveClosed(socket: WebSocket, code: number, reason = ''): void {
   liveOpen = false;
   liveClearTimers();
   for (const state of liveTopics.values()) if (state.status !== 'forbidden') liveSetStatus(state, 'offline');
-  if (liveTopics.size === 0) return;
+  if (!liveWanted()) return;
   if (stable) liveAttempts = 0;
   // Only a connection that worked for a while, or one the server let in and then reset for an access
   // change, reconnects at once, so a server that keeps closing fresh sockets gets the backoff. The
-  // reset's token lets the next upgrade in, even within the server's margin after the reset.
-  if (code === LIVE_RECONNECT && (stable || (token !== undefined && liveHeard))) {
+  // reset's token lets the next upgrade in, even within the server's margin after the reset. A
+  // socket without topics is never sent a frame, so for it having opened is what counts; a refusal
+  // also carries the latest token, which lets the next upgrade in, so this can't loop either.
+  if (code === LIVE_RECONNECT && (stable || (token !== undefined && (liveHeard || (opened && liveTopics.size === 0))))) {
     liveConnect();
     return;
   }
@@ -735,9 +798,10 @@ function liveScheduleRetry(slow: boolean): void {
 export const live = {
   /**
    * Subscribes to a module's live topic. The page shares one WebSocket for all subscriptions,
-   * opened on the first and closed after the last `stop()`; it reconnects by itself, at once when
-   * the page becomes visible again. After every (re)connect the topic starts with `reset()`, then
-   * every kept value as `message(data, key)`. Returns `stop()`, which may be called more than once.
+   * opened on the first and closed after the last `stop()` (kept while an `onMeChange()` listener
+   * is registered); it reconnects by itself, at once when the page becomes visible again. After
+   * every (re)connect the topic starts with `reset()`, then every kept value as `message(data, key)`.
+   * Returns `stop()`, which may be called more than once.
    */
   subscribe(topic: string, handlers: LiveHandlers = {}): () => void {
     if (typeof topic !== 'string' || topic === '') throw new TypeError('topic must be a non-empty string');
@@ -769,14 +833,7 @@ export const live = {
       if (current.handlers.size > 0 || liveTopics.get(topic) !== current) return;
       liveTopics.delete(topic);
       liveQueue('unsubscribe', topic);
-      if (liveTopics.size > 0) return;
-      liveClearTimers();
-      const socket = liveSocket;
-      liveSocket = null;
-      liveOpen = false;
-      liveAttempts = 0;
-      liveRefused = 0;
-      socket?.close(1000);
+      liveRelease();
     };
   },
 };

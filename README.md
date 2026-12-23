@@ -16,7 +16,7 @@ Housekey is an open-source framework that puts your web app on the phones of the
 
 - **One app, fitted to each person.** Opening `https://your-domain/` shows your app, and the app shapes itself to who is signed in: Grandma gets large text and only the buttons she needs, Bob also sees the shopping list he may edit. Need more than that? An instance can also serve [several apps](docs/app-contract.md#several-apps-advanced), with the admin choosing who gets which.
 - **No passwords for the people you invite.** The admin sends a single-use invite link. Opening it and tapping **Join** signs the device in for 400 days (renewed while in use).
-- **Installable.** The app has its own web app manifest, icon and theme colour, so it installs as a proper home-screen app. On iPhone, a short pairing code moves the sign-in from Safari into the installed app.
+- **Installable.** The app has its own web app manifest, icon and theme colour, so it installs as a proper home-screen app. On iPhone, Safari takes the sign-in along into the installed app; where it doesn't (older iOS, or an app added before joining), a short pairing code signs it in.
 - **Roles and permissions, checked on the server.** The admin defines roles as bundles of permissions and can allow or deny single permissions per person. Housekey checks them before a module's code runs, so a hidden button is never the only protection.
 - **You stay in control.** The admin can view the app as another person (read-only) to check what they see, sign out a single device, and disable or delete a person. Deleting someone removes their devices, invites and the data modules keep for them.
 - **Live updates and notifications.** Modules can send push notifications to the people with a given permission, also to the app on an iPhone's home screen, and a change reaches every open app at once, without a reload. See [Live updates](docs/module-contract.md#live-updates) and [Notifications](docs/module-contract.md#notifications).
@@ -42,7 +42,7 @@ Housekey is an open-source framework that puts your web app on the phones of the
 
 ![The admin section on a computer: Grandma's page with her name and status, the tabs Overview, Devices, Access and Advanced, and on Devices a fresh invite link to copy](docs/images/admin-person-desktop.webp)
 
-**Joining.** The person opens the link on their phone and taps **Join**. On an iPhone, the app on the home screen is signed in once with a pairing code.
+**Joining.** The person opens the link on their phone and taps **Join**. On an iPhone, the app added to the home screen after joining opens signed in; one that starts signed out asks for a pairing code.
 
 <p>
 <img src="docs/images/join-phone.webp" width="240" alt="The join page on a phone: the Full house icon and name, a picture of the house, &quot;Your window is ready, Grandma. Join, and your light comes on.&quot;, a short explanation and a Join button">

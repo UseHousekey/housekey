@@ -99,6 +99,14 @@ describe('the upgrade', () => {
     const alice = await joinAs(core, 'Alice');
     await core.svc.db.orm.update(hkSession).set({ revokedAt: core.clock.now }).where(eq(hkSession.personId, alice.personId));
     await expect(core.live.connect(alice)).rejects.toMatchObject({ status: 401 });
+    // The cookie stays for the /api/me the page sends next, which then says it was revoked and removes it.
+    const res = await core.request('/api/hk/live', { headers: { ...UPGRADE, ...cookieHeader(alice.token), Origin: ORIGIN } });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: 'revoked' });
+    expect(res.headers.get('Set-Cookie')).toBeNull();
+    const meRes = await core.request('/api/me', { headers: cookieHeader(alice.token) });
+    expect(await meRes.json()).toEqual({ error: 'revoked' });
+    expect(meRes.headers.get('Set-Cookie')).toMatch(/Max-Age=0/);
   });
 
   it('answers 503 live_unavailable where the platform has no live updates, and publish does nothing', async () => {

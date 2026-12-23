@@ -175,7 +175,8 @@ export type PairingPlatform = 'ios' | 'ipados';
 
 /**
  * Which visitors get the pairing form in an installed app, from the User-Agent. On iPhone and iPad a
- * home-screen app has its own cookie jar, so it starts signed out even when Safari is signed in; on
+ * home-screen app has its own cookie jar: current iOS copies Safari's into it when it is added, but
+ * an app added before joining, or on an older iOS, starts signed out even when Safari is signed in; on
  * Android and desktops the installed app shares the browser's sign-in, so a code could never help.
  * iPadOS Safari poses as a Mac, so for `'ipados'` the page shows the form only with a touch screen.
  */

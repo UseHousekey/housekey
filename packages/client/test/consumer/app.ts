@@ -1,4 +1,4 @@
-import { api, can, HousekeyError, live, me, onAppChange, pairing, type LiveStatus, type MeResponse } from '/_hk/client.js';
+import { api, can, HousekeyError, live, me, onAppChange, onMeChange, pairing, type LiveStatus, type MeResponse } from '/_hk/client.js';
 
 interface Note {
   id: string;
@@ -6,6 +6,8 @@ interface Note {
 }
 
 onAppChange();
+const stopWatching = onMeChange((changed: MeResponse) => console.log(changed.permissions));
+stopWatching();
 const who: MeResponse = await me();
 if (can('notes.write') && !who.viewAs) {
   const { notes } = await api<{ notes: Note[] }>('notes', '/?limit=20');

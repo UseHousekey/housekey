@@ -291,8 +291,9 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
         const checkedAt = svc.clock();
         const result = await lookupSession(svc, token);
         if (result.status !== 'active') {
-          // The cookie is HttpOnly, so only the server can remove a dead one.
-          c.set('renewCookie', clearSessionCookie());
+          // The cookie is HttpOnly, so only the server can remove a dead one. Not on a refused live
+          // upgrade: the page asks /api/me next, which must still answer revoked, so the page shows why.
+          if (c.req.path !== LIVE_PATH) c.set('renewCookie', clearSessionCookie());
           return result;
         }
         // A WebSocket handshake can't carry the renewed cookie, so it leaves the renewal to the next request.

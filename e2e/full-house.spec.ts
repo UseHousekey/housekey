@@ -468,3 +468,17 @@ test('on a phone, a device revoked while the app is in the background ends on th
   await expectWelcomePage(plain.page);
   await plain.page.context().close();
 });
+
+test('on a phone, a role given while the menu is open shows the question form there without a reload', { tag: '@instance' }, async ({ browser }) => {
+  const { page, personId } = await joinOnPhone(browser, 'Gwen');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  const ask = page.locator('#sheet').getByLabel('Ask today’s question');
+  await expect(page.locator('#sheet').getByRole('heading', { name: 'Everyone' })).toBeVisible();
+  await expect(ask).toHaveCount(0);
+  await page.evaluate(() => ((window as { notReloaded?: boolean }).notReloaded = true));
+  const { role } = await adminJson<{ role: { id: string } }>('POST', '/roles', { name: 'Askers', permissions: ['house.ask'] });
+  await adminJson('PUT', `/people/${personId}/roles`, { roleIds: [role.id] });
+  await expect(ask).toBeVisible({ timeout: 5_000 });
+  expect(await page.evaluate(() => (window as { notReloaded?: boolean }).notReloaded)).toBe(true);
+  await page.context().close();
+});
