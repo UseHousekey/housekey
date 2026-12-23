@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs';
 import type { ChildProcess } from 'node:child_process';
-import { devices, expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test';
 import { freePort, INSTANCE, ONE_APP_PERSIST_DIR, querySql, startServer, stopProcessTree, waitForServer } from './server';
 
 // The starter's own app, Full house, on an owner's instance from an empty database. This repository
@@ -11,6 +11,8 @@ test.describe.configure({ mode: 'serial' });
 
 let server: ChildProcess | null = null;
 let baseUrl = '';
+/** The admin page of the first test, signed in with a passkey; the tests after it use its admin API. */
+let owner: Page | null = null;
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
@@ -21,7 +23,8 @@ test.beforeAll(async () => {
   await waitForServer(baseUrl);
 });
 
-test.afterAll(() => {
+test.afterAll(async () => {
+  await owner?.context().close();
   if (server) stopProcessTree(server);
 });
 
@@ -240,7 +243,7 @@ test('Full house: setup, invite, join, live light, read-only view-as and manifes
   await expect(invitation(grandma)).toHaveCount(0);
 
   await phone.close();
-  await adminContext.close();
+  owner = admin;
 });
 
 test("a visitor's welcome page shows Full house and its welcome text", { tag: '@instance' }, async ({ browser }) => {
@@ -252,4 +255,216 @@ test("a visitor's welcome page shows Full house and its welcome text", { tag: '@
   await expect(page.locator('.hk-app')).toHaveText('Full house');
   await expect(page.getByText('Someone lives here. To come in, open the invite link you received.')).toBeVisible();
   await context.close();
+});
+
+/** Calls the admin API from the first test's admin page, with its step-up. */
+function adminJson<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (!owner) throw new Error('the first test did not finish setup');
+  return owner.evaluate(
+    async ([m, p, b]) => {
+      const headers = {
+        'X-HK-Stepup': sessionStorage.getItem('hk.stepup')!,
+        'X-HK-Admin-Page': document.querySelector('meta[name="hk-admin-page"]')!.getAttribute('content')!,
+        'Content-Type': 'application/json',
+      };
+      const res = await fetch(`/api/admin${p}`, { method: m, headers, body: b === undefined ? undefined : JSON.stringify(b) });
+      if (!res.ok) throw new Error(`${m} ${p}: ${res.status}`);
+      return (await res.json()) as unknown;
+    },
+    [method, path, body] as const,
+  ) as Promise<T>;
+}
+
+type Phone = { page: Page; personId: string };
+
+/**
+ * A new person who joined on an Android phone, with Full house's 3D view drawing and the service
+ * worker controlling the page. `background(true)` hides the page the way a phone does when another
+ * app comes to the front (Playwright's pages never become hidden by themselves). `draws` counts the
+ * draw calls of the 3D view; `offscreen` counts binds of a framebuffer other than the screen, which in
+ * Full house is only its shadow pass (drawn when the house or the light changes, not every frame).
+ */
+async function joinOnPhone(browser: Browser, name: string): Promise<Phone> {
+  const { person } = await adminJson<{ person: { id: string } }>('POST', '/people', { name });
+  const { url } = await adminJson<{ url: string }>('POST', `/people/${person.id}/invites`, {});
+  const context = await browser.newContext({ ...devices['Pixel 7'] });
+  await context.addInitScript(() => {
+    let hidden = false;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    const page = window as { background?: (on: boolean) => void; draws?: number; offscreen?: number };
+    page.background = (on) => {
+      hidden = on;
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    page.draws = 0;
+    page.offscreen = 0;
+    const gl = WebGL2RenderingContext.prototype;
+    const { bindFramebuffer, drawArrays, drawElements } = gl;
+    gl.drawArrays = function (...args) {
+      page.draws!++;
+      return drawArrays.apply(this, args);
+    };
+    gl.drawElements = function (...args) {
+      page.draws!++;
+      return drawElements.apply(this, args);
+    };
+    gl.bindFramebuffer = function (target, framebuffer) {
+      if (framebuffer) page.offscreen!++;
+      return bindFramebuffer.call(this, target, framebuffer);
+    };
+  });
+  const page = await context.newPage();
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Join' }).click();
+  await expect(page.locator('body[data-ready="true"]')).toHaveCount(1);
+  await page.waitForFunction(async () => (await navigator.serviceWorker.ready).active?.state === 'activated' && navigator.serviceWorker.controller !== null);
+  await expect(page.locator('body.ready'), 'the 3D view needs WebGL in the test browser').toHaveCount(1, { timeout: 15_000 });
+  await expect(page.locator('body.flat')).toHaveCount(0);
+  return { page, personId: person.id };
+}
+
+const background = (page: Page, on: boolean) => page.evaluate((value) => (window as { background?: (on: boolean) => void }).background!(value), on);
+const counts = (page: Page) => page.evaluate(() => ({ draws: (window as { draws?: number }).draws ?? 0, offscreen: (window as { offscreen?: number }).offscreen ?? 0 }));
+
+/**
+ * Checks that the house is drawn again, shadows included, after `before`. Draw calls alone would also
+ * come from the redraw that the panel's resize causes; a new shadow pass comes only from the restore.
+ */
+async function expectRedrawn(page: Page, before: { draws: number; offscreen: number }): Promise<void> {
+  await expect.poll(async () => {
+    const now = await counts(page);
+    return now.draws > before.draws && now.offscreen > before.offscreen;
+  }).toBe(true);
+}
+
+/** Takes the 3D view's context away, as a phone does after a long background or under memory pressure. */
+async function loseContext(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const gl = document.querySelector<HTMLCanvasElement>('#scene')!.getContext('webgl2')!;
+    const lose = gl.getExtension('WEBGL_lose_context')!;
+    (window as { lose?: WEBGL_lose_context }).lose = lose;
+    lose.loseContext();
+  });
+  await expect(page.locator('body.flat')).toHaveCount(1);
+}
+
+const restoreContext = (page: Page) => page.evaluate(() => (window as { lose?: WEBGL_lose_context }).lose!.restoreContext());
+
+/** Marks the document, so a reload (which would start again from an empty sky) shows. */
+const markDocument = (page: Page) => page.evaluate(() => ((window as { sameDocument?: boolean }).sameDocument = true));
+const sameDocument = (page: Page) => page.evaluate(() => (window as { sameDocument?: boolean }).sameDocument === true);
+
+/**
+ * Holds every `/api/me` of the context. `release()` lets the held ones and every later one through;
+ * `drop()` fails the held ones, as a dead connection does, and lets later ones through. None is left hanging.
+ */
+async function holdMe(context: BrowserContext): Promise<{ release: () => Promise<void>; drop: () => Promise<void> }> {
+  let hold = true;
+  const held: Route[] = [];
+  await context.route('**/api/me', (route) => (hold ? void held.push(route) : route.continue()));
+  return {
+    release: async () => {
+      hold = false;
+      for (const route of held.splice(0)) await route.continue();
+    },
+    drop: async () => {
+      hold = false;
+      for (const route of held.splice(0)) await route.abort('connectionreset');
+    },
+  };
+}
+
+test('on a phone, a lost 3D view shows the list and comes back without a reload, and a server that stays silent is said so', { tag: '@instance' }, async ({ browser }) => {
+  test.setTimeout(120_000);
+  const { page } = await joinOnPhone(browser, 'Carol');
+  await markDocument(page);
+
+  await background(page, true);
+  await loseContext(page);
+  await background(page, false);
+  await expect(houseWindow(page, 'You, light on')).toBeVisible();
+  await expect(page.locator('#panel h2')).toBeVisible();
+
+  let before = await counts(page);
+  await restoreContext(page);
+  await expect(page.locator('body.flat')).toHaveCount(0);
+  await expectRedrawn(page, before);
+
+  // Given back while still in the background: drawn again once the page is shown.
+  await background(page, true);
+  await loseContext(page);
+  await restoreContext(page);
+  await expect(page.locator('body.flat')).toHaveCount(0);
+  before = await counts(page);
+  await background(page, false);
+  await expectRedrawn(page, before);
+  expect(await sameDocument(page)).toBe(true);
+
+  // A phone that just woke up may get no answer for a long while: the page says so instead of showing only the sky.
+  const unreachable = page.getByText('The house can’t be reached. Check your connection.');
+  let me = await holdMe(page.context());
+  await page.reload();
+  await expect(unreachable).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  // An answer that comes after all still opens the house.
+  await me.release();
+  await expect(page.locator('body[data-ready="true"]')).toHaveCount(1);
+  await expect(houseWindow(page, 'You, light on')).toHaveCount(1);
+  await expect(unreachable).toHaveCount(0);
+  await page.context().unrouteAll();
+
+  // Or the request fails after all, and the person tries again once the connection is back.
+  me = await holdMe(page.context());
+  await page.reload();
+  await expect(unreachable).toBeVisible({ timeout: 15_000 });
+  await me.drop();
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('body[data-ready="true"]')).toHaveCount(1);
+  await expect(houseWindow(page, 'You, light on')).toHaveCount(1);
+  await page.context().unrouteAll();
+  await page.context().close();
+});
+
+/**
+ * Where a revoked device ends: the first refused request shows the no-access screen, and the live
+ * connection's next attempt, refused as signed out, then goes on to the welcome page.
+ */
+async function expectWelcomePage(page: Page): Promise<void> {
+  await expect(page).toHaveURL(`${baseUrl}/`, { timeout: 15_000 });
+  await expect(page.getByText('Someone lives here. To come in, open the invite link you received.')).toBeVisible();
+}
+
+test('on a phone, a device revoked while the app is in the background ends on the welcome page', { tag: '@instance' }, async ({ browser }) => {
+  test.setTimeout(150_000);
+  const revoke = (personId: string) => adminJson('POST', `/people/${personId}/sessions/revoke`, {});
+  // The revoke closes the live connection at once, which can send the page on while it is still in
+  // the background; the next steps then have no document left to act on.
+  const unlessGone = (step: Promise<unknown>) => step.catch(() => {});
+
+  // The 3D context lost in the background and given back after the revoke.
+  const restored = await joinOnPhone(browser, 'Dave');
+  await background(restored.page, true);
+  await loseContext(restored.page);
+  await revoke(restored.personId);
+  await unlessGone(restoreContext(restored.page));
+  await unlessGone(background(restored.page, false));
+  await expectWelcomePage(restored.page);
+  await restored.page.context().close();
+
+  // Lost in the background and never given back, as Chrome on Android may do.
+  const lost = await joinOnPhone(browser, 'Frank');
+  await background(lost.page, true);
+  await loseContext(lost.page);
+  await revoke(lost.personId);
+  await unlessGone(background(lost.page, false));
+  await expectWelcomePage(lost.page);
+  await lost.page.context().close();
+
+  const plain = await joinOnPhone(browser, 'Erin');
+  await background(plain.page, true);
+  await revoke(plain.personId);
+  await unlessGone(background(plain.page, false));
+  await expectWelcomePage(plain.page);
+  await plain.page.context().close();
 });
