@@ -74,6 +74,8 @@ test('a dead session: the welcome page clears what the app left, and a new join 
 
   // What a revoked or replaced session looks like to the server: a token it doesn't know.
   const session = (await context.cookies()).find((c) => c.name === SESSION_COOKIE)!;
+  // Leave the app first: its live connection would otherwise see the dead session and navigate by itself.
+  await page.goto('about:blank');
   await context.addCookies([{ ...session, value: 'Z'.repeat(43) }]);
   await page.goto(`${baseUrl()}/`);
   await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible();
