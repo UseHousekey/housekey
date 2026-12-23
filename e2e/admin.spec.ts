@@ -354,6 +354,11 @@ test('fresh install: setup, admin, invite, join, view-as, revoke and delete', as
   // The open app finds out by itself: its live connection is refused, it asks /api/me again and shows
   // the framework's no-access screen.
   await expect(grandma.locator('[data-hk-no-access]')).toHaveCount(1);
+  // It stays there: the live connection's retries, which now go without a cookie, must not send it on to /.
+  const revokedUrl = grandma.url();
+  await grandma.waitForTimeout(2_500);
+  await expect(grandma.locator('[data-hk-no-access]')).toHaveCount(1);
+  expect(grandma.url()).toBe(revokedUrl);
   // Until the clearing is done the service worker can still answer the reload with the cached app
   // page, whose boot script then sends the page on to / while the reload waits for it.
   await expect.poll(() => grandma.evaluate(async () => (await caches.keys()).includes('hk-pages'))).toBe(false);

@@ -25,6 +25,12 @@ const meListeners = new Set<(value: Me) => void>();
 /** Order of the `/api/me` requests sent and of the newest one applied, so a late older answer is ignored. */
 let meSent = 0;
 let meApplied = 0;
+/**
+ * Set once the server answered `revoked`: the page keeps showing the no-access screen. The answer
+ * also removed the cookie, so a later request would say `unauthenticated` and send the page on to
+ * `/`, losing the reason; the live connection therefore stops retrying.
+ */
+let sessionRevoked = false;
 
 export async function clearAppCaches(): Promise<void> {
   if (typeof caches === 'undefined') return;
@@ -101,17 +107,20 @@ function showNoAccess(): void {
  * doesn't use `api()` (for example a Blazor `HttpClient` handler). On 401 `revoked` it shows the
  * no-access screen and clears what apps stored on the device (Cache Storage, `localStorage`,
  * `sessionStorage`, IndexedDB); on 401 `unauthenticated` it clears the same and goes to `/` (only on
- * pages served by Housekey, so a dev server neither loses its data nor reloads forever). It waits
- * at most a few seconds for the clearing. `body` is the parsed error body.
+ * pages served by Housekey, so a dev server neither loses its data nor reloads forever), except
+ * after a `revoked`, whose screen stays. It waits at most a few seconds for the clearing. `body` is
+ * the parsed error body.
  */
 export async function handleStatus(status: number, body?: { error?: unknown } | null): Promise<void> {
   if (status !== 401) return;
   if (body?.error === 'revoked') {
     meValue = null;
     mePromise = null;
+    sessionRevoked = true;
+    liveStop();
     showNoAccess();
     await clearDeviceData();
-  } else if (body?.error === 'unauthenticated' && servedByHousekey()) {
+  } else if (body?.error === 'unauthenticated' && !sessionRevoked && servedByHousekey()) {
     meValue = null;
     mePromise = null;
     await clearDeviceData();
@@ -659,6 +668,15 @@ function liveWanted(): boolean {
   return liveTopics.size > 0 || meListeners.size > 0;
 }
 
+function liveStop(): void {
+  liveClearTimers();
+  const socket = liveSocket;
+  liveSocket = null;
+  liveOpen = false;
+  for (const state of liveTopics.values()) if (state.status !== 'forbidden') liveSetStatus(state, 'offline');
+  socket?.close(1000);
+}
+
 function liveRelease(): void {
   if (liveWanted()) return;
   liveClearTimers();
@@ -672,7 +690,7 @@ function liveRelease(): void {
 
 function liveConnect(): void {
   liveClearTimers();
-  if (!liveWanted() || liveSocket) return;
+  if (sessionRevoked || !liveWanted() || liveSocket) return;
   for (const state of liveTopics.values()) if (state.status !== 'forbidden') liveSetStatus(state, 'connecting');
   const url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${LIVE_URL}${liveResetToken ? `?reset=${liveResetToken}` : ''}`;
   let socket: WebSocket;
@@ -823,7 +841,7 @@ export const live = {
         console.error('housekey: a live handler failed', err);
       }
     }
-    if (liveSocket) own.status?.(current.status);
+    if (liveSocket || sessionRevoked) own.status?.(current.status);
     else liveConnect();
     let stopped = false;
     return () => {

@@ -1103,6 +1103,32 @@ describe('onMeChange()', () => {
     expect(location.reload).not.toHaveBeenCalled();
   });
 
+  it('stays on the no-access screen after a revoke: no more live retries, and a later unauthenticated leaves the page alone', async () => {
+    const client = await loadClient();
+    fetchMock.mockImplementation(async () => json(200, ME));
+    await client.me();
+    client.onMeChange(() => {});
+    FakeSocket.all[0]!.open();
+    await vi.advanceTimersByTimeAsync(0);
+    fetchMock.mockImplementation(async () => json(401, { error: 'revoked' }));
+    FakeSocket.all[0]!.serverClose(4000, `reconnect ${'d'.repeat(32)}`);
+    expect(FakeSocket.all).toHaveLength(2);
+    // The upgrade is refused: the browser reports only a close, and me() finds out why.
+    FakeSocket.all[1]!.serverClose(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(doc.appended).toHaveLength(1);
+
+    // The revoked answer removed the cookie, so anything asked from now on would say unauthenticated.
+    fetchMock.mockImplementation(async () => json(401, { error: 'unauthenticated' }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    client.live.subscribe('home.lights');
+    client.onMeChange(() => {});
+    expect(FakeSocket.all).toHaveLength(2);
+    await expect(client.me({ refresh: true })).rejects.toMatchObject({ code: 'unauthenticated' });
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(doc.appended).toHaveLength(1);
+  });
+
   it('tells nothing when me() answers the same, and stops with the last listener', async () => {
     const client = await loadClient();
     fetchMock.mockImplementation(async () => json(200, ME));

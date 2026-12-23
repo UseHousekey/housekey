@@ -427,29 +427,34 @@ test('on a phone, a lost 3D view shows the list and comes back without a reload,
 });
 
 /**
- * Where a revoked device ends: the first refused request shows the no-access screen, and the live
- * connection's next attempt, refused as signed out, then goes on to the welcome page.
+ * Where a revoked device ends: the first refused request shows the no-access screen, which stays
+ * (the live connection's later attempts, refused as signed out, don't send it on), and the next
+ * load is the welcome page.
  */
-async function expectWelcomePage(page: Page): Promise<void> {
-  await expect(page).toHaveURL(`${baseUrl}/`, { timeout: 15_000 });
+async function expectNoAccessThenWelcome(page: Page): Promise<void> {
+  const noAccess = page.locator('[data-hk-no-access]');
+  await expect(noAccess).toHaveCount(1, { timeout: 15_000 });
+  await page.waitForTimeout(2_500);
+  await expect(noAccess).toHaveCount(1);
+  // Until the clearing is done the service worker can still answer the reload with the cached app page.
+  await expect.poll(() => page.evaluate(async () => (await caches.keys()).includes('hk-pages'))).toBe(false);
+  await page.reload();
+  await expect(page).toHaveURL(`${baseUrl}/`);
   await expect(page.getByText('Someone lives here. To come in, open the invite link you received.')).toBeVisible();
 }
 
-test('on a phone, a device revoked while the app is in the background ends on the welcome page', { tag: '@instance' }, async ({ browser }) => {
+test('on a phone, a device revoked while the app is in the background shows the no-access screen, then the welcome page', { tag: '@instance' }, async ({ browser }) => {
   test.setTimeout(150_000);
   const revoke = (personId: string) => adminJson('POST', `/people/${personId}/sessions/revoke`, {});
-  // The revoke closes the live connection at once, which can send the page on while it is still in
-  // the background; the next steps then have no document left to act on.
-  const unlessGone = (step: Promise<unknown>) => step.catch(() => {});
 
   // The 3D context lost in the background and given back after the revoke.
   const restored = await joinOnPhone(browser, 'Dave');
   await background(restored.page, true);
   await loseContext(restored.page);
   await revoke(restored.personId);
-  await unlessGone(restoreContext(restored.page));
-  await unlessGone(background(restored.page, false));
-  await expectWelcomePage(restored.page);
+  await restoreContext(restored.page);
+  await background(restored.page, false);
+  await expectNoAccessThenWelcome(restored.page);
   await restored.page.context().close();
 
   // Lost in the background and never given back, as Chrome on Android may do.
@@ -457,15 +462,15 @@ test('on a phone, a device revoked while the app is in the background ends on th
   await background(lost.page, true);
   await loseContext(lost.page);
   await revoke(lost.personId);
-  await unlessGone(background(lost.page, false));
-  await expectWelcomePage(lost.page);
+  await background(lost.page, false);
+  await expectNoAccessThenWelcome(lost.page);
   await lost.page.context().close();
 
   const plain = await joinOnPhone(browser, 'Erin');
   await background(plain.page, true);
   await revoke(plain.personId);
-  await unlessGone(background(plain.page, false));
-  await expectWelcomePage(plain.page);
+  await background(plain.page, false);
+  await expectNoAccessThenWelcome(plain.page);
   await plain.page.context().close();
 });
 
