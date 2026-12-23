@@ -230,7 +230,8 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
     for (const r of roles) for (const p of r.permissions) known.add(p);
     for (const o of overrides) known.add(o.permission);
     const viewing = admin.viewAs ? { personId: admin.viewAs.person.id, name: admin.viewAs.person.name } : null;
-    const timeZone = await instanceTimeZone(svc.db, deps.configuredTimeZone);
+    const variable = deps.timeZoneVariable();
+    const timeZone = await instanceTimeZone(svc.db, variable.configured);
     return c.json({
       admin: { id: admin.person.id, name: admin.person.name },
       sessionId: admin.session.id,
@@ -239,7 +240,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
       apps,
       defaultAppId: registry.defaultId(),
       modules: deps.modules,
-      timeZone: deps.rejectedTimeZone === null ? timeZone : { zone: timeZone.zone, source: 'invalid', rejected: deps.rejectedTimeZone },
+      timeZone: variable.rejected === null ? timeZone : { zone: timeZone.zone, source: 'invalid', rejected: variable.rejected },
       permissions: [...known].sort(),
       locale,
     });

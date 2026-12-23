@@ -277,18 +277,35 @@ describe('routes guarded by a secret', () => {
 
 describe('optional secrets', () => {
   it('answers 503 only on the routes an optional secret guards while it is not set; the module works otherwise', async () => {
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const core = await makeCore({ modules: [doorbell()], secrets: { DOORBELL_TOKEN: TOKEN } });
+    expect(warns).not.toHaveBeenCalled();
     const res = await callSecretRoute(core, '/api/doorbell/ring', { bearer: NOTIFY, json: {} });
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ error: 'module_unconfigured' });
     const alice = await joinAs(core, 'Alice', { permissions: ['doorbell.see'] });
     const page = await core.request('/api/doorbell', { headers: cookieHeader(alice.token) });
     expect(page.status).toBe(200);
-    expect(logged(logs)).toContain('optional secret DOORBELL_NOTIFY is not set, so the routes it guards answer 503 module_unconfigured');
-    expect(logged(errors)).not.toContain('is not configured');
+    expect(logged(logs)).toBe('');
+    expect(logged(errors)).toBe('');
+    warns.mockRestore();
   });
 
-  it('says the module works without an optional secret that guards no route', async () => {
+  it('logs an optional secret that is not set on the first request it turns away, once per secret', async () => {
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const core = await makeCore({ modules: [doorbell()], secrets: { DOORBELL_TOKEN: TOKEN } });
+    expect(warns).not.toHaveBeenCalled();
+    expect((await callSecretRoute(core, '/api/doorbell/ring', { bearer: NOTIFY, json: {} })).status).toBe(503);
+    expect((await callSecretRoute(core, '/api/doorbell/ring', { json: {} })).status).toBe(503);
+    expect((await core.request('/api/doorbell/ring/7')).status).toBe(503);
+    expect(warns.mock.calls.map((args) => args.join(' '))).toEqual([
+      'housekey: module "doorbell": POST /api/doorbell/ring answered 503 module_unconfigured: optional secret DOORBELL_NOTIFY is not set, and the routes it guards answer 503 until it is (the admin section lists it under House settings)',
+    ]);
+    expect(logged(logs)).toBe('');
+    warns.mockRestore();
+  });
+
+  it('logs nothing for an optional secret that guards no route', async () => {
     const weather = defineModule({
       id: 'weather',
       permissions: [{ id: 'weather.see', description: 'See the weather' }],
@@ -298,9 +315,14 @@ describe('optional secrets', () => {
         r.get('/', { permission: 'weather.see' }, (c) => c.json({ detailed: c.secrets.WEATHER_KEY !== undefined }));
       },
     });
-    await makeCore({ modules: [weather] });
-    expect(logged(logs)).toContain('optional secret WEATHER_KEY is not set, so the module works without it');
-    expect(logged(logs)).not.toContain('routes it guards');
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const core = await makeCore({ modules: [weather] });
+    const alice = await joinAs(core, 'Alice', { permissions: ['weather.see'] });
+    expect(await (await core.request('/api/weather', { headers: cookieHeader(alice.token) })).json()).toEqual({ detailed: false });
+    expect(logged(logs)).toBe('');
+    expect(logged(errors)).toBe('');
+    expect(warns).not.toHaveBeenCalled();
+    warns.mockRestore();
   });
 
   it('logs a too-short required secret once, as too short, and the module as not configured', async () => {

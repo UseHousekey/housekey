@@ -182,6 +182,16 @@ describe('the tick', () => {
     expect(often.seen).toHaveLength(3);
   });
 
+  it('registers no routes in a core that has only ticked, and routes without the expression-compiling router', async () => {
+    const core = await makeCore({ modules: [chores([counter('often', { every: 10 })])], secrets: { CHORES_TOKEN: SECRET } });
+    expect(await core.jobs.tick()).toEqual(['chores/often']);
+    expect(core.app.routes).toHaveLength(0);
+    expect(core.app.router.name).toBe('SmartRouter');
+    expect((await core.request('/api/me')).status).toBe(401);
+    expect(core.app.routes.length).toBeGreaterThan(0);
+    expect(core.app.router.name).not.toMatch(/RegExpRouter/);
+  });
+
   it('runs a job once when two ticks or two processes on one database tick at the same time', async () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -480,9 +490,11 @@ describe('instance time zone', () => {
   it('refuses a TIMEZONE that is not a zone, and falls back to UTC with a warning when none is known', async () => {
     const job = evening();
     const core = await makeCore({ modules: [chores([job])], secrets: { CHORES_TOKEN: SECRET }, timeZone: 'Nowhere/Special' });
-    expect(logged(errors)).toContain('TIMEZONE "Nowhere/Special" is not a time zone this runtime knows');
+    // Checking the name loads the runtime's time zone data, so it waits until a tick or the admin needs the zone.
+    expect(logged(errors)).not.toContain('TIMEZONE');
     core.clock.now = utc('2026-06-10T19:00:00');
     expect(await core.jobs.tick()).toEqual(['chores/evening']);
+    expect(logged(errors).match(/TIMEZONE "Nowhere\/Special" is not a time zone this runtime knows/g)).toHaveLength(1);
     expect(job.seen[0]!.timeZone).toBe('UTC');
     expect(logged(warnings)).toContain('no time zone is known');
     const admin = await makeAdmin(core);

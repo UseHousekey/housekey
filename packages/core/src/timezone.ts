@@ -68,3 +68,20 @@ export async function instanceTimeZone(db: HkDb, configured: string | null): Pro
   const stored = await storedTimeZone(db);
   return stored ? { zone: stored, source: 'setup' } : { zone: DEFAULT_TIME_ZONE, source: 'default' };
 }
+
+/**
+ * The same zone as `instanceTimeZone`, with the check against the runtime's time zone data put off
+ * until the returned function is called: the first such check in an isolate loads that data, which
+ * costs more CPU than the rest of a job tick, and most jobs never read their zone.
+ */
+export async function readInstanceTimeZone(db: HkDb, configured: () => string | null): Promise<() => InstanceTimeZone> {
+  const row = await db.orm.select({ value: hkMeta.value }).from(hkMeta).where(eq(hkMeta.key, TIME_ZONE_META)).get();
+  let resolved: InstanceTimeZone | null = null;
+  return () => {
+    if (resolved) return resolved;
+    const variable = configured();
+    const stored = variable || !row ? null : canonicalTimeZone(row.value);
+    resolved = variable ? { zone: variable, source: 'variable' } : stored ? { zone: stored, source: 'setup' } : { zone: DEFAULT_TIME_ZONE, source: 'default' };
+    return resolved;
+  };
+}

@@ -561,8 +561,8 @@ describe('module secrets and the client IP on Node', () => {
     const inherited = createNodeServer({ modules, env: Object.assign(Object.create({ UNCONFIGURED_TOKEN: 'inherited' }) as Record<string, string>, { PUBLIC_ORIGIN: ORIGIN, DATABASE_PATH: join(dir, 'data/inherited.db'), ASSETS_DIR: assetsDir, PORT: '0', PROBE_TOKEN: 'x' }) });
     servers.push(inherited);
     expect(errors.mock.calls.map((args) => args.join(' '))).toEqual([
-      'housekey: module "unconfigured" is not configured: secret UNCONFIGURED_TOKEN is not set (or empty), so its routes answer 503 module_unconfigured; set it as a Worker secret or environment variable and restart or redeploy (the admin section lists them under Roles)',
-      'housekey: module "unconfigured" is not configured: secret UNCONFIGURED_TOKEN is not set (or empty), so its routes answer 503 module_unconfigured; set it as a Worker secret or environment variable and restart or redeploy (the admin section lists them under Roles)',
+      'housekey: module "unconfigured" is not configured: secret UNCONFIGURED_TOKEN is not set (or empty), so its routes answer 503 module_unconfigured; set it as a Worker secret or environment variable and restart or redeploy (the admin section lists them under House settings)',
+      'housekey: module "unconfigured" is not configured: secret UNCONFIGURED_TOKEN is not set (or empty), so its routes answer 503 module_unconfigured; set it as a Worker secret or environment variable and restart or redeploy (the admin section lists them under House settings)',
     ]);
     errors.mockRestore();
     const cookie = await handleSignIn(s);

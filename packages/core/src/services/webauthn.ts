@@ -1,14 +1,10 @@
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
-import {
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
-  type AuthenticationResponseJSON,
-  type AuthenticatorTransport,
-  type PublicKeyCredentialCreationOptionsJSON,
-  type PublicKeyCredentialRequestOptionsJSON,
-  type RegistrationResponseJSON,
+import type {
+  AuthenticationResponseJSON,
+  AuthenticatorTransport,
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+  RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { base64url, newId } from '../crypto.js';
 import { hkChallenge, hkPasskey } from '../schema.js';
@@ -17,6 +13,23 @@ import type { ServiceContext } from './context.js';
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const CEREMONY_TIMEOUT_MS = 2 * 60 * 1000;
 const RP_NAME = 'Housekey';
+
+let library: Promise<typeof import('@simplewebauthn/server')> | null = null;
+
+/**
+ * The WebAuthn library and its certificate parsers make up about half the bundle and build ASN.1
+ * schemas when they load, which a Worker would pay at every isolate start. Only passkey ceremonies
+ * need them, so they load on the first one.
+ */
+function webauthnLibrary(): Promise<typeof import('@simplewebauthn/server')> {
+  library ??= import('@simplewebauthn/server');
+  return library;
+}
+
+/** Whether a passkey ceremony loaded the WebAuthn library in this isolate yet; for tests. */
+export function libraryLoaded(): boolean {
+  return library !== null;
+}
 
 export type ChallengePurpose = 'setup-register' | 'register' | 'stepup' | 'signin';
 
@@ -113,12 +126,13 @@ export async function consumeChallenge(
   return rows[0]?.challenge ?? null;
 }
 
-export function registrationOptions(
+export async function registrationOptions(
   svc: ServiceContext,
   rp: RelyingParty,
   user: { id: string; name: string },
   exclude: readonly StoredPasskey[],
 ): Promise<PublicKeyCredentialCreationOptionsJSON> {
+  const { generateRegistrationOptions } = await webauthnLibrary();
   return generateRegistrationOptions({
     rpName: RP_NAME,
     rpID: rp.id,
@@ -137,6 +151,7 @@ export function registrationOptions(
 /** Verifies a registration response; null when it is malformed or does not verify. */
 export async function verifyRegistration(rp: RelyingParty, response: unknown, expectedChallenge: string): Promise<NewPasskey | null> {
   if (!response || typeof response !== 'object') return null;
+  const { verifyRegistrationResponse } = await webauthnLibrary();
   try {
     const result = await verifyRegistrationResponse({
       response: response as RegistrationResponseJSON,
@@ -162,12 +177,13 @@ export async function verifyRegistration(rp: RelyingParty, response: unknown, ex
  * Assertion options; with `allow` null the authenticator offers its own passkeys for this site
  * (discoverable credentials). `challenge` replaces the random one.
  */
-export function authenticationOptions(
+export async function authenticationOptions(
   svc: ServiceContext,
   rp: RelyingParty,
   allow: readonly StoredPasskey[] | null,
   challenge: Uint8Array<ArrayBuffer> = Uint8Array.from(svc.random(32)),
 ): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  const { generateAuthenticationOptions } = await webauthnLibrary();
   return generateAuthenticationOptions({
     rpID: rp.id,
     challenge,
@@ -190,6 +206,7 @@ export async function verifyAssertion(
   expectedChallenge: string,
   passkey: StoredPasskey,
 ): Promise<number | null> {
+  const { verifyAuthenticationResponse } = await webauthnLibrary();
   try {
     const result = await verifyAuthenticationResponse({
       response: response as AuthenticationResponseJSON,

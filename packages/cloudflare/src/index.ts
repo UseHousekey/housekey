@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createHousekey, validateModules, type HkDb, type HousekeyApp, type HousekeyOptions, type ServiceFetcher } from '@housekey/core';
-import { createLiveHub, PUSH_LIMITS, runScheduled, schema, testPushTransportOption, type LiveHub, type LiveIdentity, type LiveMessage, type LivePlatform, type LiveSocket } from '@housekey/core/internal';
+import { createLiveHub, PUSH_LIMITS, runScheduled, testPushTransportOption, type LiveHub, type LiveIdentity, type LiveMessage, type LivePlatform, type LiveSocket } from '@housekey/core/internal';
 import { d1Drizzle as drizzle } from '@housekey/core/drivers';
 
 /** The bindings and variables the Worker reads (see `wrangler.jsonc`). */
@@ -25,7 +25,7 @@ interface PreparedBatchItem {
 
 /** Wraps a D1 binding in the core's database port. */
 export function d1Db(d1: D1Database): HkDb {
-  const orm = drizzle(d1, { schema });
+  const orm = drizzle(d1);
   return {
     orm,
     // drizzle-orm 0.45's D1 batch fails on raw `sql` queries with parameters (it reads a

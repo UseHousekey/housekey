@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createAdaptorServer, type HttpBindings } from '@hono/node-server';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { announceSetup, createHousekey, ModuleError, validateModules, type HousekeyOptions } from '@housekey/core';
-import { createLiveHub, hasJobs, testPushTransportOption, LIVE_CLOSE, LIVE_PATH, runScheduled, type LiveIdentity, type LivePlatform, type LiveSocket, type Platform } from '@housekey/core/internal';
+import { createLiveHub, hasJobs, registerAppRoutes, testPushTransportOption, LIVE_CLOSE, LIVE_PATH, runScheduled, type LiveIdentity, type LivePlatform, type LiveSocket, type Platform } from '@housekey/core/internal';
 import { staticAssets } from './assets.js';
 import { clientIp, normalizeIp } from './client-ip.js';
 import { ConfigError, readConfig, type NodeConfig, type NodeEnv } from './config.js';
@@ -111,6 +111,7 @@ export function createNodeServer(options: CreateNodeServerOptions = {}): NodeSer
     assets,
     config: { locale: config.locale, setupCode: config.setupCode, setupCodeSource: 'server-output', secrets, timeZone: config.timeZone },
   });
+  registerAppRoutes(app);
 
   if (!config.insecureLocal && !config.trustedProxies) {
     console.warn(

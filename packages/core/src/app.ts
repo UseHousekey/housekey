@@ -1,4 +1,7 @@
 import { Hono, type Context } from 'hono';
+import { LinearRouter } from 'hono/router/linear-router';
+import { SmartRouter } from 'hono/router/smart-router';
+import { TrieRouter } from 'hono/router/trie-router';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { registerAdminRoutes } from './admin-routes.js';
 import { AppRegistry, isAppId, type HousekeyAppEntry } from './apps.js';
@@ -45,7 +48,7 @@ import { ADMIN_PERMISSION } from './services/admins.js';
 import { ADMIN_PAGE_HEADER, checkStepUp, fromAdminPage, STEPUP_HEADER } from './services/stepup.js';
 import { exitViewAs, loadViewAsTarget, type ViewAsTarget } from './services/viewas.js';
 import { deleteSubscription, saveSubscription } from './services/push.js';
-import { canonicalTimeZone, instanceTimeZone } from './timezone.js';
+import { canonicalTimeZone, readInstanceTimeZone } from './timezone.js';
 
 /** Per-request details supplied by the adapter. */
 export interface Platform {
@@ -158,10 +161,11 @@ export interface CoreDeps {
   assets: AssetFetcher;
   /** Modules and their declared permissions, in the instance locale. */
   modules: ModuleSummary[];
-  /** A valid `TIMEZONE` variable, else null. */
-  configuredTimeZone: string | null;
-  /** A `TIMEZONE` that was given but is no time zone name; it is ignored. */
-  rejectedTimeZone: string | null;
+  /**
+   * The `TIMEZONE` variable: `configured` when valid, `rejected` when it was given but is no time
+   * zone name (it is ignored then). Checked on first use, as the check loads the runtime's time zone data.
+   */
+  timeZoneVariable(): { configured: string | null; rejected: string | null };
   /** Sends module notifications (Web Push). */
   notifier: Notifier;
   auth(c: Context<HkEnv>): Promise<AuthResult>;
@@ -252,7 +256,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
   const remotes = resolveRemotes(modules, moduleSecrets, options.config?.services, fetcher);
   const hasRemote = modules.some(({ module }) => module.remote !== undefined);
   const isSecretRoute = secretRouteMatcher(modules);
-  const configuredTimeZone = timeZoneSetting(options.config?.timeZone);
+  let timeZoneVariable: { configured: string | null; rejected: string | null } | null = null;
+  const readTimeZoneVariable = () => (timeZoneVariable ??= timeZoneSetting(options.config?.timeZone));
   const pushTransport = pushTransportOf(options);
   const notifier = new Notifier({ svc, registry, transport: pushTransport });
   const scheduler = new JobScheduler({
@@ -279,7 +284,10 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
       },
     ),
   );
-  const app = new Hono<HkEnv>();
+  // Hono's default router compiles every route into one expression on the first request, which a
+  // Worker pays in every new isolate; the linear router needs no compiling, and with this many
+  // routes its matching costs no more.
+  const app = new Hono<HkEnv>({ router: new SmartRouter({ routers: [new LinearRouter(), new TrieRouter()] }) });
 
   function auth(c: Context<HkEnv>): Promise<AuthResult> {
     let pending = c.get('auth');
@@ -323,9 +331,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     setupCodeSource: options.config?.setupCodeSource ?? 'cloudflare',
     assets: options.assets,
     modules: describeModules(modules, locale, moduleSecrets),
-    configuredTimeZone,
+    timeZoneVariable: readTimeZoneVariable,
     notifier,
-    rejectedTimeZone: configuredTimeZone === null && (options.config?.timeZone?.trim() ?? '') !== '' ? options.config!.timeZone!.trim() : null,
     auth,
   };
 
@@ -351,313 +358,335 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     return redirect(303, '/', headers);
   }
 
-  app.onError((err, c) => {
-    if (err instanceof HkHttpError) {
-      return jsonError(err.status, err.code, err.message === err.code ? undefined : err.message, err.headers, err.reason);
-    }
-    if (err instanceof ValidationError) return errorResponse('invalid_body', err.message, undefined, err.reason);
-    if (err instanceof SingleAdminError) return errorResponse('single_admin', err.message);
-    if (err instanceof MigrationError) console.error(`housekey: migration ${err.migrationId} failed`, loggable(err.cause));
-    else console.error('housekey: unhandled error', loggable(err));
-    return isApiPath(c.req.path) ? errorResponse('internal') : errorPage(locale, t);
-  });
+  // A Worker isolate that only runs the cron tick needs none of the routes, so they are added on the
+  // first request instead of when the core is built.
+  const registerRoutes = (): void => {
+    app.onError((err, c) => {
+      if (err instanceof HkHttpError) {
+        return jsonError(err.status, err.code, err.message === err.code ? undefined : err.message, err.headers, err.reason);
+      }
+      if (err instanceof ValidationError) return errorResponse('invalid_body', err.message, undefined, err.reason);
+      if (err instanceof SingleAdminError) return errorResponse('single_admin', err.message);
+      if (err instanceof MigrationError) console.error(`housekey: migration ${err.migrationId} failed`, loggable(err.cause));
+      else console.error('housekey: unhandled error', loggable(err));
+      return isApiPath(c.req.path) ? errorResponse('internal') : errorPage(locale, t);
+    });
 
-  app.use('*', async (c, next) => {
-    await next();
-    // A WebSocket upgrade: copying it would lose the socket, and its headers can't change anyway.
-    if (c.res.status === 101) return;
-    const renew = c.get('renewCookie');
-    if (!isApiPath(c.req.path) && !renew) return;
-    let res = isApiPath(c.req.path) ? applyApiHeaders(c.res) : rewrap(c.res);
-    if (renew) res.headers.append('Set-Cookie', renew);
-    // A dead session (revoked, expired, disabled person, unknown token): also drop what apps stored for it.
-    if (renew === clearSessionCookie()) res.headers.set('Clear-Site-Data', CLEAR_SITE_DATA);
-    replaceResponse(c, res);
-  });
+    app.use('*', async (c, next) => {
+      await next();
+      // A WebSocket upgrade: copying it would lose the socket, and its headers can't change anyway.
+      if (c.res.status === 101) return;
+      const renew = c.get('renewCookie');
+      if (!isApiPath(c.req.path) && !renew) return;
+      let res = isApiPath(c.req.path) ? applyApiHeaders(c.res) : rewrap(c.res);
+      if (renew) res.headers.append('Set-Cookie', renew);
+      // A dead session (revoked, expired, disabled person, unknown token): also drop what apps stored for it.
+      if (renew === clearSessionCookie()) res.headers.set('Clear-Site-Data', CLEAR_SITE_DATA);
+      replaceResponse(c, res);
+    });
 
-  // Ahead of migrations, the Origin check and the setup gate: it must answer before setup and must
-  // not turn a container health check or an uptime monitor into database load. It answers 503 only
-  // while the database migrations fail, retrying them so a passing failure at startup heals without
-  // waiting for a visitor; otherwise it never touches the database.
-  app.get(HEALTH_PATH, async () => {
-    if (migrationsFailed) {
+    // Ahead of migrations, the Origin check and the setup gate: it must answer before setup and must
+    // not turn a container health check or an uptime monitor into database load. It answers 503 only
+    // while the database migrations fail, retrying them so a passing failure at startup heals without
+    // waiting for a visitor; otherwise it never touches the database.
+    app.get(HEALTH_PATH, async () => {
+      if (migrationsFailed) {
+        try {
+          await runMigrations();
+        } catch {
+          return Response.json({ status: 'error' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+        }
+      }
+      return Response.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } });
+    });
+
+    app.use('*', async (_c, next) => {
+      await runMigrations();
+      await next();
+    });
+
+    app.use('/api/*', async (c, next) => {
+      if (await isSecretRoute(c.req.raw)) c.set('secretRoute', true);
+      await next();
+    });
+
+    // A secret route is called by another system with a bearer value, never with a cookie the browser
+    // adds by itself, so a cross-site page has nothing to forge there.
+    app.use('*', async (c, next) => {
+      if (!c.get('secretRoute') && !isOriginAllowed(c.req.raw)) return errorResponse('bad_origin');
+      await next();
+    });
+
+    app.use('*', async (c, next) => {
+      if (isSetupExempt(c.req.path) || (await setup.isComplete())) return next();
+      if (c.req.path === '/') {
+        return new Response(null, { status: 302, headers: { Location: '/setup', 'Cache-Control': 'no-store' } });
+      }
+      return errorResponse('setup_required', undefined, { 'Cache-Control': 'no-store' });
+    });
+
+    // View-as is read-only for the whole framework, module routes included.
+    app.use('*', async (c, next) => {
+      const method = c.req.method.toUpperCase();
+      if (method === 'GET' || method === 'HEAD' || c.get('secretRoute') || isViewAsExempt(method, c.req.path)) return next();
+      const result = await auth(c);
+      if (result.status === 'active' && result.readOnly) return errorResponse('view_as_read_only');
+      return next();
+    });
+
+    // Open live sockets keep the access they were opened with, so every change of roles, people,
+    // sessions or view-as closes them all; each reconnects and is checked again.
+    app.use('/api/*', async (c, next) => {
+      await next();
+      const method = c.req.method.toUpperCase();
+      if (method === 'GET' || method === 'HEAD' || c.res.status >= 400) return;
+      if (!c.req.path.startsWith('/api/admin/') && !c.req.path.startsWith('/api/me/')) return;
+      // A device turning notifications on or off changes nobody's access, and devices do it on every app start.
+      if (c.req.path === PUSH_PATH) return;
+      resetLive(c);
+    });
+
+    registerSetupRoutes(app, deps);
+    registerAdminRoutes(app, deps);
+
+    // A visitor has no person and no app, so the welcome page takes its look from the default app, and only
+    // when that app asks for it: the page is public.
+    const welcomeApp = registry.get(registry.defaultId());
+    const welcomeLook = (request: Request) => ({
+      app: welcomeApp?.welcome ? welcomeApp : null,
+      origin: new URL(request.url).origin,
+      pairing: pairingPlatform(request.headers.get('User-Agent')),
+    });
+
+    app.get('/', async (c) => {
+      const result = await auth(c);
+      if (result.status !== 'active') return welcomePage(locale, t, welcomeLook(c.req.raw));
+      const entry = personApp(result);
+      return entry ? appDocument(entry, result) : noAppPage(locale, t, viewedPerson(result).person.name, result.readOnly);
+    });
+
+    app.all('/apps/*', async (c) => {
+      const request = c.req.raw;
+      const match = APP_PATH.exec(new URL(request.url).pathname);
+      if (!match) return options.assets.fetch(request);
+      const id = match[1]!;
+      const readOnly = request.method === 'GET' || request.method === 'HEAD';
+      if (match[2] === undefined) {
+        return readOnly && isAppId(id) ? redirect(301, `/apps/${id}/${new URL(request.url).search}`) : noStoreNotFound();
+      }
+      // On Cloudflare only asset misses get here; other adapters route every request through the core.
+      if (readOnly) {
+        const asset = await options.assets.fetch(request);
+        if (asset.status !== 404) return asset;
+      }
+      if (!isNavigation(request)) return noStoreNotFound();
+      const result = await auth(c);
+      const entry = personApp(result);
+      if (!entry || entry.id !== id) return redirect(302, '/');
+      return appDocument(entry, result);
+    });
+
+    app.get('/manifest/:file', (c) => {
+      const match = /^(.+)\.webmanifest$/.exec(c.req.param('file'));
+      const manifest = match ? registry.manifestJson(match[1]!) : null;
+      if (!manifest) return noStoreNotFound();
+      return new Response(manifest, {
+        headers: {
+          'Content-Type': 'application/manifest+json; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    });
+
+    app.get('/join/:token', async (c) => {
+      const token = c.req.param('token');
+      if (!TOKEN_PATTERN.test(token)) return gonePage(locale, t);
+      const invite = await findValidInvite(svc, token);
+      if (!invite) {
+        // People reopen their used link to get back in. Only a browser already signed in as that person
+        // is sent on; the link itself unlocks nothing, and nobody else learns whose link it was.
+        const usedBy = await findUsedInvitePerson(svc, token);
+        if (!usedBy) return gonePage(locale, t);
+        const signedIn = await auth(c);
+        if (signedIn.status !== 'active') return usedPage(locale, t);
+        return signedIn.person.id === usedBy ? redirect(303, '/', { 'Referrer-Policy': 'no-referrer' }) : gonePage(locale, t);
+      }
+      const current = await auth(c);
+      const entry = registry.resolve(invite.appId);
+      return joinPage(locale, t, {
+        personName: invite.personName,
+        inAppBrowser: isInAppBrowser(c.req.header('User-Agent') ?? null),
+        app: entry,
+        origin: new URL(c.req.url).origin,
+        signedInAs: current.status === 'active' && current.person.id !== invite.personId ? current.person.name : null,
+      });
+    });
+
+    app.post('/join/:token', async (c) => {
+      const token = c.req.param('token');
+      const claimed = TOKEN_PATTERN.test(token)
+        ? await redeemInvite(svc, token, {
+            userAgent: c.req.header('User-Agent') ?? null,
+            replacesTokenHash: await presentedTokenHash(c.req.raw),
+          })
+        : null;
+      if (!claimed) return gonePage(locale, t);
+      return sessionCreated(c, claimed);
+    });
+
+    app.post('/pair', async (c) => {
+      const result = await redeemPairCode(svc, key, {
+        code: (await readFormField(c.req.raw, 'code')) ?? '',
+        clientIp: c.env.platform.clientIp,
+        userAgent: c.req.header('User-Agent') ?? null,
+        replacesTokenHash: await presentedTokenHash(c.req.raw),
+      });
+      if (result.status === 'ok') return sessionCreated(c, result.claimed);
+      if (result.status === 'rate_limited') {
+        return welcomePage(locale, t, { ...welcomeLook(c.req.raw), pairError: 'rate_limited', status: 429, headers: { 'Retry-After': String(result.retryAfter) } });
+      }
+      return welcomePage(locale, t, { ...welcomeLook(c.req.raw), pairError: 'invalid', status: 400 });
+    });
+
+    app.get('/api/me', async (c) => {
+      const result = await auth(c);
+      if (result.status === 'none') return errorResponse('unauthenticated');
+      if (result.status === 'revoked') return errorResponse('revoked');
+      const viewed = viewedPerson(result);
+      const entry = personApp(result);
+      const body: MeResponse = {
+        person: { id: viewed.person.id, name: viewed.person.name },
+        permissions: viewed.permissions,
+        settings: viewed.person.settings,
+        app: entry ? { id: entry.id, version: entry.version } : null,
+        locale,
+        viewAs: result.viewAs ? { adminName: result.person.name } : null,
+      };
+      return c.json(body);
+    });
+
+    app.post('/api/me/pair-code', async (c) => {
+      const result = await auth(c);
+      if (result.status === 'none') return errorResponse('unauthenticated');
+      if (result.status === 'revoked') return errorResponse('revoked');
+      if (result.session.viewAsPersonId) return errorResponse('view_as_read_only');
+      // A code for the admin person would sign in a device as the admin without a passkey, so only
+      // the admin page (nonce checked before the step-up, which writes) can ask for one.
+      if (
+        result.permissions.includes(ADMIN_PERMISSION) &&
+        !((await fromAdminPage(c.req.header(ADMIN_PAGE_HEADER), key, result.session.id)) &&
+          (await checkStepUp(svc, result.session, c.req.header(STEPUP_HEADER))))
+      ) {
+        return errorResponse('stepup_required');
+      }
+      const created = await createPairCode(svc, key, result.session);
+      if (!created.ok) return errorResponse('rate_limited', undefined, { 'Retry-After': String(created.retryAfter) });
+      return c.json({ code: created.code, expiresAt: created.expiresAt });
+    });
+
+    app.post('/api/me/view-as/exit', async (c) => {
+      const result = await auth(c);
+      if (result.status === 'none') return errorResponse('unauthenticated');
+      if (result.status === 'revoked') return errorResponse('revoked');
+      if (!(await fromAdminPage(c.req.header(ADMIN_PAGE_HEADER), key, result.session.id))) {
+        return errorResponse('forbidden', 'Stop viewing from the admin section');
+      }
+      await exitViewAs(svc, result.session);
+      return new Response(null, { status: 204 });
+    });
+
+    app.post('/api/me/signout', async (c) => {
+      const result = await auth(c);
+      if (result.status === 'none') return errorResponse('unauthenticated');
+      if (result.status === 'revoked') return errorResponse('revoked');
+      await revokeSession(svc, result.session.id);
+      c.set('renewCookie', '');
+      return new Response(null, {
+        status: 204,
+        headers: { 'Clear-Site-Data': CLEAR_SITE_DATA, 'Set-Cookie': clearSessionCookie() },
+      });
+    });
+
+    app.get(PUSH_KEY_PATH, async (c) => {
+      const result = await auth(c);
+      if (result.status === 'none') return errorResponse('unauthenticated');
+      if (result.status === 'revoked') return errorResponse('revoked');
+      return c.json({ publicKey: await notifier.publicKey() }, 200, { 'Cache-Control': 'no-store' });
+    });
+
+    app.put(PUSH_PATH, async (c) => {
+      const result = await auth(c);
+      if (result.status === 'none') return errorResponse('unauthenticated');
+      if (result.status === 'revoked') return errorResponse('revoked');
+      const checked = checkSubscription(await readJsonBody(c.req.raw, 4096), pushTransport.allowed);
+      if (!checked.ok) return errorResponse('invalid_body', checked.message, undefined, 'invalid_subscription');
+      await saveSubscription(svc, { id: result.session.id, personId: result.person.id }, checked.value, new URL(c.req.url).origin, INSTANCE_ORIGIN_META);
+      return new Response(null, { status: 204 });
+    });
+
+    app.delete(PUSH_PATH, async (c) => {
+      const result = await auth(c);
+      if (result.status === 'none') return errorResponse('unauthenticated');
+      if (result.status === 'revoked') return errorResponse('revoked');
+      await deleteSubscription(svc, result.session.id);
+      return new Response(null, { status: 204 });
+    });
+
+    app.get(LIVE_PATH, async (c) => {
+      const request = c.req.raw;
+      if (c.req.header('Upgrade')?.toLowerCase() !== 'websocket') return jsonError(426, 'upgrade_required', 'Connect with a WebSocket', { Upgrade: 'websocket' });
+      // A handshake is a GET, which the general Origin check lets through; a cross-site page must not open one with the cookie.
+      if (c.req.header('Origin') !== new URL(request.url).origin) return errorResponse('bad_origin');
+      const result = await auth(c);
+      if (result.status === 'none') return errorResponse('unauthenticated');
+      if (result.status === 'revoked') return errorResponse('revoked');
+      const live = c.env.platform.live;
+      if (!live) return errorResponse('live_unavailable');
+      const viewed = viewedPerson(result);
+      const resetToken = c.req.query('reset');
+      return live.accept(request, {
+        personId: viewed.person.id,
+        sessionId: result.session.id,
+        expiresAt: result.session.expiresAt,
+        permissions: [...viewed.permissions],
+        checkedAt: result.checkedAt,
+        ...(resetToken && /^[0-9a-f]{32}$/.test(resetToken) ? { resetToken } : {}),
+      });
+    });
+
+    // Public keys for the tokens remote modules receive. No key is created while no remote module exists.
+    app.get(JWKS_PATH, async () => {
+      const keys = hasRemote ? await signer.publicKeys() : [];
+      return Response.json({ keys }, { headers: { 'Cache-Control': 'public, max-age=300' } });
+    });
+
+    registerModuleRoutes(app, deps, modules, moduleSecrets);
+    registerRemoteRoutes(app, deps, modules, moduleSecrets, remotes, signer);
+
+    app.all('/api/*', () => errorResponse('not_found'));
+    app.all('/api', () => errorResponse('not_found'));
+
+    app.all('*', (c) => options.assets.fetch(c.req.raw));
+  };
+  let routed: { error: unknown } | null = null;
+  const route = (): void => {
+    if (!routed) {
       try {
-        await runMigrations();
-      } catch {
-        return Response.json({ status: 'error' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+        registerRoutes();
+        routed = { error: null };
+      } catch (error) {
+        routed = { error };
       }
     }
-    return Response.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } });
-  });
-
-  app.use('*', async (_c, next) => {
-    await runMigrations();
-    await next();
-  });
-
-  app.use('/api/*', async (c, next) => {
-    if (await isSecretRoute(c.req.raw)) c.set('secretRoute', true);
-    await next();
-  });
-
-  // A secret route is called by another system with a bearer value, never with a cookie the browser
-  // adds by itself, so a cross-site page has nothing to forge there.
-  app.use('*', async (c, next) => {
-    if (!c.get('secretRoute') && !isOriginAllowed(c.req.raw)) return errorResponse('bad_origin');
-    await next();
-  });
-
-  app.use('*', async (c, next) => {
-    if (isSetupExempt(c.req.path) || (await setup.isComplete())) return next();
-    if (c.req.path === '/') {
-      return new Response(null, { status: 302, headers: { Location: '/setup', 'Cache-Control': 'no-store' } });
-    }
-    return errorResponse('setup_required', undefined, { 'Cache-Control': 'no-store' });
-  });
-
-  // View-as is read-only for the whole framework, module routes included.
-  app.use('*', async (c, next) => {
-    const method = c.req.method.toUpperCase();
-    if (method === 'GET' || method === 'HEAD' || c.get('secretRoute') || isViewAsExempt(method, c.req.path)) return next();
-    const result = await auth(c);
-    if (result.status === 'active' && result.readOnly) return errorResponse('view_as_read_only');
-    return next();
-  });
-
-  // Open live sockets keep the access they were opened with, so every change of roles, people,
-  // sessions or view-as closes them all; each reconnects and is checked again.
-  app.use('/api/*', async (c, next) => {
-    await next();
-    const method = c.req.method.toUpperCase();
-    if (method === 'GET' || method === 'HEAD' || c.res.status >= 400) return;
-    if (!c.req.path.startsWith('/api/admin/') && !c.req.path.startsWith('/api/me/')) return;
-    // A device turning notifications on or off changes nobody's access, and devices do it on every app start.
-    if (c.req.path === PUSH_PATH) return;
-    resetLive(c);
-  });
-
-  registerSetupRoutes(app, deps);
-  registerAdminRoutes(app, deps);
-
-  // A visitor has no person and no app, so the welcome page takes its look from the default app, and only
-  // when that app asks for it: the page is public.
-  const welcomeApp = registry.get(registry.defaultId());
-  const welcomeLook = (request: Request) => ({
-    app: welcomeApp?.welcome ? welcomeApp : null,
-    origin: new URL(request.url).origin,
-    pairing: pairingPlatform(request.headers.get('User-Agent')),
-  });
-
-  app.get('/', async (c) => {
-    const result = await auth(c);
-    if (result.status !== 'active') return welcomePage(locale, t, welcomeLook(c.req.raw));
-    const entry = personApp(result);
-    return entry ? appDocument(entry, result) : noAppPage(locale, t, viewedPerson(result).person.name, result.readOnly);
-  });
-
-  app.all('/apps/*', async (c) => {
-    const request = c.req.raw;
-    const match = APP_PATH.exec(new URL(request.url).pathname);
-    if (!match) return options.assets.fetch(request);
-    const id = match[1]!;
-    const readOnly = request.method === 'GET' || request.method === 'HEAD';
-    if (match[2] === undefined) {
-      return readOnly && isAppId(id) ? redirect(301, `/apps/${id}/${new URL(request.url).search}`) : noStoreNotFound();
-    }
-    // On Cloudflare only asset misses get here; other adapters route every request through the core.
-    if (readOnly) {
-      const asset = await options.assets.fetch(request);
-      if (asset.status !== 404) return asset;
-    }
-    if (!isNavigation(request)) return noStoreNotFound();
-    const result = await auth(c);
-    const entry = personApp(result);
-    if (!entry || entry.id !== id) return redirect(302, '/');
-    return appDocument(entry, result);
-  });
-
-  app.get('/manifest/:file', (c) => {
-    const match = /^(.+)\.webmanifest$/.exec(c.req.param('file'));
-    const manifest = match ? registry.manifestJson(match[1]!) : null;
-    if (!manifest) return noStoreNotFound();
-    return new Response(manifest, {
-      headers: {
-        'Content-Type': 'application/manifest+json; charset=utf-8',
-        'Cache-Control': 'public, max-age=3600',
-        'X-Content-Type-Options': 'nosniff',
-      },
-    });
-  });
-
-  app.get('/join/:token', async (c) => {
-    const token = c.req.param('token');
-    if (!TOKEN_PATTERN.test(token)) return gonePage(locale, t);
-    const invite = await findValidInvite(svc, token);
-    if (!invite) {
-      // People reopen their used link to get back in. Only a browser already signed in as that person
-      // is sent on; the link itself unlocks nothing, and nobody else learns whose link it was.
-      const usedBy = await findUsedInvitePerson(svc, token);
-      if (!usedBy) return gonePage(locale, t);
-      const signedIn = await auth(c);
-      if (signedIn.status !== 'active') return usedPage(locale, t);
-      return signedIn.person.id === usedBy ? redirect(303, '/', { 'Referrer-Policy': 'no-referrer' }) : gonePage(locale, t);
-    }
-    const current = await auth(c);
-    const entry = registry.resolve(invite.appId);
-    return joinPage(locale, t, {
-      personName: invite.personName,
-      inAppBrowser: isInAppBrowser(c.req.header('User-Agent') ?? null),
-      app: entry,
-      origin: new URL(c.req.url).origin,
-      signedInAs: current.status === 'active' && current.person.id !== invite.personId ? current.person.name : null,
-    });
-  });
-
-  app.post('/join/:token', async (c) => {
-    const token = c.req.param('token');
-    const claimed = TOKEN_PATTERN.test(token)
-      ? await redeemInvite(svc, token, {
-          userAgent: c.req.header('User-Agent') ?? null,
-          replacesTokenHash: await presentedTokenHash(c.req.raw),
-        })
-      : null;
-    if (!claimed) return gonePage(locale, t);
-    return sessionCreated(c, claimed);
-  });
-
-  app.post('/pair', async (c) => {
-    const result = await redeemPairCode(svc, key, {
-      code: (await readFormField(c.req.raw, 'code')) ?? '',
-      clientIp: c.env.platform.clientIp,
-      userAgent: c.req.header('User-Agent') ?? null,
-      replacesTokenHash: await presentedTokenHash(c.req.raw),
-    });
-    if (result.status === 'ok') return sessionCreated(c, result.claimed);
-    if (result.status === 'rate_limited') {
-      return welcomePage(locale, t, { ...welcomeLook(c.req.raw), pairError: 'rate_limited', status: 429, headers: { 'Retry-After': String(result.retryAfter) } });
-    }
-    return welcomePage(locale, t, { ...welcomeLook(c.req.raw), pairError: 'invalid', status: 400 });
-  });
-
-  app.get('/api/me', async (c) => {
-    const result = await auth(c);
-    if (result.status === 'none') return errorResponse('unauthenticated');
-    if (result.status === 'revoked') return errorResponse('revoked');
-    const viewed = viewedPerson(result);
-    const entry = personApp(result);
-    const body: MeResponse = {
-      person: { id: viewed.person.id, name: viewed.person.name },
-      permissions: viewed.permissions,
-      settings: viewed.person.settings,
-      app: entry ? { id: entry.id, version: entry.version } : null,
-      locale,
-      viewAs: result.viewAs ? { adminName: result.person.name } : null,
-    };
-    return c.json(body);
-  });
-
-  app.post('/api/me/pair-code', async (c) => {
-    const result = await auth(c);
-    if (result.status === 'none') return errorResponse('unauthenticated');
-    if (result.status === 'revoked') return errorResponse('revoked');
-    if (result.session.viewAsPersonId) return errorResponse('view_as_read_only');
-    // A code for the admin person would sign in a device as the admin without a passkey, so only
-    // the admin page (nonce checked before the step-up, which writes) can ask for one.
-    if (
-      result.permissions.includes(ADMIN_PERMISSION) &&
-      !((await fromAdminPage(c.req.header(ADMIN_PAGE_HEADER), key, result.session.id)) &&
-        (await checkStepUp(svc, result.session, c.req.header(STEPUP_HEADER))))
-    ) {
-      return errorResponse('stepup_required');
-    }
-    const created = await createPairCode(svc, key, result.session);
-    if (!created.ok) return errorResponse('rate_limited', undefined, { 'Retry-After': String(created.retryAfter) });
-    return c.json({ code: created.code, expiresAt: created.expiresAt });
-  });
-
-  app.post('/api/me/view-as/exit', async (c) => {
-    const result = await auth(c);
-    if (result.status === 'none') return errorResponse('unauthenticated');
-    if (result.status === 'revoked') return errorResponse('revoked');
-    if (!(await fromAdminPage(c.req.header(ADMIN_PAGE_HEADER), key, result.session.id))) {
-      return errorResponse('forbidden', 'Stop viewing from the admin section');
-    }
-    await exitViewAs(svc, result.session);
-    return new Response(null, { status: 204 });
-  });
-
-  app.post('/api/me/signout', async (c) => {
-    const result = await auth(c);
-    if (result.status === 'none') return errorResponse('unauthenticated');
-    if (result.status === 'revoked') return errorResponse('revoked');
-    await revokeSession(svc, result.session.id);
-    c.set('renewCookie', '');
-    return new Response(null, {
-      status: 204,
-      headers: { 'Clear-Site-Data': CLEAR_SITE_DATA, 'Set-Cookie': clearSessionCookie() },
-    });
-  });
-
-  app.get(PUSH_KEY_PATH, async (c) => {
-    const result = await auth(c);
-    if (result.status === 'none') return errorResponse('unauthenticated');
-    if (result.status === 'revoked') return errorResponse('revoked');
-    return c.json({ publicKey: await notifier.publicKey() }, 200, { 'Cache-Control': 'no-store' });
-  });
-
-  app.put(PUSH_PATH, async (c) => {
-    const result = await auth(c);
-    if (result.status === 'none') return errorResponse('unauthenticated');
-    if (result.status === 'revoked') return errorResponse('revoked');
-    const checked = checkSubscription(await readJsonBody(c.req.raw, 4096), pushTransport.allowed);
-    if (!checked.ok) return errorResponse('invalid_body', checked.message, undefined, 'invalid_subscription');
-    await saveSubscription(svc, { id: result.session.id, personId: result.person.id }, checked.value, new URL(c.req.url).origin, INSTANCE_ORIGIN_META);
-    return new Response(null, { status: 204 });
-  });
-
-  app.delete(PUSH_PATH, async (c) => {
-    const result = await auth(c);
-    if (result.status === 'none') return errorResponse('unauthenticated');
-    if (result.status === 'revoked') return errorResponse('revoked');
-    await deleteSubscription(svc, result.session.id);
-    return new Response(null, { status: 204 });
-  });
-
-  app.get(LIVE_PATH, async (c) => {
-    const request = c.req.raw;
-    if (c.req.header('Upgrade')?.toLowerCase() !== 'websocket') return jsonError(426, 'upgrade_required', 'Connect with a WebSocket', { Upgrade: 'websocket' });
-    // A handshake is a GET, which the general Origin check lets through; a cross-site page must not open one with the cookie.
-    if (c.req.header('Origin') !== new URL(request.url).origin) return errorResponse('bad_origin');
-    const result = await auth(c);
-    if (result.status === 'none') return errorResponse('unauthenticated');
-    if (result.status === 'revoked') return errorResponse('revoked');
-    const live = c.env.platform.live;
-    if (!live) return errorResponse('live_unavailable');
-    const viewed = viewedPerson(result);
-    const resetToken = c.req.query('reset');
-    return live.accept(request, {
-      personId: viewed.person.id,
-      sessionId: result.session.id,
-      expiresAt: result.session.expiresAt,
-      permissions: [...viewed.permissions],
-      checkedAt: result.checkedAt,
-      ...(resetToken && /^[0-9a-f]{32}$/.test(resetToken) ? { resetToken } : {}),
-    });
-  });
-
-  // Public keys for the tokens remote modules receive. No key is created while no remote module exists.
-  app.get(JWKS_PATH, async () => {
-    const keys = hasRemote ? await signer.publicKeys() : [];
-    return Response.json({ keys }, { headers: { 'Cache-Control': 'public, max-age=300' } });
-  });
-
-  registerModuleRoutes(app, deps, modules, moduleSecrets);
-  registerRemoteRoutes(app, deps, modules, moduleSecrets, remotes, signer);
-
-  app.all('/api/*', () => errorResponse('not_found'));
-  app.all('/api', () => errorResponse('not_found'));
-
-  app.all('*', (c) => options.assets.fetch(c.req.raw));
+    if (routed.error !== null) throw routed.error;
+  };
+  const dispatch = app.fetch;
+  app.fetch = (request, env, executionCtx) => {
+    route();
+    return dispatch(request, env, executionCtx);
+  };
+  routers.set(app, route);
 
   migrators.set(app, runMigrations);
   setupAnnouncers.set(app, async () => {
@@ -670,22 +699,28 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
       if (!scheduler.hasJobs) return [];
       await runMigrations();
       if (!(await setup.isComplete())) return [];
-      const { zone, source } = await instanceTimeZone(options.db, configuredTimeZone);
-      if (source === 'default' && scheduler.hasDailyJobs && !warnedDefaultZone) {
-        warnedDefaultZone = true;
-        console.warn('housekey: no time zone is known (setup stores the admin\'s, or set TIMEZONE), so daily jobs run by UTC');
-      }
-      return scheduler.tick({ ...platform, timeZone: zone });
+      const timeZone = async (): Promise<() => string> => {
+        const resolve = await readInstanceTimeZone(options.db, () => readTimeZoneVariable().configured);
+        return () => {
+          const { zone, source } = resolve();
+          if (source === 'default' && scheduler.hasDailyJobs && !warnedDefaultZone) {
+            warnedDefaultZone = true;
+            console.warn('housekey: no time zone is known (setup stores the admin\'s, or set TIMEZONE), so daily jobs run by UTC');
+          }
+          return zone;
+        };
+      };
+      return scheduler.tick({ ...platform, timeZone });
     },
   });
   return app;
 }
 
-function timeZoneSetting(value: string | undefined): string | null {
-  if (value === undefined || value.trim() === '') return null;
+function timeZoneSetting(value: string | undefined): { configured: string | null; rejected: string | null } {
+  if (value === undefined || value.trim() === '') return { configured: null, rejected: null };
   const zone = canonicalTimeZone(value);
   if (!zone) console.error(`housekey: TIMEZONE "${value}" is not a time zone this runtime knows (use a name such as Europe/Amsterdam); it is ignored`);
-  return zone;
+  return { configured: zone, rejected: zone ? null : value.trim() };
 }
 
 /** What an adapter passes to each tick. */
@@ -724,6 +759,18 @@ export function runScheduled(app: HousekeyApp, platform: TickPlatform): Promise<
   const scheduler = schedulers.get(app);
   if (!scheduler) throw new Error('runScheduled needs an app made by createHousekey');
   return scheduler.tick(platform);
+}
+
+const routers = new WeakMap<HousekeyApp, () => void>();
+
+/**
+ * Registers the app's routes now instead of on its first request, and throws what registering
+ * throws. For adapters whose process starts once (Node), so a broken route stops startup.
+ */
+export function registerAppRoutes(app: HousekeyApp): void {
+  const route = routers.get(app);
+  if (!route) throw new Error('registerAppRoutes needs an app made by createHousekey');
+  route();
 }
 
 const migrators = new WeakMap<HousekeyApp, () => Promise<void>>();

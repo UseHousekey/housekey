@@ -34,6 +34,7 @@ export default defineConfig({
         resolve: { alias: sources('test/support/db-d1.ts') },
         test: {
           name: 'workers',
+          setupFiles: ['./test/support/workers-setup.ts'],
           include: [...portableTests, 'packages/cloudflare/test/**/*.test.ts', 'test/workers/**/*.test.ts'],
         },
       },

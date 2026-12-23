@@ -207,7 +207,7 @@ describe('module secrets at runtime', () => {
     expect((await core.request('/api/plain', { headers: cookieHeader(token) })).status).toBe(200);
 
     expect(errors).toHaveBeenCalledTimes(1);
-    expect(logged()).toBe('housekey: module "light" is not configured: secret LIGHT_HA_TOKEN is not set (or empty), so its routes answer 503 module_unconfigured; set it as a Worker secret or environment variable and restart or redeploy (the admin section lists them under Roles)');
+    expect(logged()).toBe('housekey: module "light" is not configured: secret LIGHT_HA_TOKEN is not set (or empty), so its routes answer 503 module_unconfigured; set it as a Worker secret or environment variable and restart or redeploy (the admin section lists them under House settings)');
     expect(logged()).not.toContain('http://ha.local:8123');
   });
 

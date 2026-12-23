@@ -223,4 +223,3 @@ export const schema = {
   hkPushSubscription,
 };
 
-export type HkSchema = typeof schema;

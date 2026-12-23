@@ -4,7 +4,7 @@ import { livePublisher, type LivePlatform } from './live.js';
 import type { HousekeyModule } from './modules.js';
 import { notifier, pushBudget, type Notifier, type Notify, type PushBudget } from './notify.js';
 import { hkJob } from './schema.js';
-import { localTime } from './timezone.js';
+import { DEFAULT_TIME_ZONE, localTime } from './timezone.js';
 
 /**
  * Code a module runs on its own: every few minutes (`every`) or once a day at a set time (`at`).
@@ -117,7 +117,8 @@ function minuteOf(at: number): number {
 export interface JobTickOptions {
   live?: LivePlatform;
   waitUntil(promise: Promise<unknown>): void;
-  timeZone: string;
+  /** Reads the instance time zone; the returned function gives its name, worked out on first call. Read only when a tick needs it. */
+  timeZone(): Promise<() => string>;
   /** Aborted when the server stops; no job starts after that, and every run's `signal` follows it. */
   signal?: AbortSignal;
   /** The tick's time (Cloudflare: the cron event's scheduled time); the clock's time when absent. */
@@ -195,6 +196,11 @@ export class JobScheduler {
     const now = options.now ?? this.#clock();
     const { orm } = this.#db;
     const rows = await orm.select().from(hkJob);
+    // Reading the zone costs a query and, in a fresh isolate, loading the runtime's time zone data.
+    // Only `at` jobs need it to tell whether they are due; other jobs only once one of them runs.
+    const zoneOf = this.hasDailyJobs ? await options.timeZone() : null;
+    const dailyZone = zoneOf?.() ?? null;
+    const due: ((timeZone: () => string) => Promise<string | null>)[] = [];
     const known = new Map(rows.map((row) => [`${row.module}/${row.job}`, row]));
     const runs: Promise<string | null>[] = [];
     const budget = pushBudget(options.pushDeviceLimit);
@@ -210,14 +216,18 @@ export class JobScheduler {
         }
         continue;
       }
-      if (row === undefined && job.at !== undefined && localTime(now, options.timeZone).minutes > atMinutes(job.at)) {
+      if (row === undefined && job.at !== undefined && localTime(now, dailyZone!).minutes > atMinutes(job.at)) {
         runs.push(this.#recordAsRun(scheduled, now).then(() => null));
         continue;
       }
       const lastRun = row?.lastRun ?? null;
-      if (!isJobDue(job, lastRun, now, options.timeZone)) continue;
+      if (!isJobDue(job, lastRun, now, dailyZone ?? DEFAULT_TIME_ZONE)) continue;
       const takeover = row?.runningUntil != null;
-      runs.push(this.#claimAndRun(scheduled, row === undefined, lastRun, takeover, now, options, budget).then((ran) => (ran ? name : null)));
+      due.push((timeZone) => this.#claimAndRun(scheduled, row === undefined, lastRun, takeover, now, timeZone, options, budget).then((ran) => (ran ? name : null)));
+    }
+    if (due.length > 0) {
+      const timeZone = zoneOf ?? (await options.timeZone());
+      runs.push(...due.map((start) => start(timeZone)));
     }
     return (await Promise.all(runs)).filter((name): name is string => name !== null);
   }
@@ -231,7 +241,7 @@ export class JobScheduler {
     }
   }
 
-  async #claimAndRun(scheduled: ScheduledJob, insert: boolean, lastRun: number | null, takeover: boolean, now: number, options: JobTickOptions, budget: PushBudget | undefined): Promise<boolean> {
+  async #claimAndRun(scheduled: ScheduledJob, insert: boolean, lastRun: number | null, takeover: boolean, now: number, timeZone: () => string, options: JobTickOptions, budget: PushBudget | undefined): Promise<boolean> {
     const { module, job } = scheduled;
     const { orm } = this.#db;
     const name = `${module.id}/${job.id}`;
@@ -251,7 +261,7 @@ export class JobScheduler {
     if (takeover) console.warn(`housekey: module ${module.id}: job ${job.id}'s previous run did not finish (stopped or crashed); running it again`);
     this.#running.add(name);
     try {
-      await this.#run(scheduled, now, options, budget);
+      await this.#run(scheduled, now, timeZone, options, budget);
     } finally {
       this.#running.delete(name);
       this.#warnedOverrun.delete(name);
@@ -267,7 +277,7 @@ export class JobScheduler {
     return true;
   }
 
-  async #run(scheduled: ScheduledJob, now: number, options: JobTickOptions, budget: PushBudget | undefined): Promise<void> {
+  async #run(scheduled: ScheduledJob, now: number, timeZone: () => string, options: JobTickOptions, budget: PushBudget | undefined): Promise<void> {
     const { module, job } = scheduled;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -281,7 +291,9 @@ export class JobScheduler {
         publish: livePublisher(module, options.live, options.waitUntil, false),
         notify: notifier(module, this.#notifier, { budget }),
         now,
-        timeZone: options.timeZone,
+        get timeZone() {
+          return timeZone();
+        },
         signal: controller.signal,
       });
     } catch (err) {

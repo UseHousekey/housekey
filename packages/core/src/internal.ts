@@ -15,6 +15,7 @@ export {
   CLEAR_SITE_DATA,
   hasJobs,
   migrateApp,
+  registerAppRoutes,
   runScheduled,
 } from './app.js';
 export {

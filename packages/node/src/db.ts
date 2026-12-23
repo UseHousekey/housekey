@@ -2,7 +2,6 @@ import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import type { HkDb } from '@housekey/core';
-import { schema } from '@housekey/core/internal';
 import { is } from '@housekey/core/drizzle';
 import { proxyDrizzle as drizzle, SQLiteRaw } from '@housekey/core/drivers';
 import { ConfigError } from './config.js';
@@ -96,7 +95,7 @@ function execute(database: DatabaseSync, sql: string, params: unknown[], method:
  * synchronous no other query on this connection can run in between.
  */
 export function sqliteDb(database: DatabaseSync): HkDb {
-  const orm = drizzle(async (sql, params, method) => execute(database, sql, params, method, true) as { rows: never[] }, { schema });
+  const orm = drizzle(async (sql, params, method) => execute(database, sql, params, method, true) as { rows: never[] });
   const session = (orm as unknown as { session: { prepareQuery: (...args: unknown[]) => { client: unknown } } }).session;
   const prepareQuery = session.prepareQuery.bind(session);
   // The proxy driver gives its callback no way to tell builder queries from raw ones; the prepared query knows.

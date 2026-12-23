@@ -397,9 +397,14 @@ function checkModule(module: HousekeyModule, problems: string[]): ModuleRoute[] 
 /**
  * Checks every module once, at startup: ids, reserved ids, permission ids and prefixes, secret ids,
  * migration ids and SQL, the permission or secret of every route, live topics, jobs, and a remote
- * module's target and options. Throws a `ModuleError` that lists all problems.
+ * module's target and options. Throws a `ModuleError` that lists all problems. The result is reused
+ * for the same list, so neither the list nor its modules may change after they are validated.
  */
 export function validateModules(modules: readonly HousekeyModule[]): RegisteredModule[] {
+  // An adapter checks the list when its entry loads and the core checks it again when it is built;
+  // the result for the same modules is the same, so the second check reuses the first.
+  const checked = validated.get(modules);
+  if (checked && checked.length === modules.length && checked.every((r, i) => r.module === modules[i])) return [...checked];
   const problems: string[] = [];
   const ids = new Set<string>();
   const registered: RegisteredModule[] = [];
@@ -414,8 +419,11 @@ export function validateModules(modules: readonly HousekeyModule[]): RegisteredM
     registered.push({ module, routes });
   }
   if (problems.length > 0) throw new ModuleError(problems);
-  return registered;
+  validated.set(modules, registered);
+  return [...registered];
 }
+
+const validated = new WeakMap<readonly HousekeyModule[], readonly RegisteredModule[]>();
 
 /** Module migrations in registration order, recorded as `<moduleId>/<migration id>`. */
 export function moduleMigrations(registered: readonly RegisteredModule[]): Migration[] {
@@ -431,12 +439,8 @@ export interface ModuleSecrets {
   values: ReadonlyMap<string, Readonly<Record<string, string>>>;
   /** By module id: the required secrets that are not set. Such a module answers 503 and runs no jobs. */
   missing: ReadonlyMap<string, readonly string[]>;
-  /** By module id: the optional secrets that are not set; only the routes they guard answer 503. */
-  optionalMissing: ReadonlyMap<string, readonly string[]>;
   /** By module id: secrets that guard a route and were given a value too short to count. */
   tooShort: ReadonlyMap<string, readonly string[]>;
-  /** By module id: the secrets that guard one of its routes. */
-  guarded: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /**
@@ -448,14 +452,11 @@ export interface ModuleSecrets {
 export function readModuleSecrets(registered: readonly RegisteredModule[], source: SecretSource | undefined): ModuleSecrets {
   const values = new Map<string, Readonly<Record<string, string>>>();
   const missing = new Map<string, readonly string[]>();
-  const optionalMissing = new Map<string, readonly string[]>();
   const tooShort = new Map<string, readonly string[]>();
-  const guarded = new Map<string, ReadonlySet<string>>();
   for (const { module, routes } of registered) {
     const guards = new Set(routes.flatMap((route) => ('secret' in route ? [route.secret] : [])));
     const own: Record<string, string> = {};
     const unset: string[] = [];
-    const unsetOptional: string[] = [];
     const short: string[] = [];
     for (const { id, optional } of module.secrets ?? []) {
       const raw = source?.(id);
@@ -466,18 +467,19 @@ export function readModuleSecrets(registered: readonly RegisteredModule[], sourc
         own[id] = value;
         continue;
       }
-      (optional === true ? unsetOptional : unset).push(id);
+      if (optional !== true) unset.push(id);
     }
     values.set(module.id, Object.freeze(own));
-    guarded.set(module.id, guards);
     if (unset.length > 0) missing.set(module.id, unset);
-    if (unsetOptional.length > 0) optionalMissing.set(module.id, unsetOptional);
     if (short.length > 0) tooShort.set(module.id, short);
   }
-  return { values, missing, optionalMissing, tooShort, guarded };
+  return { values, missing, tooShort };
 }
 
-/** Logs one line per module with a missing or too short secret, naming the ids, never a value. */
+/**
+ * Logs one line per module with a missing required secret and one per too short secret, naming the
+ * ids, never a value. An optional secret that is left empty is logged by the first request it turns away.
+ */
 export function logMissingSecrets(secrets: ModuleSecrets): void {
   const notGiven = (id: string, ids: readonly string[]) => ids.filter((secret) => !secrets.tooShort.get(id)?.includes(secret));
   for (const [id, short] of secrets.tooShort) {
@@ -495,18 +497,7 @@ export function logMissingSecrets(secrets: ModuleSecrets): void {
     }
     const one = unset.length === 1;
     console.error(
-      `housekey: module "${id}" is not configured: ${one ? 'secret' : 'secrets'} ${unset.join(', ')} ${one ? 'is' : 'are'} not set (or empty), so its routes answer 503 module_unconfigured; set ${one ? 'it as a Worker secret or environment variable' : 'them as Worker secrets or environment variables'} and restart or redeploy (the admin section lists them under Roles)`,
-    );
-  }
-  for (const [id, all] of secrets.optionalMissing) {
-    const unset = notGiven(id, all);
-    if (unset.length === 0) continue;
-    const one = unset.length === 1;
-    const guards = unset.some((secret) => secrets.guarded.get(id)?.has(secret));
-    console.log(
-      `housekey: module "${id}": optional ${one ? 'secret' : 'secrets'} ${unset.join(', ')} ${one ? 'is' : 'are'} not set, so ${
-        guards ? `the routes ${one ? 'it guards' : 'they guard'} answer 503 module_unconfigured; the module's other routes work` : `the module works without ${one ? 'it' : 'them'}`
-      }`,
+      `housekey: module "${id}" is not configured: ${one ? 'secret' : 'secrets'} ${unset.join(', ')} ${one ? 'is' : 'are'} not set (or empty), so its routes answer 503 module_unconfigured; set ${one ? 'it as a Worker secret or environment variable' : 'them as Worker secrets or environment variables'} and restart or redeploy (the admin section lists them under House settings)`,
     );
   }
 }
@@ -599,19 +590,29 @@ export function moduleRedactor(own: Readonly<Record<string, string>>): (err: unk
  * Routes are matched in registration order, as the app itself matches them.
  */
 export function secretRouteMatcher(registered: readonly RegisteredModule[]): (request: Request) => Promise<boolean> {
-  if (!registered.some(({ routes }) => routes.some((route) => 'secret' in route))) return async () => false;
-  const router = new Hono();
-  for (const { module, routes } of registered) {
-    for (const route of routes) {
-      const base = `/api/${module.id}${route.path}`;
-      const status = 'secret' in route ? 200 : 204;
-      router.on(route.method.toUpperCase(), [base, `${base}/`], () => new Response(null, { status }));
+  const guarding = registered.filter(({ routes }) => routes.some((route) => 'secret' in route)).map(({ module }) => `/api/${module.id}`);
+  if (guarding.length === 0) return async () => false;
+  let router: Hono | null = null;
+  const build = (): Hono => {
+    const built = new Hono();
+    for (const { module, routes } of registered) {
+      for (const route of routes) {
+        const base = `/api/${module.id}${route.path}`;
+        const status = 'secret' in route ? 200 : 204;
+        built.on(route.method.toUpperCase(), [base, `${base}/`], () => new Response(null, { status }));
+      }
     }
-  }
+    return built;
+  };
   const methods = new Set(['GET', 'HEAD', ...METHODS.map((m) => m.toUpperCase())]);
   return async (request) => {
     // Other methods (TRACE, CONNECT, …) never reach a module route, and some can't even make a Request.
     if (!methods.has(request.method.toUpperCase())) return false;
+    // Most API requests are outside the modules with guarded routes; they skip the router. A path with
+    // percent escapes goes to the router, which decodes it as the app's router does.
+    const path = new URL(request.url).pathname;
+    if (!path.includes('%') && !guarding.some((base) => path === base || path.startsWith(`${base}/`))) return false;
+    router ??= build();
     return (await router.fetch(new Request(request.url, { method: request.method }))).status === 200;
   };
 }
@@ -631,6 +632,7 @@ export function secretRouteMatcher(registered: readonly RegisteredModule[]): (re
  */
 export function registerModuleRoutes(app: HousekeyApp, deps: CoreDeps, registered: readonly RegisteredModule[], secrets: ModuleSecrets): void {
   const { svc } = deps;
+  const reportedUnset = new Set<string>();
   for (const { module, routes } of registered) {
     const ownSecrets: Readonly<Record<string, string>> = secrets.values.get(module.id) ?? Object.freeze({});
     const unconfigured = secrets.missing.has(module.id);
@@ -700,8 +702,25 @@ export function registerModuleRoutes(app: HousekeyApp, deps: CoreDeps, registere
           errorResponse('rate_limited', 'Too many wrong values from this address; try again after Retry-After seconds', {
             'Retry-After': String(retryAfter),
           });
+        // A missing required or too short secret was logged at startup. An optional one is often left
+        // empty on purpose, and Workers start isolates many times an hour, so it is logged only when a
+        // caller is turned away for it, once per isolate.
+        const reportUnset =
+          !unconfigured && expected === undefined && !secrets.tooShort.get(module.id)?.includes(route.secret)
+            ? () => {
+                const key = `${module.id}/${route.secret}`;
+                if (reportedUnset.has(key)) return;
+                reportedUnset.add(key);
+                console.warn(
+                  `housekey: module "${module.id}": ${where} answered 503 module_unconfigured: optional secret ${route.secret} is not set, and the routes it guards answer 503 until it is (the admin section lists it under House settings)`,
+                );
+              }
+            : null;
         handler = async (c) => {
-          if (unconfigured || expected === undefined) return errorResponse('module_unconfigured');
+          if (unconfigured || expected === undefined) {
+            reportUnset?.();
+            return errorResponse('module_unconfigured');
+          }
           const presented = bearerValue(c.req.raw);
           // A request without a bearer value is no guess at the secret, so it doesn't count toward the lockout.
           if (presented === null) return refuse('no Authorization: Bearer header');
