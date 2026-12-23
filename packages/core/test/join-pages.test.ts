@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { hkInvite, invites, people, templateCsp, withoutName, type HousekeyAppEntry } from '@housekey/core/internal';
 import { eq } from 'drizzle-orm';
 import { apps } from '../../../test/generated/registry';
-import { cookieHeader, joinAs, makeCore, ORIGIN, postJoin, type MakeCoreOptions, type TestCore } from '../../testing/src/helpers';
+import { cookieHeader, joinAs, makeCore, ORIGIN, postJoin, sessionTokenFrom, type MakeCoreOptions, type TestCore } from '../../testing/src/helpers';
 
 const hello = apps.find((a) => a.id === 'hello')!;
 const second = apps.find((a) => a.id === 'second')!;
@@ -159,7 +159,7 @@ describe('join page from a join.html template', () => {
     expect(body).not.toContain('<img src=x');
     expect(body).toMatch(/<main><h1>[^<]*<\/h1>\n<div class="hk-frame">\n\n\n<form method="post">\n<button type="submit" class="hk-button">Join<\/button>\n<\/form>\n<\/div>\n<\/main><\/body>\n<\/html>\n$/);
     expect(body).toContain('<meta name="robots" content="noindex">');
-    expect(body).toContain('<link rel="stylesheet" href="/_hk/hk.css">\n<link rel="stylesheet" href="/_hk/theme/second.css">\n<meta property="og:type"');
+    expect(body).toContain('<link rel="stylesheet" href="/_hk/hk.css">\n<link rel="stylesheet" href="/_hk/theme/second.css">\n<script src="/_hk/clear.js" defer></script>\n<meta property="og:type"');
     expect(body).toContain('<link rel="stylesheet" href="/apps/hello/page.css">\n</head>\n<body class="invite">');
     expect(res.headers.get('Referrer-Policy')).toBe('same-origin');
     expect(res.headers.get('X-Robots-Tag')).toBe('noindex');
@@ -167,11 +167,11 @@ describe('join page from a join.html template', () => {
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
   });
 
-  it('is served with a policy that blocks scripts and limits styles and images to the app', async () => {
+  it('is served with a policy that blocks all scripts but the framework clearing script and limits styles and images to the app', async () => {
     const app: HousekeyAppEntry = { ...second, join: { template: { head: '<style>p{}</style>\n', body: page, styleHashes: ["'sha256-RCEd8KCOh/xIYxbWlEGL0nbd2ru1z/YxQUk4ap5nIZw='"] } } };
     const { res } = await joinPage({ apps: [app] });
     expect(res.headers.get('Content-Security-Policy')).toBe(
-      "default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; " +
+      `default-src 'none'; script-src ${ORIGIN}/_hk/clear.js; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; ` +
         `style-src ${ORIGIN}/_hk/hk.css ${ORIGIN}/_hk/theme/second.css ${ORIGIN}/apps/second/ 'sha256-RCEd8KCOh/xIYxbWlEGL0nbd2ru1z/YxQUk4ap5nIZw='; ` +
         `img-src ${ORIGIN}/_hk/icon.svg ${ORIGIN}/apps/second/; font-src ${ORIGIN}/apps/second/`,
     );
@@ -203,7 +203,7 @@ describe('join page from a join.html template', () => {
   it('serves a built template from the registry', async () => {
     const { res, body } = await joinPage({ apps: [second] });
     expect(second.join?.template).toBeDefined();
-    expect(res.headers.get('Content-Security-Policy')).toContain("script-src 'none'");
+    expect(res.headers.get('Content-Security-Policy')).toContain(`script-src ${ORIGIN}/_hk/clear.js;`);
     expect(body).toContain('<link rel="stylesheet" href="/apps/second/join.css">');
     expect(body).toContain('<h1>Hi Alice</h1>');
   });
@@ -248,7 +248,7 @@ describe('welcome page', () => {
     expect(body).toContain('<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>');
   });
 
-  it('renders welcome.html with the pairing form at {{pair}}, under a policy that blocks scripts', async () => {
+  it('renders welcome.html with the pairing form at {{pair}}, under a policy that blocks all scripts but the framework clearing script', async () => {
     const app = withTemplate(hello, 'welcome', '<body><main><h1>The Smith family app</h1>\n{{pair}}\n<p>Ask for an invite.</p></main></body>');
     const { res, body } = await welcome({ apps: [app] }, { headers: { 'User-Agent': IPHONE } });
     expect(res.status).toBe(200);
@@ -257,7 +257,7 @@ describe('welcome page', () => {
     expect(body).toContain('</section>\n</div>\n<p>Ask for an invite.</p>');
     expect(body).toContain('<meta name="robots" content="noindex">');
     expect(res.headers.get('Content-Security-Policy')).toBe(
-      "default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; " +
+      `default-src 'none'; script-src ${ORIGIN}/_hk/clear.js; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; ` +
         `style-src ${ORIGIN}/_hk/hk.css ${ORIGIN}/_hk/theme/hello.css ${ORIGIN}/apps/hello/; img-src ${ORIGIN}/_hk/icon.svg ${ORIGIN}/apps/hello/; font-src ${ORIGIN}/apps/hello/`,
     );
     expect(res.headers.get('Vary')).toBe('Cookie, User-Agent');
@@ -285,7 +285,7 @@ describe('welcome page', () => {
     const body = await wrong.text();
     expect(body).toContain('<section class="hk-pair hk-pair-shown">');
     expect(body).toContain('<p class="hk-notice" role="alert">That code did not work.');
-    expect(wrong.headers.get('Content-Security-Policy')).toContain("script-src 'none'");
+    expect(wrong.headers.get('Content-Security-Policy')).toContain(`script-src ${ORIGIN}/_hk/clear.js;`);
 
     const { token } = await joinAs(core, 'Alice');
     const created = await core.request('/api/me/pair-code', { method: 'POST', headers: { Origin: ORIGIN, ...cookieHeader(token) } });
@@ -360,5 +360,59 @@ describe('preview text without the name', () => {
     ['{name}', ''],
   ])('%s → %s', (text, expected) => {
     expect(withoutName(text)).toBe(expected);
+  });
+});
+
+describe('clearing what apps stored on the device', () => {
+  const LOAD = '<script src="/_hk/clear.js" defer></script>';
+
+  it('clears as the welcome page loads, built-in or from welcome.html, and after a wrong pairing code', async () => {
+    for (const apps of [[], [hello], [withTemplate(hello, 'welcome', '<body><main>{{pair}}{{admin}}</main></body>')]]) {
+      const core = await makeCore({ apps });
+      const body = await (await core.request('/', { headers: { 'User-Agent': IPHONE } })).text();
+      expect(body).toContain(LOAD);
+      const wrong = await core.request('/pair', {
+        method: 'POST',
+        headers: { Origin: ORIGIN, 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': IPHONE },
+        body: 'code=00000000',
+      });
+      expect(await wrong.text()).toContain(LOAD);
+    }
+  });
+
+  it('keeps the data after a wrong pairing code sent from a device that is signed in by now', async () => {
+    const core = await makeCore({ apps: [hello] });
+    const bob = await joinAs(core, 'Bob');
+    const wrong = await core.request('/pair', {
+      method: 'POST',
+      headers: { Origin: ORIGIN, 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': IPHONE, ...cookieHeader(bob.token) },
+      body: 'code=00000000',
+    });
+    expect(wrong.status).toBe(400);
+    expect(await wrong.text()).not.toContain('/_hk/clear.js');
+  });
+
+  it('on a join page clears as it loads without a working session, and not at all for a signed-in device', async () => {
+    for (const apps of [[hello], [withTemplate(second, 'join', '<body><main>{{join}}</main></body>')]]) {
+      const core = await makeCore({ apps });
+      const { invite } = await inviteFor(core, 'Alice');
+      const fresh = await (await core.request(`/join/${invite.token}`)).text();
+      expect(fresh).toContain(LOAD);
+      const dead = await (await core.request(`/join/${invite.token}`, { headers: cookieHeader('Z'.repeat(43)) })).text();
+      expect(dead).toContain(LOAD);
+      const bob = await joinAs(core, 'Bob');
+      const signedIn = await (await core.request(`/join/${invite.token}`, { headers: cookieHeader(bob.token) })).text();
+      expect(signedIn).not.toContain('/_hk/clear.js');
+    }
+  });
+
+  it('clears on the "link already used" page, but not on pages a signed-in device sees', async () => {
+    const core = await makeCore({ apps: [hello] });
+    const { invite } = await inviteFor(core, 'Alice');
+    const alice = sessionTokenFrom(await postJoin(core, invite.token));
+    expect(await (await core.request(`/join/${invite.token}`)).text()).toContain(LOAD);
+    const bob = await joinAs(core, 'Bob');
+    expect(await (await core.request(`/join/${invite.token}`, { headers: cookieHeader(bob.token) })).text()).not.toContain('/_hk/clear.js');
+    expect((await core.request(`/join/${invite.token}`, { headers: cookieHeader(alice) })).status).toBe(303);
   });
 });

@@ -23,9 +23,10 @@ const neverCached = (path: string) =>
   path === '/pair' ||
   path === '/setup' ||
   path.startsWith('/manifest/');
-// Registered before Workbox's listeners: these requests skip the service worker entirely, so they are
-// never cached and navigations keep their real Fetch Metadata (the admin page is only served to
-// top-level navigations, which a re-issued fetch from here would not look like).
+// Registered before Workbox's listeners. These requests still start the worker and reach this
+// handler, which stops Workbox from seeing them and answers nothing, so the browser fetches them
+// itself: they are never cached and navigations keep their real Fetch Metadata (the admin page is
+// only served to top-level navigations, which a re-issued fetch from here would not look like).
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin === self.location.origin && neverCached(url.pathname)) event.stopImmediatePropagation();

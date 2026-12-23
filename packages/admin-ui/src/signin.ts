@@ -1,5 +1,6 @@
 // Served as /_hk/signin.js: signs the admin in with a passkey on /admin/ when the device has no admin session.
 import { browserSupportsWebAuthn, startAuthentication } from '@simplewebauthn/browser';
+import { clearDeviceData } from '../../client/src/clear.js';
 
 const root = document.getElementById('hk-signin');
 const button = document.getElementById('hk-signin-button') as HTMLButtonElement | null;
@@ -55,6 +56,8 @@ async function signIn(): Promise<boolean> {
   }
   const done = await post<Record<string, never>>('/api/hk/signin/verify', { challengeId: started.data.challengeId, response });
   if (!done.ok) return fail(failure(done));
+  // The device may have been signed in as someone else, whose apps' data must not stay readable.
+  await clearDeviceData();
   location.reload();
   return true;
 }

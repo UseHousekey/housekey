@@ -14,9 +14,42 @@ interface FakeDocument {
 }
 
 let doc: FakeDocument;
-let location: { assign: ReturnType<typeof vi.fn>; reload: ReturnType<typeof vi.fn> };
+let location: { origin: string; assign: ReturnType<typeof vi.fn>; reload: ReturnType<typeof vi.fn>; replace: ReturnType<typeof vi.fn> };
 let deletedCaches: string[];
 let fetchMock: ReturnType<typeof vi.fn>;
+/** What an app left on the device: caches, web storage and IndexedDB databases. */
+let device: {
+  caches: string[];
+  local: Map<string, string>;
+  session: Map<string, string>;
+  databases: string[] | null;
+  deletedDatabases: string[];
+  /** A database delete that never finishes, as when another tab keeps it open and the browser never reports it. */
+  hangDelete: boolean;
+};
+
+function fakeStorage(map: () => Map<string, string>): Storage {
+  return {
+    getItem: (k: string) => map().get(k) ?? null,
+    setItem: (k: string, v: string) => void map().set(k, v),
+    removeItem: (k: string) => void map().delete(k),
+    clear: () => map().clear(),
+  } as unknown as Storage;
+}
+
+function leaveAppData(): void {
+  device.caches = ['hk-pages', 'hk-apps', 'workbox-precache-v2-https://hk.test/', 'notes-images'];
+  device.local = new Map([['notes.draft.p1', 'Buy milk'], ['hk.locale', 'nl']]);
+  device.session = new Map([['notes.scroll', '120']]);
+  device.databases = ['notes', 'workbox-expiration'];
+}
+
+function expectAppDataGone(): void {
+  expect(deletedCaches.sort()).toEqual(['hk-apps', 'hk-pages', 'notes-images']);
+  expect([...device.local]).toEqual([['hk.locale', 'nl']]);
+  expect(device.session.size).toBe(0);
+  expect(device.deletedDatabases).toEqual(['notes']);
+}
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -60,15 +93,35 @@ async function loadClient(): Promise<Client> {
 
 beforeEach(() => {
   doc = { visibilityState: 'visible', scriptData: null, listeners: new Map(), appended: [] };
-  location = { assign: vi.fn(), reload: vi.fn() };
+  location = { origin: 'https://hk.test', assign: vi.fn(), reload: vi.fn(), replace: vi.fn() };
   deletedCaches = [];
+  device = { caches: ['hk-pages', 'hk-apps'], local: new Map(), session: new Map(), databases: [], deletedDatabases: [], hangDelete: false };
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   vi.stubGlobal('location', location);
   vi.stubGlobal('caches', {
+    keys: async () => [...device.caches],
     delete: async (name: string) => {
       deletedCaches.push(name);
+      device.caches = device.caches.filter((c) => c !== name);
       return true;
+    },
+  });
+  vi.stubGlobal('localStorage', fakeStorage(() => device.local));
+  vi.stubGlobal('sessionStorage', fakeStorage(() => device.session));
+  vi.stubGlobal('indexedDB', {
+    get databases() {
+      return device.databases === null ? undefined : async () => device.databases!.map((name) => ({ name, version: 1 }));
+    },
+    deleteDatabase: (name: string) => {
+      const request: { onsuccess?: () => void; onerror?: () => void; onblocked?: () => void } = {};
+      if (!device.hangDelete) {
+        setTimeout(() => {
+          device.deletedDatabases.push(name);
+          request.onsuccess?.();
+        }, 0);
+      }
+      return request;
     },
   });
   vi.stubGlobal('document', {
@@ -151,37 +204,54 @@ describe('api()', () => {
     await expect(client.api('notes')).rejects.toMatchObject({ status: 0, code: 'network' });
   });
 
-  it('on 401 revoked clears the app caches and shows the no-access screen', async () => {
+  it("on 401 revoked shows the no-access screen and clears what apps stored, but not the worker's own data or the instance language", async () => {
+    leaveAppData();
     const client = await loadClient();
     fetchMock.mockResolvedValueOnce(json(401, { error: 'revoked' }));
     await expect(client.api('notes')).rejects.toMatchObject({ status: 401, code: 'revoked' });
-    expect(deletedCaches.sort()).toEqual(['hk-apps', 'hk-pages']);
+    expectAppDataGone();
     expect(doc.appended).toHaveLength(1);
-    expect(location.assign).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
   });
 
-  it('on 401 unauthenticated goes to /', async () => {
+  it('on 401 unauthenticated clears what apps stored, then goes to /', async () => {
+    leaveAppData();
     doc.scriptData = { app: 'hello', version: 'v1' };
     const client = await loadClient();
+    location.replace.mockImplementation(() => expectAppDataGone());
     fetchMock.mockResolvedValueOnce(json(401, { error: 'unauthenticated' }));
     await expect(client.api('notes')).rejects.toMatchObject({ code: 'unauthenticated' });
-    expect(location.assign).toHaveBeenCalledWith('/');
+    expect(location.replace).toHaveBeenCalledWith('/');
   });
 
   it('on 401 unauthenticated only throws on a page not served by Housekey (a dev server)', async () => {
+    leaveAppData();
     const client = await loadClient();
     fetchMock.mockResolvedValueOnce(json(401, { error: 'unauthenticated' }));
     await expect(client.api('notes')).rejects.toMatchObject({ code: 'unauthenticated' });
-    expect(location.assign).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(deletedCaches).toEqual([]);
+    expect(device.local.size).toBe(2);
   });
 
   it('handleStatus() runs the same handling for responses fetched elsewhere', async () => {
     const client = await loadClient();
     await client.handleStatus(403, { error: 'forbidden' });
     expect(doc.appended).toHaveLength(0);
+    leaveAppData();
     await client.handleStatus(401, { error: 'revoked' });
-    expect(deletedCaches.sort()).toEqual(['hk-apps', 'hk-pages']);
+    expectAppDataGone();
     expect(doc.appended).toHaveLength(1);
+  });
+
+  it('clears web storage and caches where the browser cannot list its databases', async () => {
+    leaveAppData();
+    device.databases = null;
+    const client = await loadClient();
+    await client.handleStatus(401, { error: 'revoked' });
+    expect(deletedCaches.sort()).toEqual(['hk-apps', 'hk-pages', 'notes-images']);
+    expect([...device.local.keys()]).toEqual(['hk.locale']);
+    expect(device.deletedDatabases).toEqual([]);
   });
 
   it('rejects paths that leave the module, and json with GET or HEAD, before fetching', async () => {
@@ -205,6 +275,92 @@ describe('api()', () => {
     await expect(bad).rejects.toThrow(TypeError);
     await expect(client.api('notes', 'items')).rejects.toThrow(/path/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('me() on a device that held another person', () => {
+  it('remembers the first person without clearing anything', async () => {
+    leaveAppData();
+    device.local.delete('hk.person');
+    doc.scriptData = { app: 'hello', version: 'v1' };
+    const client = await loadClient();
+    fetchMock.mockResolvedValue(json(200, ME));
+    await client.me();
+    expect(device.local.get('hk.person')).toBe('p1');
+    expect(deletedCaches).toEqual([]);
+    expect(location.reload).not.toHaveBeenCalled();
+  });
+
+  it('clears the earlier person\'s data and reloads before the app goes on', async () => {
+    leaveAppData();
+    device.local.set('hk.person', 'p0');
+    doc.scriptData = { app: 'hello', version: 'v1' };
+    const client = await loadClient();
+    fetchMock.mockResolvedValue(json(200, ME));
+    let resolved = false;
+    void client.me().then(() => (resolved = true));
+    await vi.waitFor(() => expect(location.reload).toHaveBeenCalledTimes(1));
+    expect(deletedCaches.sort()).toEqual(['hk-apps', 'hk-pages', 'notes-images']);
+    expect(device.deletedDatabases).toEqual(['notes']);
+    expect([...device.local].sort()).toEqual([['hk.locale', 'nl'], ['hk.person', 'p1']]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(resolved).toBe(false);
+  });
+
+  it('keeps everything while the admin views the app as someone', async () => {
+    leaveAppData();
+    device.local.set('hk.person', 'admin');
+    doc.scriptData = { app: 'hello', version: 'v1' };
+    const client = await loadClient();
+    fetchMock.mockResolvedValue(json(200, { ...ME, viewAs: { adminName: 'Grandma' } }));
+    await client.me();
+    expect(device.local.get('hk.person')).toBe('admin');
+    expect(deletedCaches).toEqual([]);
+  });
+
+  it('clears without reloading on a page not served by Housekey (a dev server)', async () => {
+    leaveAppData();
+    device.local.set('hk.person', 'p0');
+    const client = await loadClient();
+    fetchMock.mockResolvedValue(json(200, ME));
+    expect((await client.me()).person.id).toBe('p1');
+    expect(device.local.has('notes.draft.p1')).toBe(false);
+    expect(location.reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('what clearing reaches besides storage and caches', () => {
+  it('removes the private file system and storage buckets, and closes shown notifications', async () => {
+    const removed: string[] = [];
+    const bucketsDeleted: string[] = [];
+    const close = vi.fn();
+    vi.stubGlobal('navigator', {
+      storage: {
+        getDirectory: async () => ({
+          async *keys() {
+            yield* ['app.sqlite3', 'photos'];
+          },
+          removeEntry: async (name: string, options: unknown) => {
+            expect(options).toEqual({ recursive: true });
+            removed.push(name);
+          },
+        }),
+      },
+      storageBuckets: { keys: async () => ['drafts'], delete: async (name: string) => void bucketsDeleted.push(name) },
+      serviceWorker: { getRegistration: async () => ({ getNotifications: async () => [{ close }, { close }] }) },
+    });
+    const { clearDeviceData } = await import('../src/clear');
+    await clearDeviceData();
+    expect(removed.sort()).toEqual(['app.sqlite3', 'photos']);
+    expect(bucketsDeleted).toEqual(['drafts']);
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps only the precache of this origin, not every cache named like one', async () => {
+    device.caches = ['workbox-precache-v2-https://hk.test/', 'workbox-precache-mine', 'hk-apps'];
+    const { clearDeviceData } = await import('../src/clear');
+    await clearDeviceData();
+    expect(device.caches).toEqual(['workbox-precache-v2-https://hk.test/']);
   });
 });
 
@@ -233,21 +389,40 @@ describe('me() and can()', () => {
 });
 
 describe('signOut()', () => {
-  it('posts to /api/me/signout, clears caches and goes to /', async () => {
+  it('posts to /api/me/signout, clears what apps stored and then goes to /', async () => {
+    leaveAppData();
     const client = await loadClient();
+    location.replace.mockImplementation(() => expectAppDataGone());
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await client.signOut();
     expect(fetchMock).toHaveBeenCalledWith('/api/me/signout', { method: 'POST', credentials: 'same-origin' });
-    expect(deletedCaches.sort()).toEqual(['hk-apps', 'hk-pages']);
-    expect(location.assign).toHaveBeenCalledWith('/');
+    expect(location.replace).toHaveBeenCalledWith('/');
+  });
+
+  it('goes to / after a few seconds when clearing hangs', async () => {
+    vi.useFakeTimers();
+    leaveAppData();
+    device.hangDelete = true;
+    const client = await loadClient();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const done = client.signOut();
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(location.replace).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(location.replace).toHaveBeenCalledWith('/');
+    expect(device.local.has('notes.draft.p1')).toBe(false);
+    expect(deletedCaches).toContain('notes-images');
   });
 
   it('throws view_as_read_only and keeps local state while the admin views as someone', async () => {
     const client = await loadClient();
     fetchMock.mockResolvedValueOnce(json(403, { error: 'view_as_read_only', message: 'Read-only' }));
+    leaveAppData();
     await expect(client.signOut()).rejects.toMatchObject({ status: 403, code: 'view_as_read_only' });
     expect(deletedCaches).toEqual([]);
-    expect(location.assign).not.toHaveBeenCalled();
+    expect(device.local.size).toBe(2);
+    expect(location.replace).not.toHaveBeenCalled();
   });
 
   it('rejects without changing anything when offline or refused', async () => {
@@ -257,14 +432,14 @@ describe('signOut()', () => {
     fetchMock.mockResolvedValueOnce(json(500, { error: 'internal' }));
     await expect(client.signOut()).rejects.toMatchObject({ status: 500, code: 'internal' });
     expect(deletedCaches).toEqual([]);
-    expect(location.assign).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
   });
 
   it('treats 401 (already signed out) as done', async () => {
     const client = await loadClient();
     fetchMock.mockResolvedValueOnce(json(401, { error: 'revoked' }));
     await client.signOut();
-    expect(location.assign).toHaveBeenCalledWith('/');
+    expect(location.replace).toHaveBeenCalledWith('/');
   });
 });
 

@@ -285,7 +285,7 @@ describe('admin passkey sign-in', () => {
 
     const res = await signIn(admin.passkey, {}, cookieHeader(bob.token));
     expect(res.status).toBe(200);
-    expect(res.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
+    expect(res.headers.get('Clear-Site-Data')).toBeNull();
     expect(res.headers.get('Set-Cookie')).toMatch(new RegExp(`^${SESSION_COOKIE}=`));
     expect(res.headers.getSetCookie()).toHaveLength(1);
     const token = sessionTokenFrom(res);

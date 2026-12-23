@@ -213,22 +213,20 @@ describe('POST /join/:token', () => {
     expect(session?.expiresAt).toBe(core.clock.now + 400 * DAY_MS);
   });
 
-  it('clears site data only when the device already had a session cookie', async () => {
+  // Chrome on a phone holds a response with Clear-Site-Data for minutes; the page clears instead.
+  it('sends no Clear-Site-Data when a join replaces a live or a dead session cookie, only the new cookie', async () => {
     const { invite } = await inviteFor('Alice');
     const first = await postJoin(core, invite.token);
     expect(first.headers.get('Clear-Site-Data')).toBeNull();
     const bob = await inviteFor('Bob');
     const replacing = await postJoin(core, bob.invite.token, cookieHeader(sessionTokenFrom(first)));
     expect(replacing.status).toBe(303);
-    expect(replacing.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
-  });
-
-  it('sends Clear-Site-Data once when a join replaces a dead session cookie', async () => {
-    const { invite } = await inviteFor('Dora');
-    const res = await postJoin(core, invite.token, cookieHeader('Z'.repeat(43)));
-    expect(res.status).toBe(303);
-    expect(res.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
-    expect([...res.headers].filter(([name]) => name === 'clear-site-data')).toHaveLength(1);
+    expect(replacing.headers.get('Clear-Site-Data')).toBeNull();
+    const dora = await inviteFor('Dora');
+    const overDead = await postJoin(core, dora.invite.token, cookieHeader('Z'.repeat(43)));
+    expect(overDead.status).toBe(303);
+    expect(overDead.headers.get('Clear-Site-Data')).toBeNull();
+    expect(overDead.headers.getSetCookie()).toEqual([expect.stringMatching(/^__Host-hk_session=[A-Za-z0-9_-]{43};/)]);
   });
 
   it('sets the cookie with the exact attributes', async () => {

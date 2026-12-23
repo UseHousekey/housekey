@@ -195,13 +195,6 @@ function isViewAsExempt(method: string, path: string): boolean {
   return method === 'POST' && path === '/api/me/view-as/exit';
 }
 
-/**
- * Sent on sign-out and when a join or pairing replaces the device's session: removes the HTTP cache,
- * the service worker caches and registration, and app storage (localStorage, IndexedDB), but not
- * cookies. boot.js registers the service worker again on the next app page.
- */
-export const CLEAR_SITE_DATA = '"cache", "storage"';
-
 const APP_PATH = /^\/apps\/([^/]+)(\/.*)?$/;
 
 function noStoreNotFound(): Response {
@@ -352,10 +345,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
     // The new cookie replaces whatever the request carried; never append a clearing cookie after it.
     c.set('renewCookie', '');
     if (claimed.replacedSessionId !== null) resetLive(c);
-    const headers: Record<string, string> = { 'Set-Cookie': sessionCookie(token), 'Referrer-Policy': 'no-referrer' };
-    // The device was signed in before (maybe as someone else): drop what apps stored for that session.
-    if (readSessionToken(c.req.raw)) headers['Clear-Site-Data'] = CLEAR_SITE_DATA;
-    return redirect(303, '/', headers);
+    return redirect(303, '/', { 'Set-Cookie': sessionCookie(token), 'Referrer-Policy': 'no-referrer' });
   }
 
   // A Worker isolate that only runs the cron tick needs none of the routes, so they are added on the
@@ -378,10 +368,8 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
       if (c.res.status === 101) return;
       const renew = c.get('renewCookie');
       if (!isApiPath(c.req.path) && !renew) return;
-      let res = isApiPath(c.req.path) ? applyApiHeaders(c.res) : rewrap(c.res);
+      let res = isApiPath(c.req.path) ? applyApiHeaders(c.res, readSessionToken(c.req.raw) !== null) : rewrap(c.res);
       if (renew) res.headers.append('Set-Cookie', renew);
-      // A dead session (revoked, expired, disabled person, unknown token): also drop what apps stored for it.
-      if (renew === clearSessionCookie()) res.headers.set('Clear-Site-Data', CLEAR_SITE_DATA);
       replaceResponse(c, res);
     });
 
@@ -520,6 +508,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
         app: entry,
         origin: new URL(c.req.url).origin,
         signedInAs: current.status === 'active' && current.person.id !== invite.personId ? current.person.name : null,
+        clear: current.status !== 'active',
       });
     });
 
@@ -543,10 +532,12 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
         replacesTokenHash: await presentedTokenHash(c.req.raw),
       });
       if (result.status === 'ok') return sessionCreated(c, result.claimed);
+      // An old welcome tab can send a code after another tab signed this device in; keep that person's data.
+      const clear = (await auth(c)).status !== 'active';
       if (result.status === 'rate_limited') {
-        return welcomePage(locale, t, { ...welcomeLook(c.req.raw), pairError: 'rate_limited', status: 429, headers: { 'Retry-After': String(result.retryAfter) } });
+        return welcomePage(locale, t, { ...welcomeLook(c.req.raw), clear, pairError: 'rate_limited', status: 429, headers: { 'Retry-After': String(result.retryAfter) } });
       }
-      return welcomePage(locale, t, { ...welcomeLook(c.req.raw), pairError: 'invalid', status: 400 });
+      return welcomePage(locale, t, { ...welcomeLook(c.req.raw), clear, pairError: 'invalid', status: 400 });
     });
 
     app.get('/api/me', async (c) => {
@@ -604,7 +595,7 @@ export function createHousekey(options: HousekeyOptions): HousekeyApp {
       c.set('renewCookie', '');
       return new Response(null, {
         status: 204,
-        headers: { 'Clear-Site-Data': CLEAR_SITE_DATA, 'Set-Cookie': clearSessionCookie() },
+        headers: { 'Set-Cookie': clearSessionCookie() },
       });
     });
 

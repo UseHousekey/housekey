@@ -131,6 +131,55 @@
       "roles": [
         "family"
       ]
+    },
+    {
+      "name": "Quinn",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Ruth",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Sam",
+      "app": "notes",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Tess",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Uma",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Vic",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
+    },
+    {
+      "name": "Walt",
+      "app": "hello",
+      "roles": [
+        "family"
+      ]
     }
   ]
 }

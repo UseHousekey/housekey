@@ -17,7 +17,7 @@ import { checkModuleCompatibility, checkVersions } from './versions.js';
 
 const en = catalogs.en!;
 const require = createRequire(import.meta.url);
-/** The toolkit, boot, setup and offline scripts and the service worker, bundled when this package was built. */
+/** The toolkit, boot, clearing, setup and offline scripts and the service worker, bundled when this package was built. */
 const BROWSER_SCRIPTS = join(import.meta.dirname, '../dist/browser');
 /** A service worker registration other than the framework's own `/sw.js`, which @housekey/client registers for notifications. */
 const OTHER_WORKER = /serviceWorker\s*\.\s*register\s*\((?!\s*(['"`])\/sw\.js\1)/;
@@ -352,7 +352,7 @@ export async function buildInstance(options: BuildOptions): Promise<BuildResult>
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   cpSync(dirname(require.resolve('@housekey/core/assets/_hk/hk.css')), join(outDir, '_hk'), { recursive: true });
-  for (const script of ['client.js', 'boot.js', 'offline.js', 'setup.js', 'signin.js']) cpSync(join(BROWSER_SCRIPTS, script), join(outDir, '_hk', script));
+  for (const script of ['client.js', 'boot.js', 'clear.js', 'offline.js', 'setup.js', 'signin.js']) cpSync(join(BROWSER_SCRIPTS, script), join(outDir, '_hk', script));
   cpSync(adminDir, join(outDir, 'admin'), { recursive: true });
   for (const { entry, assets } of sources) {
     for (const file of assets) {

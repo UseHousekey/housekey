@@ -140,7 +140,7 @@ describe('app serving through the Worker with a generated registry', () => {
 
     const bob = await people.createPerson(svc, { name: 'Bob', appId: 'second' });
     const templated = await fetchWorker(`/join/${(await invites.createInvite(svc, bob.id)).token}`);
-    expect(templated.headers.get('Content-Security-Policy')).toMatch(/^default-src 'none'; script-src 'none'; .*style-src https:\/\/example\.com\/_hk\/hk\.css /);
+    expect(templated.headers.get('Content-Security-Policy')).toMatch(/^default-src 'none'; script-src https:\/\/example\.com\/_hk\/clear\.js; .*style-src https:\/\/example\.com\/_hk\/hk\.css /);
     expect(await templated.text()).toContain('<h1>Hi Bob</h1>');
   });
 

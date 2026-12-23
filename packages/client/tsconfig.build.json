@@ -1,5 +1,5 @@
 {
   "extends": ["./tsconfig.json", "../../tsconfig.emit.json"],
-  // boot.ts is the script Housekey serves as /_hk/boot.js, not part of the toolkit.
-  "exclude": ["src/boot.ts"]
+  // boot.ts and clear-page.ts are the scripts Housekey serves as /_hk/boot.js and /_hk/clear.js, not part of the toolkit.
+  "exclude": ["src/boot.ts", "src/clear-page.ts"]
 }

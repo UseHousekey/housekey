@@ -347,6 +347,20 @@ describe('module routes', () => {
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');
   });
 
+  // The page clears what apps kept when the session ends, but it can't reach the HTTP cache.
+  it('never lets a response to a request with a session cookie be stored, whatever the route set', async () => {
+    const cached = testModule(spy, {
+      routes(r) {
+        r.get('/photo', { permission: 'signed-in' }, () => new Response('jpeg', { headers: { 'Cache-Control': 'private, max-age=3600' } }));
+      },
+    });
+    const withPhoto = await makeCore({ modules: [cached] });
+    const bob = await joinAs(withPhoto, 'Bob');
+    const res = await withPhoto.request('/api/test/photo', { headers: cookieHeader(bob.token) });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+  });
+
   it('ignores a trailing slash, answers HEAD from GET and returns JSON 404s for unknown paths and methods', async () => {
     expect((await get('/api/test/', alice.token)).status).toBe(200);
     expect((await get('/api/test/items/1/', alice.token)).status).toBe(200);

@@ -1,6 +1,7 @@
 import type { MeResponse } from '@housekey/core';
 import { catalogs, DEFAULT_LOCALE, type MessageKey } from '@housekey/core/i18n';
 import { errorOfResponse, HousekeyError } from './error.js';
+import { clearDeviceData, PERSON_KEY } from './clear.js';
 import { installStore, ownInstall, type BeforeInstallPromptEvent } from './install-store.js';
 
 export type { MeResponse };
@@ -11,7 +12,7 @@ export { push, type PushState } from './push.js';
 /** `fetch` options plus `json`: a value sent as the JSON body (the method then defaults to POST). */
 export type ApiInit = RequestInit & { json?: unknown };
 
-/** Caches the service worker fills; cleared on sign-out, revocation and app changes. */
+/** Caches the service worker fills; cleared when the app changes (sign-out and a dead session clear every app cache). */
 export const APP_CACHES = ['hk-pages', 'hk-apps'] as const;
 const MODULE_PATTERN = /^[a-z][a-z0-9]{1,31}$/;
 const APP_CHECK_INTERVAL_MS = 60_000;
@@ -93,19 +94,25 @@ function showNoAccess(): void {
 
 /**
  * Runs the framework's handling of an error status from any request to Housekey, for code that
- * doesn't use `api()` (for example a Blazor `HttpClient` handler): on 401 `revoked` it clears the
- * app caches and shows the no-access screen; on 401 `unauthenticated` it goes to `/` (only on pages
- * served by Housekey, so a dev server doesn't reload forever). `body` is the parsed error body.
+ * doesn't use `api()` (for example a Blazor `HttpClient` handler). On 401 `revoked` it shows the
+ * no-access screen and clears what apps stored on the device (Cache Storage, `localStorage`,
+ * `sessionStorage`, IndexedDB); on 401 `unauthenticated` it clears the same and goes to `/` (only on
+ * pages served by Housekey, so a dev server neither loses its data nor reloads forever). It waits
+ * at most a few seconds for the clearing. `body` is the parsed error body.
  */
 export async function handleStatus(status: number, body?: { error?: unknown } | null): Promise<void> {
   if (status !== 401) return;
   if (body?.error === 'revoked') {
     meValue = null;
     mePromise = null;
-    await clearAppCaches();
     showNoAccess();
+    await clearDeviceData();
   } else if (body?.error === 'unauthenticated' && servedByHousekey()) {
-    location.assign('/');
+    meValue = null;
+    mePromise = null;
+    await clearDeviceData();
+    // replace: Back must not bring the signed-out page back from the back/forward cache.
+    location.replace('/');
   }
 }
 
@@ -141,11 +148,41 @@ async function request<T>(url: string, init: ApiInit = {}): Promise<T> {
   }
 }
 
-/** Who is signed in. Cached per page; `{ refresh: true }` fetches again. */
+/**
+ * Clears what the device holds of an earlier person when `me()` answers for someone else: a join or
+ * pairing on a signed-in device, or a join sent before the join page's own clearing ran. True when
+ * the page reloads, so app code that read storage before `me()` answered starts again clean.
+ */
+async function clearForAnotherPerson(personId: string): Promise<boolean> {
+  let stored: string | null;
+  try {
+    stored = localStorage.getItem(PERSON_KEY);
+  } catch {
+    return false;
+  }
+  if (stored === personId) return false;
+  // Nothing stored: a device whose data was cleared (that removes the key) or never held any.
+  if (stored !== null) await clearDeviceData();
+  try {
+    localStorage.setItem(PERSON_KEY, personId);
+    if (stored === null || localStorage.getItem(PERSON_KEY) !== personId || !servedByHousekey()) return false;
+  } catch {
+    return false;
+  }
+  location.reload();
+  return true;
+}
+
+/**
+ * Who is signed in. Cached per page; `{ refresh: true }` fetches again. When it answers for another
+ * person than the one whose data the device holds, it clears that data first and reloads the page.
+ */
 export function me(opts: { refresh?: boolean } = {}): Promise<Me> {
   if (!mePromise || opts.refresh) {
     const pending = request<Me>('/api/me').then(
-      (value) => {
+      async (value) => {
+        // During view-as the device stays the admin's, whoever is shown.
+        if (!value.viewAs && (await clearForAnotherPerson(value.person.id))) return new Promise<Me>(() => {});
         meValue = value;
         pagePersonId ??= value.person.id;
         return value;
@@ -187,7 +224,8 @@ export async function api<T = unknown>(module: string, path = '', init: ApiInit 
 }
 
 /**
- * Signs this device out, clears the app caches and goes to `/`. Rejects without changing anything
+ * Signs this device out, clears what apps stored on it (as `handleStatus` does for a revoked
+ * session, waiting at most a few seconds) and goes to `/`. Rejects without changing anything
  * when the server can't be reached (`network`) or refuses: while the admin views the app as
  * someone it rejects with `view_as_read_only`, because the device is the admin's and only the
  * admin section ends view-as.
@@ -203,8 +241,8 @@ export async function signOut(): Promise<void> {
   if (!res.ok && res.status !== 401) throw (await errorOfResponse(res)).error;
   meValue = null;
   mePromise = null;
-  await clearAppCaches();
-  location.assign('/');
+  await clearDeviceData();
+  location.replace('/');
 }
 
 function formatCode(code: string): string {

@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import { and, gt, isNull } from 'drizzle-orm';
-import { CLEAR_SITE_DATA, type ActiveAuth, type CoreDeps, type HkEnv, type HousekeyApp } from './app.js';
+import type { ActiveAuth, CoreDeps, HkEnv, HousekeyApp } from './app.js';
 import { sha256Hex } from './crypto.js';
 import { readSessionToken, sessionCookie } from './http/cookie.js';
 import { readJsonBody } from './http/body.js';
@@ -173,10 +173,7 @@ export function registerAdminRoutes(app: HousekeyApp, deps: CoreDeps): void {
     if (result.replacedSessionId !== null && live) {
       c.env.platform.waitUntil(live.reset().catch((err: unknown) => console.error('housekey: closing live sockets failed', err)));
     }
-    const headers: Record<string, string> = { 'Set-Cookie': sessionCookie(result.token) };
-    // The device was signed in before, maybe as someone else: drop what apps stored for that session.
-    if (presented) headers['Clear-Site-Data'] = CLEAR_SITE_DATA;
-    return c.json({}, 200, headers);
+    return c.json({}, 200, { 'Set-Cookie': sessionCookie(result.token) });
   });
   app.all('/api/hk/signin/*', () => errorResponse('not_found'));
 

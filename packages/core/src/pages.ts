@@ -8,6 +8,13 @@ import type { LocalText } from './modules.js';
 export const FRAMEWORK_CSS = '/_hk/hk.css';
 // An explicit icon keeps browsers from requesting /favicon.ico with a join URL as Referer.
 export const FRAMEWORK_ICON = '/_hk/icon.svg';
+/**
+ * Clears what apps stored on the device (caches, web storage, IndexedDB, files) as it loads, on the
+ * framework pages a device sees without a working session. The page does it, not a
+ * `Clear-Site-Data` header: Chrome on a phone holds a response carrying that header for minutes
+ * while it clears, and the cookie it then applies late can delete a newer sign-in.
+ */
+export const CLEAR_SCRIPT = '/_hk/clear.js';
 
 interface HeadOptions {
   locale: string;
@@ -18,13 +25,15 @@ interface HeadOptions {
   scripts?: string[];
   /** More head elements, such as link preview tags, after the stylesheets. */
   head?: SafeHtml;
+  /** Adds the clearing script; see {@link CLEAR_SCRIPT}. */
+  clear?: boolean;
 }
 
 interface LayoutOptions extends HeadOptions {
   body: SafeHtml;
 }
 
-function documentHead({ locale, title, stylesheets = [], scripts = [], head }: HeadOptions): SafeHtml {
+function documentHead({ locale, title, stylesheets = [], scripts = [], head, clear }: HeadOptions): SafeHtml {
   return html`<!doctype html>
 <html lang="${locale}">
 <head>
@@ -36,7 +45,8 @@ function documentHead({ locale, title, stylesheets = [], scripts = [], head }: H
 <link rel="stylesheet" href="${FRAMEWORK_CSS}">
 ${stylesheets.map((href) => html`<link rel="stylesheet" href="${href}">
 `)}${scripts.map((src) => html`<script src="${src}" defer></script>
-`)}${head}</head>
+`)}${clear ? html`<script src="${CLEAR_SCRIPT}" defer></script>
+` : ''}${head}</head>
 `;
 }
 
@@ -103,8 +113,9 @@ ${image ? html`<img class="hk-image" src="${appFileUrl(app.id, image.src)}" alt=
 }
 
 /**
- * Policy of a page rendered from an app's template: no scripts, no plugins, no base, forms only to
- * this site, and styles, images and fonts only from the framework's CSS and the app's own folder.
+ * Policy of a page rendered from an app's template: no scripts but the framework's clearing script,
+ * no plugins, no base, forms only to this site, and styles, images and fonts only from the
+ * framework's CSS and the app's own folder.
  * Path-restricted sources need the origin; a path in a source is not checked after a redirect,
  * which keeps this a guard rail next to the build's checks rather than the only one.
  */
@@ -112,7 +123,7 @@ export function templateCsp(origin: string, appId: string, styleHashes: readonly
   const appFiles = `${origin}/apps/${appId}/`;
   return [
     "default-src 'none'",
-    "script-src 'none'",
+    `script-src ${origin}${CLEAR_SCRIPT}`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
@@ -130,6 +141,7 @@ interface TemplatePageOptions {
   template: HousekeyPageTemplate;
   origin: string;
   head?: SafeHtml;
+  clear: boolean;
   /** What `{{name}}`, `{{join}}`, `{{pair}}` and `{{admin}}` become. A block without its placeholder goes at the end of the body. */
   slots: { name?: string; join?: SafeHtml; pair?: SafeHtml; admin?: SafeHtml };
 }
@@ -151,6 +163,7 @@ function templatePage(status: number, options: TemplatePageOptions, headers: Pag
     title: options.title,
     stylesheets: themeStylesheets(options.app),
     head: html`${options.head}${rawHtml(template.head)}`,
+    clear: options.clear,
   })}${rawHtml(body)}
 </html>
 `.value;
@@ -183,6 +196,8 @@ export interface WelcomePageOptions {
   app?: HousekeyAppEntry | null;
   /** Origin of the request, for the policy of a templated page. */
   origin?: string;
+  /** Clear what apps stored on the device as the page loads (default); not for a device that is signed in. */
+  clear?: boolean;
 }
 
 function pairSection(t: Translate, error: string | null, platform: PairingPlatform | null): SafeHtml {
@@ -217,6 +232,7 @@ export function welcomePage(locale: string, t: Translate, options: WelcomePageOp
   const status = options.status ?? 200;
   const headers = { extra: { Vary: 'Cookie, User-Agent', ...options.headers } };
   const platform = options.pairing ?? null;
+  const clear = options.clear ?? true;
   const withPair = error !== null || platform !== null;
   const template = app?.welcome?.template;
   if (app && template) {
@@ -226,7 +242,7 @@ ${pairSection(t, error, platform)}
 </div>`
       : undefined;
     const admin = html`<p class="hk-admin hk-muted hk-browser-only${platform ? ` hk-${platform}` : ''}">${adminLink(t)}</p>`;
-    return templatePage(status, { locale, title: t('welcome.title'), app, template, origin: options.origin ?? '', slots: { pair, admin } }, headers);
+    return templatePage(status, { locale, title: t('welcome.title'), app, template, origin: options.origin ?? '', clear, slots: { pair, admin } }, headers);
   }
   const text = app?.welcome?.text;
   const body = html`${appHeader(app, 'welcome')}<section class="hk-browser-only${platform ? ` hk-${platform}` : ''}${error ? ' hk-hidden' : ''}">
@@ -235,7 +251,7 @@ ${pairSection(t, error, platform)}
 <p class="hk-admin hk-muted">${adminLink(t)}</p>
 </section>
 ${withPair ? pairSection(t, error, platform) : ''}`;
-  return htmlPage(status, { locale, title: t('welcome.title'), body, stylesheets: themeStylesheets(app) }, headers);
+  return htmlPage(status, { locale, title: t('welcome.title'), body, stylesheets: themeStylesheets(app), clear }, headers);
 }
 
 export interface JoinPageOptions {
@@ -247,6 +263,12 @@ export interface JoinPageOptions {
   signedInAs?: string | null;
   /** Origin of the request, for absolute URLs in link previews and the policy of a templated page. */
   origin?: string;
+  /**
+   * Clear what apps stored on the device as the page loads: for a device without a working session.
+   * A signed-in device keeps its data when a link is opened and not used; after Join the toolkit
+   * sees another person and clears then.
+   */
+  clear: boolean;
 }
 
 /**
@@ -297,7 +319,7 @@ ${options.signedInAs ? html`<p class="hk-notice">${t('join.signedInAs', { curren
 ${notices}
 ${form}
 </div>`;
-    return templatePage(200, { locale, title: t('join.title'), app, template, origin: options.origin ?? '', head, slots: { name: options.personName, join } }, headers);
+    return templatePage(200, { locale, title: t('join.title'), app, template, origin: options.origin ?? '', head, clear: options.clear, slots: { name: options.personName, join } }, headers);
   }
   const text = app?.join?.text;
   const greeting = text ? fillName(localText(text, locale), options.personName) : t('join.heading', { name: options.personName });
@@ -305,7 +327,7 @@ ${form}
 ${notices}
 <p>${t('join.body')}</p>
 ${form}`;
-  return htmlPage(200, { locale, title: t('join.title'), body, stylesheets: themeStylesheets(app), head }, headers);
+  return htmlPage(200, { locale, title: t('join.title'), body, stylesheets: themeStylesheets(app), head, clear: options.clear }, headers);
 }
 
 export function gonePage(locale: string, t: Translate): Response {
@@ -317,7 +339,7 @@ export function gonePage(locale: string, t: Translate): Response {
 
 /** An invite link that was used, opened without a sign-in. Names nobody, like {@link gonePage}. */
 export function usedPage(locale: string, t: Translate): Response {
-  return htmlPage(410, { locale, title: t('used.title'), body: simple(t, 'used') }, {
+  return htmlPage(410, { locale, title: t('used.title'), body: simple(t, 'used'), clear: true }, {
     referrerPolicy: 'no-referrer',
     extra: { 'X-Robots-Tag': 'noindex' },
   });

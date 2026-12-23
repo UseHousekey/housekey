@@ -22,11 +22,16 @@ export function appendVary(headers: Headers, value: string): void {
   if (!parts.includes(value.toLowerCase()) && !parts.includes('*')) headers.set('Vary', `${current}, ${value}`);
 }
 
-export function applyApiHeaders(response: Response): Response {
+/**
+ * `withSession`: the request carried a session cookie. Its answer is then never stored, whatever the
+ * route set: the page clears what apps kept on the device when the session ends, but it can't reach
+ * the browser's HTTP cache.
+ */
+export function applyApiHeaders(response: Response, withSession = false): Response {
   const res = rewrap(response);
   res.headers.set('X-Content-Type-Options', 'nosniff');
   appendVary(res.headers, 'Cookie');
-  if (!res.headers.has('Cache-Control')) res.headers.set('Cache-Control', 'private, no-store');
+  if (withSession || !res.headers.has('Cache-Control')) res.headers.set('Cache-Control', 'private, no-store');
   res.headers.set('Content-Security-Policy', API_CSP);
   return res;
 }

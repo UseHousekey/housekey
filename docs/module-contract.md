@@ -108,7 +108,7 @@ Declare the module with `defineModule({ … })` (also from `@housekey/core`) ins
 - **`waitUntil()`**: run work after the response is sent.
 - **`publish()`**: tell open apps that something changed; see [Live updates](#live-updates).
 - **`notify()`**: send a notification to people's phones and computers; see [Notifications](#notifications).
-- **`json()`**: a JSON response; framework security headers are added to every module response. Responses are per person: never mark them `Cache-Control: public`.
+- **`json()`**: a JSON response; framework security headers are added to every module response. Responses are per person: never mark them `Cache-Control: public`. A response to a request with a session cookie is always sent `private, no-store`, so the browser keeps no copy after the person signs out; a request without one (another system calling a route guarded by a secret) gets the route's own `Cache-Control`.
 - **`error()`**: returns the standard error JSON `{ "error": code, "reason"?: …, "message"?: … }`. Use the framework codes where they fit (`invalid_body`, `not_found`, `payload_too_large`, `forbidden`) so apps can handle them in one place, and `reason` for a machine-readable detail apps can translate. For custom headers, return your own `Response`; the framework headers are still added.
 
 A handler that throws or doesn't return a `Response` answers 500 `internal`; the error is logged, with the module's secret values replaced by `[redacted]` where the framework can find them (see [Secrets](#secrets)). Errors from `readJson()` are the exception: they become 400, 413 or 415, so let them propagate.

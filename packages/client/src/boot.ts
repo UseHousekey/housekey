@@ -1,6 +1,7 @@
 // Served as /_hk/boot.js and inserted by the build before an app's first script, so it runs first.
 import { catalogs, DEFAULT_LOCALE } from '@housekey/core/i18n';
 import { STEPUP_STORAGE_KEY } from '@housekey/core/shared';
+import { clearDeviceData } from './clear.js';
 import { installStore, ownInstall, type BeforeInstallPromptEvent } from './install-store.js';
 import { repairPush } from './push.js';
 
@@ -29,8 +30,26 @@ function dropStepUpToken(): void {
 }
 dropStepUpToken();
 addEventListener('pageshow', (event) => {
-  if (event.persisted) dropStepUpToken();
+  if (!event.persisted) return;
+  dropStepUpToken();
+  void leaveIfSignedOut();
 });
+
+/**
+ * A page restored from the back/forward cache (Back after signing out, say) still shows what it
+ * showed then: if the session has ended since, clear the device and go to the welcome page.
+ */
+async function leaveIfSignedOut(): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch('/api/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+  } catch {
+    return;
+  }
+  if (res.status !== 401) return;
+  await clearDeviceData();
+  location.replace('/');
+}
 
 const APP_ID = /^[a-z][a-z0-9-]{1,31}$/;
 

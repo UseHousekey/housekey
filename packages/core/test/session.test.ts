@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { DAY_MS, hkPerson, hkSession, people, permissions, roles, sessions } from '@housekey/core/internal';
-import { cookieHeader, joinAs, makeCore, ORIGIN, type TestCore } from '../../testing/src/helpers';
+import { DAY_MS, hkPerson, hkSession, invites, people, permissions, roles, sessions } from '@housekey/core/internal';
+import { apps } from '../../../test/generated/registry';
+import { cookieHeader, joinAs, makeCore, ORIGIN, postJoin, type TestCore } from '../../testing/src/helpers';
+
+const hello = apps.find((a) => a.id === 'hello')!;
 
 let core: TestCore;
 
@@ -137,11 +140,11 @@ describe('sliding renewal', () => {
 });
 
 describe('POST /api/me/signout', () => {
-  it('revokes the session and clears caches', async () => {
+  it('revokes the session and clears the cookie, leaving app data to the page', async () => {
     const { token } = await joinAs(core, 'Alice');
     const res = await core.request('/api/me/signout', { method: 'POST', headers: { ...cookieHeader(token), Origin: ORIGIN } });
     expect(res.status).toBe(204);
-    expect(res.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
+    expect(res.headers.get('Clear-Site-Data')).toBeNull();
     expect(res.headers.get('Set-Cookie')).toBe('__Host-hk_session=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax');
     expect(await (await me(token)).json()).toEqual({ error: 'revoked' });
   });
@@ -223,16 +226,35 @@ describe('dead session cookies', () => {
     expect(res.headers.get('Set-Cookie')).toBe(CLEAR);
   });
 
-  it('asks the browser to clear site data whenever it clears a dead cookie', async () => {
-    const revoked = await me(await revokedToken());
-    expect(revoked.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
-    const unknown = await me('Z'.repeat(43));
-    expect(unknown.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
-    const page = await core.request('/', { headers: cookieHeader(await revokedToken()) });
-    expect(page.headers.get('Clear-Site-Data')).toBe('"cache", "storage"');
-    expect((await core.request('/api/me')).headers.get('Clear-Site-Data')).toBeNull();
-    const { token } = await joinAs(core, 'Carol');
-    expect((await me(token)).headers.get('Clear-Site-Data')).toBeNull();
+  // Chrome on a phone holds a response with Clear-Site-Data for minutes, then applies its cookie
+  // late, which can delete a newer sign-in; the pages clear app data themselves instead.
+  it('clears a dead cookie on pages, join links and the API without Clear-Site-Data', async () => {
+    const withApp = await makeCore({ apps: [hello] });
+    const used = await invites.createInvite(withApp.svc, (await people.createPerson(withApp.svc, { name: 'Alice' })).id);
+    await postJoin(withApp, used.token);
+    const valid = await invites.createInvite(withApp.svc, (await people.createPerson(withApp.svc, { name: 'Bob' })).id);
+    const revoked = async () => {
+      const { personId, token } = await joinAs(withApp, 'Carol');
+      const row = await withApp.svc.db.orm.select().from(hkSession).where(eq(hkSession.personId, personId)).get();
+      await sessions.revokeSession(withApp.svc, row!.id, { audit: true });
+      return token;
+    };
+    for (const dead of [await revoked(), 'Z'.repeat(43)]) {
+      const headers = cookieHeader(dead);
+      const responses = {
+        welcome: await withApp.request('/', { headers }),
+        app: await withApp.request('/apps/hello/', { headers: { ...headers, 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' } }),
+        join: await withApp.request(`/join/${valid.token}`, { headers }),
+        used: await withApp.request(`/join/${used.token}`, { headers }),
+        me: await withApp.request('/api/me', { headers }),
+      };
+      for (const [name, res] of Object.entries(responses)) {
+        expect(res.headers.getSetCookie(), name).toEqual([CLEAR]);
+        expect(res.headers.get('Clear-Site-Data'), name).toBeNull();
+      }
+      expect(responses.app.status).toBe(302);
+      expect(responses.used.status).toBe(410);
+    }
   });
 
   it('never clears an active session and sends nothing without a cookie', async () => {

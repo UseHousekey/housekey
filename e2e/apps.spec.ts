@@ -64,7 +64,9 @@ test('a join.html page on a phone in a chat app: the notice, the app styles unde
     if (/Content Security Policy/i.test(message.text())) violations.push(message.text());
   });
   const response = await page.goto(link);
-  expect(response!.headers()['content-security-policy']).toMatch(/^default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; style-src /);
+  expect(response!.headers()['content-security-policy']).toContain(
+    `default-src 'none'; script-src ${baseUrl()}/_hk/clear.js; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; style-src `,
+  );
   expect(response!.headers()['referrer-policy']).toBe('same-origin');
   expect(response!.headers()['x-robots-tag']).toBe('noindex');
   await expect(page.getByRole('heading', { name: 'Hi Bea' })).toBeVisible();

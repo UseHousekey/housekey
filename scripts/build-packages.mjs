@@ -33,6 +33,7 @@ const script = (entry, name, format, options = {}) =>
 const bundles = await Promise.all([
   script('client/src/index.ts', 'client.js', 'esm'),
   script('client/src/boot.ts', 'boot.js', 'iife'),
+  script('client/src/clear-page.ts', 'clear.js', 'iife'),
   script('build/runtime/offline.ts', 'offline.js', 'iife'),
   script('admin-ui/src/setup.ts', 'setup.js', 'iife'),
   script('admin-ui/src/signin.ts', 'signin.js', 'iife'),

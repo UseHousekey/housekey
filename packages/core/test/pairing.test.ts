@@ -153,6 +153,17 @@ describe('POST /pair', () => {
     expect(audit?.actorPersonId).toBe(alice.personId);
   });
 
+  it('sends no Clear-Site-Data when the code replaces a session the device had', async () => {
+    const alice = await joinAs(core, 'Alice');
+    const bob = await joinAs(core, 'Bob');
+    for (const presented of [bob.token, 'Z'.repeat(43)]) {
+      const res = await redeem(await newCode(alice.token), { headers: cookieHeader(presented) });
+      expect(res.status).toBe(303);
+      expect(res.headers.get('Clear-Site-Data')).toBeNull();
+      expect(res.headers.getSetCookie()).toEqual([expect.stringMatching(/^__Host-hk_session=[A-Za-z0-9_-]{43};/)]);
+    }
+  });
+
   it('is single use', async () => {
     const alice = await joinAs(core, 'Alice');
     const code = await newCode(alice.token);

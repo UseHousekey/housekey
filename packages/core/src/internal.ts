@@ -12,7 +12,6 @@ export {
   type MeResponse,
   type Platform,
   type TickPlatform,
-  CLEAR_SITE_DATA,
   hasJobs,
   migrateApp,
   registerAppRoutes,

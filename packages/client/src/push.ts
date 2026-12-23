@@ -207,7 +207,7 @@ export const push = {
 /**
  * Runs on every app start (boot.js, not during view-as): while the permission is granted and the
  * person didn't turn notifications off since this device signed in, registers the subscription again. That repairs a new sign-in on the
- * device (signing out removes the old subscription with the service worker) and a changed key.
+ * device (signing out or a revoke removes the device's subscription on the server) and a changed key.
  */
 export async function repairPush(): Promise<void> {
   if (!supported() || iosOutsideHomeScreen() || Notification.permission !== 'granted' || turnedOff()) return;
