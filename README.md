@@ -40,7 +40,7 @@ Housekey is an open-source framework that puts your web app on the phones of the
 
 **People and invites.** The admin adds people, gives them roles and creates their invite link.
 
-![The admin section on a computer: Grandma's page with her name, a fresh invite link to copy, her devices and her roles](docs/images/admin-person-desktop.webp)
+![The admin section on a computer: Grandma's page with her name and status, the tabs Overview, Devices, Access and Advanced, and on Devices a fresh invite link to copy](docs/images/admin-person-desktop.webp)
 
 **Joining.** The person opens the link on their phone and taps **Join**. On an iPhone, the app on the home screen is signed in once with a pairing code.
 
