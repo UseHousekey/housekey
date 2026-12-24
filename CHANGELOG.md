@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-24
+
 The first release.
 
 ### Added
@@ -33,4 +35,5 @@ The first release.
   - `@housekey/testing`: helpers for testing a module on Node with an in-memory SQLite database, including live updates, routes guarded by a secret, scheduled jobs and notifications.
   - `@housekey/create`: `npm create @housekey@latest my-housekey` makes a new instance from the starter, for the same Housekey version. `--template home-assistant` starts from the template of the Home Assistant module instead, at its latest release.
 
-[unreleased]: https://github.com/UseHousekey/housekey/commits/main
+[unreleased]: https://github.com/UseHousekey/housekey/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/UseHousekey/housekey/releases/tag/v0.1.0
