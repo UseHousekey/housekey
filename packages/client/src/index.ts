@@ -26,11 +26,14 @@ const meListeners = new Set<(value: Me) => void>();
 let meSent = 0;
 let meApplied = 0;
 /**
- * Set once the server answered `revoked`: the page keeps showing the no-access screen. The answer
- * also removed the cookie, so a later request would say `unauthenticated` and send the page on to
- * `/`, losing the reason; the live connection therefore stops retrying.
+ * Set once this page's session ended while it was open (revoked, or gone without this page signing
+ * out): the page keeps showing the no-access screen. The `revoked` answer also removed the cookie,
+ * so a later request would say `unauthenticated` and send the page on to `/`, losing the reason;
+ * the live connection therefore stops retrying.
  */
-let sessionRevoked = false;
+let sessionEnded = false;
+/** Set by `signOut()` on this page, which leaves for `/` itself. */
+let signingOut = false;
 
 export async function clearAppCaches(): Promise<void> {
   if (typeof caches === 'undefined') return;
@@ -107,20 +110,23 @@ function showNoAccess(): void {
  * doesn't use `api()` (for example a Blazor `HttpClient` handler). On 401 `revoked` it shows the
  * no-access screen and clears what apps stored on the device (Cache Storage, `localStorage`,
  * `sessionStorage`, IndexedDB); on 401 `unauthenticated` it clears the same and goes to `/` (only on
- * pages served by Housekey, so a dev server neither loses its data nor reloads forever), except
- * after a `revoked`, whose screen stays. It waits at most a few seconds for the clearing. `body` is
- * the parsed error body.
+ * pages served by Housekey, so a dev server neither loses its data nor reloads forever). A page
+ * that was opened signed in treats `unauthenticated` as `revoked`: its session ended while it was
+ * open, for example when another tab of the same browser got the dead cookie removed first, and the
+ * no-access screen stays. It waits at most a few seconds for the clearing. `body` is the parsed
+ * error body.
  */
 export async function handleStatus(status: number, body?: { error?: unknown } | null): Promise<void> {
   if (status !== 401) return;
-  if (body?.error === 'revoked') {
+  const endedWhileOpen = body?.error === 'unauthenticated' && pagePersonId !== null && !signingOut;
+  if (body?.error === 'revoked' || endedWhileOpen) {
     meValue = null;
     mePromise = null;
-    sessionRevoked = true;
+    if (!sessionEnded) showNoAccess();
+    sessionEnded = true;
     liveStop();
-    showNoAccess();
     await clearDeviceData();
-  } else if (body?.error === 'unauthenticated' && !sessionRevoked && servedByHousekey()) {
+  } else if (body?.error === 'unauthenticated' && !sessionEnded && servedByHousekey()) {
     meValue = null;
     mePromise = null;
     await clearDeviceData();
@@ -291,6 +297,7 @@ export async function signOut(): Promise<void> {
   }
   // 401: this device was already signed out or revoked, which is what was asked for.
   if (!res.ok && res.status !== 401) throw (await errorOfResponse(res)).error;
+  signingOut = true;
   meValue = null;
   mePromise = null;
   await clearDeviceData();
@@ -690,7 +697,7 @@ function liveRelease(): void {
 
 function liveConnect(): void {
   liveClearTimers();
-  if (sessionRevoked || !liveWanted() || liveSocket) return;
+  if (sessionEnded || !liveWanted() || liveSocket) return;
   for (const state of liveTopics.values()) if (state.status !== 'forbidden') liveSetStatus(state, 'connecting');
   const url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${LIVE_URL}${liveResetToken ? `?reset=${liveResetToken}` : ''}`;
   let socket: WebSocket;
@@ -841,7 +848,7 @@ export const live = {
         console.error('housekey: a live handler failed', err);
       }
     }
-    if (liveSocket || sessionRevoked) own.status?.(current.status);
+    if (liveSocket || sessionEnded) own.status?.(current.status);
     else liveConnect();
     let stopped = false;
     return () => {

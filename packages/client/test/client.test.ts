@@ -1129,6 +1129,23 @@ describe('onMeChange()', () => {
     expect(doc.appended).toHaveLength(1);
   });
 
+  it('shows the no-access screen, not /, when a page opened signed in finds its session gone', async () => {
+    const client = await loadClient();
+    fetchMock.mockImplementation(async () => json(200, ME));
+    await client.me();
+    client.onMeChange(() => {});
+    FakeSocket.all[0]!.open();
+    await vi.advanceTimersByTimeAsync(0);
+    // Another tab got the dead session's cookie removed first, so this page only ever hears unauthenticated.
+    fetchMock.mockImplementation(async () => json(401, { error: 'unauthenticated' }));
+    FakeSocket.all[0]!.serverClose(4000, `reconnect ${'e'.repeat(32)}`);
+    FakeSocket.all[1]!.serverClose(1006);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(doc.appended).toHaveLength(1);
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(FakeSocket.all).toHaveLength(2);
+  });
+
   it('tells nothing when me() answers the same, and stops with the last listener', async () => {
     const client = await loadClient();
     fetchMock.mockImplementation(async () => json(200, ME));
