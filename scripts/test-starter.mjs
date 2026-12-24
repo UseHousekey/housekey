@@ -495,6 +495,8 @@ async function main() {
       writeJson(join(site, 'package.json'), manifest);
     }
     writeFileSync(join(site, '.npmrc'), npmrc);
+    // The starter's lock file pins the packages already on npm; the test is about the ones built here.
+    rmSync(join(site, 'package-lock.json'), { force: true });
 
     log(`npm install of ${version}`);
     await run('npm', ['install'], { cwd: site });

@@ -8,7 +8,7 @@ Housekey is an open-source framework that puts your web app on the phones of the
 
 *Full house, the app the [starter](https://github.com/UseHousekey/housekey-starter) comes with: everyone has a window in one house, and everyone answers one question a day.*
 
-> **Status: pre-release.** The framework is complete for its first version but has not had a public release yet.
+> **Status: 0.1, the first public release.** Expect changes before 1.0; the [changelog](https://github.com/UseHousekey/housekey/blob/main/CHANGELOG.md) says what each version changes and what you need to do.
 
 **Want a Housekey of your own?** You don't need this repository: start from the [Housekey starter](https://github.com/UseHousekey/housekey-starter), as described under [Get your own Housekey](#get-your-own-housekey). This repository holds the framework itself, for people who want to see how it works or help build it.
 
