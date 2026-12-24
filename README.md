@@ -160,6 +160,10 @@ Tests, the install test against the starter, conventions, the project layout and
 
 The [roadmap](ROADMAP.md) lists what is planned and which ideas are being considered. Missing something? Open an issue, or give a 👍 on the existing one.
 
+## Support
+
+Housekey is free and open source. If it's useful to you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/devJasper).
+
 ## License
 
 [MIT](LICENSE)
