@@ -111,7 +111,7 @@ The `"housekey"` member is strict: unknown keys in it are a build error.
 |---|---|---|
 | `id` | yes | `^[a-z][a-z0-9-]{1,31}$`, unique across the instance; the app lives at `/apps/<id>/` |
 | `permissions` | no | The minimum permissions someone needs for the app to be useful (see below) |
-| `join` | no | Greeting text and image of the join page; see [Join page](#join-page) |
+| `join` | no | Greeting text and image of the join page, and whether it names the app; see [Join page](#join-page) |
 | `welcome` | no | The welcome page's look, when this is the default app; see [Welcome page](#welcome-page) |
 | `previewName` | no | `true` shows the invited person's name in link previews; see [Link previews](#link-previews) |
 | `install` | no | `"own"` when the app offers installing itself: the browser's own install banner is then held back; see [Adding the app to the home screen](#adding-the-app-to-the-home-screen) |
@@ -161,6 +161,7 @@ Without any options the page shows the built-in "Hi {name}" greeting, with the a
 
 - `text` replaces the "Hi {name}" greeting at the top of the page. It is one text, or an object with a text per language; `en` is required and used for every language without its own text. The page language is the instance language (`LOCALE`), not the visitor's browser language. At most 200 characters per text. `{name}` is the only placeholder and becomes the invited person's name. Braces are allowed only as `{name}`, written exactly like that; any other brace is a build error, which catches typos such as `{naam}`, `{ name }` or `{{name}}` (that form is for `join.html`). The text is plain text: everything, the name included, is escaped.
 - `image` is an optional picture or logo shown under the app's icon and name: a PNG in the app folder (the path is relative to the manifest, like icons, and matches upper and lower case exactly), 64 to 4096 px wide and high. It does not need to be square.
+- `showName` set to `false` leaves the app's name out of the page and out of [link previews](#link-previews), for example when your greeting already says enough. The app's icon stays. Without it, or with `true`, the name is shown.
 
 The starter's Full house sets both: "Your window is ready, {name}. Join, and your light comes on." and a picture of the house.
 
@@ -195,7 +196,7 @@ For a page of your own design, put a `join.html` next to `index.html` in the bui
 - The framework adds `rel="noopener noreferrer"` and `referrerpolicy="no-referrer"` to every link (replacing your own `rel`), so no page the template links to receives the invite link.
 - `<title>`, `<meta charset>` and `<meta name="viewport">` are dropped; the framework sets them, and replaces `<html lang>` with the instance language. Comments are dropped.
 - Class names and ids starting with `hk-`, and `.hk-`/`#hk-` selectors in the template's `<style>` and linked stylesheets, are rejected, so template styles don't clash with the framework's blocks by accident. This is not a protection: see below. Setting the framework's colour variables (`--hk-accent` and the like) is fine.
-- With `join.html`, `join.image` is not shown (the build warns). `join.text` is still used for link previews.
+- With `join.html`, `join.image` is not shown (the build warns). `join.text` and `join.showName` still apply to link previews; the page itself names the app only if your template does.
 
 The page is served with its own policy:
 
@@ -213,11 +214,11 @@ So the only script that runs is the framework's `/_hk/clear.js` (see [Storing da
 
 Chat apps fetch a link to show a preview. The join page carries Open Graph tags for that:
 
-- `og:title`: "Invitation to {app name}" (in the instance language);
+- `og:title`: "Invitation to {app name}" (in the instance language), or just "Invitation" with `"showName": false` in `join`;
 - `og:description`: the join text with `{name}` taken out and the spaces and punctuation around it tidied ("Welcome to the Smith family app, {name}!" becomes "Welcome to the Smith family app!"), or a generic sentence without a text. Write the text so it still reads well without the name;
 - `og:image`: the app icon, as an absolute URL. App files load without a cookie, so preview services can fetch it.
 
-**The person's name stays out of the preview by default**, because a preview in a group chat is seen by everyone in it. To include it, set `"previewName": true` in the `"housekey"` member: the title becomes "Invitation for {name} to {app name}" and the description the filled-in text. The page `<title>` is always "Join". There is no `og:url`, so the preview never repeats the invite link.
+**The person's name stays out of the preview by default**, because a preview in a group chat is seen by everyone in it. To include it, set `"previewName": true` in the `"housekey"` member: the title becomes "Invitation for {name} to {app name}" ("Invitation for {name}" with `"showName": false`) and the description the filled-in text. The page `<title>` is always "Join". There is no `og:url`, so the preview never repeats the invite link.
 
 Fetching the page never uses up the invite: only pressing Join does (a `POST`). A preview fetch, by WhatsApp, iMessage, Telegram, Slack, Discord or anything else, shows the same page as a browser and leaves the link working.
 
@@ -234,7 +235,7 @@ By default it shows nothing of your apps: "Welcome. This is a private site…". 
 }
 ```
 
-- With `welcome`, the page shows the app's icon, name and colours. `text` replaces the built-in explanation (same rules as `join.text`, but without placeholders or braces: a visitor has no name). `image` works as on the join page. `"welcome": {}` takes only the look.
+- With `welcome`, the page shows the app's icon, name and colours. `text` replaces the built-in explanation (same rules as `join.text`, but without placeholders or braces: a visitor has no name). `image` works as on the join page; there is no `showName` here. `"welcome": {}` takes only the look.
 - `welcome.html` follows the same rules as `join.html` and gets the same policy; with it, `welcome.text` and `welcome.image` are not shown (the build warns). Its placeholders are `{{pair}}`, where the framework puts the pairing form, and `{{admin}}`, where it puts one quiet line, "Admin? Sign in with your passkey", linking to `/admin/`; both are optional, may appear at most once and stand where `{{join}}` may. Without them the framework adds the form and the line at the end of the page. The admin line is hidden where the pairing form shows. The form is only sent to iPhones and iPads and only shows in their installed app (or after a wrong code), so the rest of the template is what browsers and other devices see.
 - An app that is not the default app (with several apps and no `"defaultApp"`, there is none) doesn't change the welcome page.
 - The page keeps `noindex`, so search engines don't list it.

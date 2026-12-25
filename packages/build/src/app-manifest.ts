@@ -13,7 +13,7 @@ const MIN_APPLE_TOUCH_ICON_SIZE = 180;
 /** The member of the app's Web App Manifest that holds Housekey's own fields. */
 export const HOUSEKEY_MEMBER = 'housekey';
 const HOUSEKEY_KEYS = ['id', 'permissions', 'description', 'join', 'welcome', 'previewName', 'install'];
-const PAGE_KEYS = ['text', 'image'];
+const PAGE_KEYS = { join: ['text', 'image', 'showName'], welcome: ['text', 'image'] };
 const MIN_IMAGE_SIZE = 64;
 const MAX_IMAGE_SIZE = 4096;
 
@@ -56,6 +56,8 @@ export interface PageImage {
 export interface PageConfig {
   text?: ManifestText;
   image?: PageImage;
+  /** Only on `join`, and only kept when `false`: the page and its link preview leave out the app's name. */
+  showName?: false;
 }
 
 export type ResolvedPath = { path: string } | { error: string };
@@ -279,7 +281,7 @@ function pageConfig(hk: Record<string, unknown>, page: 'join' | 'welcome', manif
   }
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (!PAGE_KEYS.includes(key)) errors.push(`unknown key "${label}.${key}" (allowed: ${PAGE_KEYS.join(', ')})`);
+    if (!PAGE_KEYS[page].includes(key)) errors.push(`unknown key "${label}.${key}" (allowed: ${PAGE_KEYS[page].join(', ')})`);
   }
   const config: PageConfig = {};
   if (record.text !== undefined) {
@@ -289,6 +291,10 @@ function pageConfig(hk: Record<string, unknown>, page: 'join' | 'welcome', manif
   if (record.image !== undefined) {
     const image = pageImage(record.image, `${label}.image`, dirOf(manifestPath), files, errors);
     if (image) config.image = image;
+  }
+  if (page === 'join' && record.showName !== undefined) {
+    if (typeof record.showName !== 'boolean') errors.push(`"${label}.showName" must be true or false`);
+    else if (!record.showName) config.showName = false;
   }
   return config;
 }

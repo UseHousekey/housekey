@@ -107,7 +107,7 @@ function appHeader(app: HousekeyAppEntry | null, page: 'join' | 'welcome'): Safe
   if (!app) return '';
   const [width, height] = app.icon.sizes.split('x');
   const image = app[page]?.image;
-  return html`<p class="hk-app"><img class="hk-app-icon" src="${appFileUrl(app.id, app.icon.src)}" alt="" width="${width}" height="${height}"> <span>${app.name}</span></p>
+  return html`<p class="hk-app"><img class="hk-app-icon" src="${appFileUrl(app.id, app.icon.src)}" alt="" width="${width}" height="${height}">${page === 'join' && app.join?.showName === false ? '' : html` <span>${app.name}</span>`}</p>
 ${image ? html`<img class="hk-image" src="${appFileUrl(app.id, image.src)}" alt="" width="${String(image.width)}" height="${String(image.height)}">
 ` : ''}`;
 }
@@ -274,13 +274,17 @@ export interface JoinPageOptions {
 
 /**
  * Open Graph tags for link previews of a join link. The person's name stays out unless the app sets
- * `previewName`, because a preview in a group chat is seen by everyone in it.
+ * `previewName`, because a preview in a group chat is seen by everyone in it. The app's name is left
+ * out when the app sets `join.showName` to false.
  */
 function previewTags(locale: string, t: Translate, options: JoinPageOptions): SafeHtml {
   const app = options.app ?? null;
   const withName = app?.previewName === true;
   const name = options.personName;
-  const title = !app ? t('join.previewTitlePlain') : withName ? t('join.previewTitleName', { app: app.name, name }) : t('join.previewTitle', { app: app.name });
+  const appName = app && app.join?.showName !== false ? app.name : null;
+  const title = appName === null
+    ? withName ? t('join.previewTitlePerson', { name }) : t('join.previewTitlePlain')
+    : withName ? t('join.previewTitleName', { app: appName, name }) : t('join.previewTitle', { app: appName });
   const text = app?.join?.text ? localText(app.join.text, locale) : null;
   const fromText = text ? (withName ? fillName(text, name) : withoutName(text)) : '';
   const description = fromText || (withName ? t('join.previewBodyName', { name }) : t('join.previewBody'));

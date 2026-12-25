@@ -225,13 +225,20 @@ describe('join and welcome options in the "housekey" member', () => {
     expect(app.previewName).toBeUndefined();
   });
 
+  it('keeps join.showName only when it is false', () => {
+    expect(loadApp(writeApp('alpha', { join: { showName: false } }), warn).entry.join).toEqual({ showName: false });
+    expect(loadApp(writeApp('beta', { join: { showName: true } }), warn).entry.join).toEqual({});
+  });
+
   it('opts in to the welcome page look with an empty object', () => {
     expect(loadApp(writeApp('alpha', { welcome: {} }), warn).entry.welcome).toEqual({});
   });
 
   it.each([
     [{ join: 'Hi' }, /"housekey.join" must be an object/],
-    [{ join: { greeting: 'Hi' } }, /unknown key "housekey.join.greeting" \(allowed: text, image\)/],
+    [{ join: { greeting: 'Hi' } }, /unknown key "housekey.join.greeting" \(allowed: text, image, showName\)/],
+    [{ join: { showName: 'no' } }, /"housekey.join.showName" must be true or false/],
+    [{ welcome: { showName: false } }, /unknown key "housekey.welcome.showName" \(allowed: text, image\)/],
     [{ join: { text: '' } }, /"housekey.join.text" must be a non-empty string/],
     [{ join: { text: 42 } }, /"housekey.join.text" must be a text or an object of texts per language/],
     [{ join: { text: { nl: 'Hoi {name}' } } }, /"housekey.join.text" needs an "en" text/],

@@ -40,6 +40,8 @@ export interface HousekeyPageOptions {
   text?: LocalText;
   image?: HousekeyAppImage;
   template?: HousekeyPageTemplate;
+  /** Join page only: `false` leaves the app's name out of the built-in page and the link preview. */
+  showName?: boolean;
 }
 
 /** One app in the generated registry (`src/generated/registry.ts`, written by the build). */

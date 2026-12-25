@@ -136,6 +136,7 @@ function pageOptions(page: TemplatePage, config: PageConfig | undefined, folder:
   const options: HousekeyPageOptions = {
     ...(config?.text !== undefined ? { text: config.text } : {}),
     ...(config?.image ? { image: config.image } : {}),
+    ...(config?.showName === false ? { showName: false } : {}),
   };
   if (template) {
     try {
