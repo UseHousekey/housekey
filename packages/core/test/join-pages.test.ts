@@ -84,6 +84,14 @@ describe('join page with an app', () => {
     expect(res.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
   });
 
+  it('leaves out the app name but keeps the icon and image when the app sets showName to false', async () => {
+    const { body } = await joinPage({ apps: [{ ...hello, join: { ...hello.join, text: 'Hi {name}', showName: false } }] });
+    expect(body).toContain('<p class="hk-app"><img class="hk-app-icon" src="/apps/hello/icon-512.png" alt="" width="512" height="512"></p>');
+    expect(body).toContain('<img class="hk-image" src="/apps/hello/logo.png"');
+    expect(body).toContain('<h1 class="hk-greeting">Hi Alice</h1>');
+    expect(body).not.toContain('Hello (test fixture)');
+  });
+
   it("uses the invite's app, else the default app", async () => {
     const core = await makeCore({ apps: [hello, { ...withTemplate(second, 'join', '<body><main>{{join}}</main></body>'), default: true }] });
     const { invite } = await inviteFor(core, 'Alice', 'hello');
@@ -121,6 +129,19 @@ describe('link previews of a join link', () => {
     expect(meta(body, 'og:description')).toBe('Hi Alice &amp; Bob, welcome to Hello!');
     const plain = await joinPage({ apps: [{ ...notes, previewName: true }] }, 'Alice');
     expect(meta(plain.body, 'og:description')).toBe('Alice, open the link and tap Join to sign in.');
+  });
+
+  it('leave out the app name when the app sets showName to false, also with a template', async () => {
+    const templated = withTemplate(notes, 'join', '<body><main>{{join}}</main></body>');
+    for (const app of [{ ...notes, join: { showName: false } }, { ...templated, join: { ...templated.join, showName: false } }]) {
+      const { body } = await joinPage({ apps: [app] }, 'Alice');
+      expect(meta(body, 'og:title')).toBe('Invitation');
+      expect(meta(body, 'og:image')).toBe(`${ORIGIN}/apps/notes/icon-512.png`);
+      expect(previewTags(body)).not.toMatch(/Notes|Alice/);
+      const named = { ...app, previewName: true };
+      expect(meta((await joinPage({ apps: [named] }, 'Alice')).body, 'og:title')).toBe('Invitation for Alice');
+      expect(meta((await joinPage({ apps: [named], locale: 'nl' }, 'Alice')).body, 'og:title')).toBe('Uitnodiging voor Alice');
+    }
   });
 
   it('are translated and need no app', async () => {

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **An invite without the app's name.** `"join": { "showName": false }` in an app's `"housekey"` member leaves the app's name out of the join page and its link preview. The icon stays, and the name is still shown by default.
+
 ## [0.1.0] - 2026-12-24
 
 The first release.
