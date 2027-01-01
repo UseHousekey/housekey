@@ -31,9 +31,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.13",
+    "@hono/node-server": "2.2.0",
     "@housekey/core": "0.1.0",
-    "hono": "5.0.3",
+    "hono": "5.0.6",
     "ws": "8.23.4"
   },
   "peerDependencies": {
